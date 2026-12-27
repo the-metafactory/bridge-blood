@@ -1,0 +1,95 @@
+namespace bridge_blood
+
+pub fn demo(online: bool) -> Vec<Reading> {
+    let mini: Vec<Obs> = []
+    let laptop: Vec<Obs> = []
+    let scheduler: Vec<Obs> = []
+    mini.push(Obs {
+        host: "Mini", source: "rex", id: "release", project: "Atlas",
+        title: "Publish the field guide", agent: "Claude Code", state: "decision",
+        detail: "Approve the public release? All twelve checks passed. The guide would become public.",
+        pane: Pane { server: "Mini", session: "Atlas", window: "Claude Code", block: "release" },
+    })
+    mini.push(Obs {
+        host: "Mini", source: "rex", id: "cache", project: "Grove",
+        title: "Inspect cache changes", agent: "Codex CLI", state: "review",
+        detail: "Checks passed. The original pane closed. The result is still available.",
+    })
+    mini.push(Obs {
+        host: "Mini", source: "rex", id: "index", project: "Atlas",
+        title: "Build the search index", agent: "Codex CLI", state: "working",
+        detail: "Retry after a memory limit. Indexed 218 of 340 documents.",
+        pane: Pane { server: "Mini", session: "Atlas", window: "Codex CLI", block: "index" },
+        work_id: "atlas-index", attempt_id: "second",
+    })
+    mini.push(Obs {
+        host: "Mini", source: "rex", id: "notes", project: "Grove",
+        title: "Render release notes", agent: "Antigravity", state: "working",
+        detail: "Six of eight previews are ready.",
+        pane: Pane { server: "Mini", session: "Grove", window: "Antigravity", block: "notes" },
+    })
+    mini.push(Obs {
+        host: "Mini", source: "rex", id: "glossary", project: "Grove",
+        title: "Update glossary", agent: "Codex CLI", state: "archived",
+        detail: "You acknowledged the glossary changes.",
+        pane: Pane { server: "Mini", session: "Grove", window: "Codex CLI", block: "glossary" },
+    })
+    laptop.push(Obs {
+        host: "Laptop", source: "rex", id: "draft", project: "Orbit",
+        title: "Review navigation draft", agent: "Codex Desktop", state: "review",
+        detail: "Compare a compact toolbar with a persistent sidebar.",
+        pane: Pane { server: "Laptop", session: "Orbit", window: "Codex Desktop", block: "draft" },
+    })
+    laptop.push(Obs {
+        host: "Laptop", source: "rex", id: "audit", project: "Orbit",
+        title: "Audit keyboard shortcuts", agent: "Pi", state: "working",
+        detail: "Checked 18 of 24 shortcuts. Two conflicts need investigation.",
+        pane: Pane { server: "Laptop", session: "Orbit", window: "Pi", block: "audit" },
+    })
+    laptop.push(Obs {
+        host: "Laptop", source: "rex", id: "photos", project: "Atlas",
+        title: "Collect image permissions", agent: "Claude Code", state: "waiting",
+        detail: "Waiting for the photographer. You acknowledged this blocker yesterday.",
+        pane: Pane { server: "Laptop", session: "Atlas", window: "Claude Code", block: "photos" },
+    })
+    laptop.push(Obs {
+        host: "Laptop", source: "rex", id: "interviews", project: "Orbit",
+        title: "Summarize interviews", agent: "Cowork", state: "limited",
+        detail: "Presence only. Activity and outcome are unknown.",
+    })
+    scheduler.push(Obs {
+        host: "Mini", source: "ranger", id: "checks", project: "Grove",
+        title: "Run compatibility suite", agent: "Ranger", state: "waiting",
+        detail: "Waiting on CI. The last check is queued.",
+    })
+    let retry = mini[2].clone()
+    retry.id = "retry"
+    retry.agent = "Ranger"
+    retry.source = "ranger"
+    retry.pane = Pane {}
+    [
+        Reading { host: "Mini", source: "rex", coverage: "ready", message: "Simulated panes", items: mini },
+        Reading { host: "Mini", source: "ranger", coverage: "ready", message: "Simulated scheduler", items: [retry, scheduler[0].clone()] },
+        Reading { host: "Laptop", source: "rex",
+            coverage: if online { "partial" } else { "offline" },
+            message: if online { "Cowork has limited coverage" } else { "Cached observations only" },
+            items: laptop },
+    ]
+}
+
+test "demo linked retry and offline evidence" {
+    let rows = reconcile(demo(false), 0)
+    assert rows.len() == 10
+    assert rows[0].key == r#"["rex","Mini","release"]"#
+    let cached: u64 = 0
+    let linked: u64 = 0
+    for r in rows {
+        if r.item.cached {
+            assert r.item.pane.block.is_empty()
+            assert r.item.state == "limited"
+            cached += 1
+        }
+        if r.observations.len() == 2 { linked += 1 }
+    }
+    assert cached == 4 && linked == 1
+}

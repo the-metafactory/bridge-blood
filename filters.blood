@@ -1,0 +1,107 @@
+namespace bridge_blood
+
+pub fn label(state: str) -> str {
+    match state {
+        "decision" => "Needs you", "review" => "Review", "working" => "Working",
+        "waiting" => "Waiting", "archived" => "Archived", "idle" => "Idle",
+        "dormant" => "Dormant", _ => "Limited",
+    }
+}
+
+pub fn fields() -> Vec<str> { ["source", "project", "agent", "host", "status"] }
+
+pub fn filter_value(f: Filters, field: str) -> str {
+    match field {
+        "source" => f.source.clone(), "project" => f.project.clone(),
+        "agent" => f.agent.clone(), "host" => f.host.clone(),
+        "status" => f.status.clone(), _ => f.query.clone(),
+    }
+}
+
+pub fn set_filter(mut f: Filters, field: str, value: str) {
+    match field {
+        "source" => { f.source = value.clone() },
+        "project" => { f.project = value.clone() },
+        "agent" => { f.agent = value.clone() },
+        "host" => { f.host = value.clone() },
+        "status" => { f.status = value.clone() },
+        _ => { f.query = value.clone() },
+    }
+}
+
+priv fn control_char(c: u32) -> bool {
+    c < 32 || (c >= 127 && c <= 159) || c == 173 || (c >= 1536 && c <= 1541) ||
+    c == 1564 || c == 1757 || c == 1807 || c == 2192 || c == 2193 || c == 2274 ||
+    c == 6158 || (c >= 8203 && c <= 8207) || (c >= 8232 && c <= 8238) ||
+    (c >= 8288 && c <= 8303) || c == 65279 || (c >= 65529 && c <= 65531) ||
+    c == 69821 || c == 69837 || (c >= 78896 && c <= 78911) || (c >= 113824 && c <= 113827) ||
+    (c >= 119155 && c <= 119162) || c == 917505 || (c >= 917536 && c <= 917631)
+}
+
+pub fn clean(s: str) -> str {
+    let out = ""
+    let space = false
+    for c in s.chars() {
+        if control_char(c) || std.text.is_whitespace(c) { space = !out.is_empty() }
+        else {
+            if space { out.push(" ") }
+            out.push(std.text.from_scalar(c))
+            space = false
+        }
+    }
+    out
+}
+
+priv fn facet(row: Work, field: str) -> Vec<str> {
+    if field == "status" { return [if row.item.cached { "Cached" } else { label(row.item.state) }] }
+    let result: Vec<str> = []
+    for o in row.observations {
+        result.push(match field {
+            "source" => o.source.clone(), "project" => o.project.clone(),
+            "host" => o.host.clone(), _ => o.agent.clone(),
+        })
+    }
+    result
+}
+
+pub fn matches(row: Work, filters: Filters) -> bool {
+    for field in fields() {
+        let f = filter_value(filters, field)
+        if !f.is_empty() && !facet(row, field).contains(f) { return false }
+    }
+    let q = std.text.lower(clean(filters.query))
+    if q.is_empty() || std.text.lower(label(row.item.state)).contains(q) || (row.item.cached && "cached".contains(q)) { return true }
+    for o in row.observations {
+        let values: Vec<str> = [o.title.clone(), o.project.clone(), o.source.clone(), o.agent.clone(),
+            o.host.clone(), o.detail.clone(), label(o.state), o.updated_at.clone(), o.attempt_id.clone(),
+            o.session_id.clone(), o.pane.server.clone(), o.pane.session.clone(), o.pane.window.clone(), o.pane.block.clone()]
+        for v in values { if std.text.lower(clean(v)).contains(q) { return true } }
+    }
+    false
+}
+
+pub fn is_context(row: Work) -> bool {
+    if row.observations.is_empty() { return false }
+    for o in row.observations {
+        if o.source != "soma" || o.state != "limited" || !o.work_id.trim().is_empty() ||
+            !o.pane.block.is_empty() || o.cached || !o.notice_status.is_empty() { return false }
+    }
+    true
+}
+
+pub fn context_counts(rows: Vec<Work>) -> Context {
+    let result = Context {}
+    for row in rows {
+        if !is_context(row) { continue }
+        result.total += 1
+        let ended = true
+        for o in row.observations { if o.soma_phase != "complete" { ended = false } }
+        if ended { result.ended += 1 } else { result.unknown += 1 }
+    }
+    result
+}
+
+test "clean and search" {
+    assert clean(" a\n\t b ") == "a b"
+    assert matches(reconcile(demo(true), 0)[0], Filters { query: "TWELVE" })
+}

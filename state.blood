@@ -1,0 +1,196 @@
+namespace bridge_blood
+
+pub fn workspace(is_demo: bool) -> Workspace {
+    let w = Workspace { demo: is_demo }
+    if is_demo { replace_data(mut w, demo(true)) }
+    w
+}
+
+pub fn highlighted(w: Workspace) -> str {
+    if w.selected < w.rows.len() { w.rows[w.selected].key.clone() } else { "" }
+}
+
+pub fn filtering(f: Filters) -> bool {
+    for field in fields() { if !filter_value(f, field).is_empty() { return true } }
+    !f.query.trim().is_empty()
+}
+
+pub fn replace_data(mut w: Workspace, data: Vec<Reading>) {
+    let wanted = highlighted(w)
+    w.data = data.clone()
+    w.all = reconcile(data, w.now).filter { r => r.item.state != "idle" }
+    update_rows(mut w, wanted, true)
+}
+
+priv fn update_rows(mut w: Workspace, wanted: str, refresh: bool) {
+    w.filtered_rows = w.all.filter { r => matches(r, w.filters) }
+    w.context = context_counts(w.filtered_rows)
+    w.rows = w.filtered_rows.filter { r => w.expanded || !is_context(r) }
+    let keep = refresh && (!wanted.is_empty() || w.selected == std.u64.MAX)
+    w.selected = if keep { std.u64.MAX } else { 0 }
+    for i in 0..w.rows.len() {
+        if w.rows[i].key == wanted { w.selected = i; break }
+    }
+    let gone = w.selected == std.u64.MAX
+    if gone && w.page == "detail" { w.page = "list" }
+    if w.page == "list" { w.offset = 0 }
+    let prefix = if gone { "Selection unavailable · " } else { "" }
+    w.notice = "${prefix}${w.rows.len()} of ${w.all.len()} rows"
+}
+
+priv fn apply_filters(mut w: Workspace) {
+    w.page = "list"
+    w.dirty = true
+    let wanted = w.previous_key.clone()
+    update_rows(mut w, wanted, false)
+}
+
+priv fn cycle_filter(mut w: Workspace, back: bool) {
+    let field = fields()[w.cursor].clone()
+    let choices: Vec<str> = [""]
+    if field == "source" { choices = ["", "rex", "ranger", "soma"] }
+    else {
+        for row in w.all {
+            for value in facet(row, field) {
+                if !choices.contains(value) { choices.push(value.clone()) }
+            }
+        }
+        choices.sort()
+    }
+    let current = filter_value(w.filters, field)
+    let index: u64 = 0
+    for i in 0..choices.len() { if choices[i] == current { index = i } }
+    let step = if back { choices.len() - 1 } else { 1 }
+    set_filter(mut w.filters, field, choices[(index + step) % choices.len()])
+}
+
+priv fn edit_query(q: str, k: str) -> str {
+    if k == "\x15" { return "" }
+    if k == "\x7f" || k == "\x08" {
+        if q.is_empty() { return "" }
+        return q[0..q.floor_char_boundary(q.len() - 1)].clone()
+    }
+    let text = q.clone()
+    let length = std.text.char_count(q)
+    for c in k.chars() {
+        if control_char(c) { return q.clone() }
+        if length >= 160 { break }
+        text.push(std.text.from_scalar(c))
+        length += 1
+    }
+    text
+}
+
+pub fn key(mut w: Workspace, k: str) {
+    let enter = k == "\r" || k == "\n"
+    let up = k == "\x1b[A" || k == "k"
+    let down = k == "\x1b[B" || k == "j"
+    let editing = w.page == "filters" || w.page == "search"
+    if editing && (k == "\x1b" || (w.page == "filters" && k == "b")) {
+        w.filters = w.previous.clone()
+        w.expanded = w.previous_expanded
+        w.page = "list"
+        let wanted = w.previous_key.clone()
+        update_rows(mut w, wanted, false)
+        return
+    }
+    if editing && enter {
+        w.filters.query = w.filters.query.trim()
+        apply_filters(mut w)
+        return
+    }
+    if w.page == "search" {
+        w.filters.query = edit_query(w.filters.query, k)
+        w.expanded = filtering(w.filters)
+        let wanted = w.previous_key.clone()
+        update_rows(mut w, wanted, false)
+        return
+    }
+    if k == "x" && (w.page == "list" || w.page == "filters") {
+        w.previous_key = highlighted(w)
+        w.filters = Filters {}
+        w.expanded = false
+        apply_filters(mut w)
+        return
+    }
+    if w.page == "filters" {
+        let n = fields().len()
+        if up { w.cursor = (w.cursor + n - 1) % n }
+        if down { w.cursor = (w.cursor + 1) % n }
+        let back = k == "\x1b[D" || k == "h"
+        if back || k == "\x1b[C" || k == "l" || k == " " {
+            cycle_filter(mut w, back)
+            w.expanded = filtering(w.filters)
+            let wanted = w.previous_key.clone()
+            update_rows(mut w, wanted, false)
+        }
+        return
+    }
+    if k == "\x1b" || k == "b" || k == "s" {
+        w.page = if k == "s" { "sources" } else { "list" }
+        w.offset = 0
+        return
+    }
+    if k == "d" && w.demo {
+        w.online = !w.online
+        let data = demo(w.online)
+        replace_data(mut w, data)
+        w.notice = if w.online { "Laptop reconnected · observations reconciled" } else { "Laptop offline · cached rows only" }
+        return
+    }
+    if w.page != "list" {
+        if up && w.offset > 0 { w.offset -= 1 }
+        if down { w.offset += 1 }
+        return
+    }
+    if k == "f" || k == "/" {
+        w.previous = w.filters.clone()
+        w.previous_key = highlighted(w)
+        w.previous_expanded = w.expanded
+        w.page = if k == "f" { "filters" } else { "search" }
+        w.cursor = 0
+        return
+    }
+    if k == "m" && w.context.total > 0 {
+        w.expanded = !w.expanded
+        let wanted = highlighted(w)
+        update_rows(mut w, wanted, false)
+        return
+    }
+    if k == "p" {
+        w.pin = if w.pin.is_empty() { highlighted(w) } else { "" }
+        return
+    }
+    if w.rows.is_empty() { return }
+    if w.selected >= w.rows.len() {
+        if up || down { w.selected = 0 }
+        return
+    }
+    if up && w.selected > 0 { w.selected -= 1 }
+    if down && w.selected + 1 < w.rows.len() { w.selected += 1 }
+    if enter { w.page = "detail" }
+}
+
+test "navigation filter cancel and pin" {
+    let w = workspace(true)
+    key(mut w, "p")
+    key(mut w, "\x1b[B")
+    key(mut w, "\r")
+    assert w.page == "detail" && w.selected == 1
+    key(mut w, "b")
+    key(mut w, "f")
+    key(mut w, "l")
+    assert w.filters.source == "rex"
+    key(mut w, "b")
+    assert w.filters.source == ""
+    key(mut w, "/")
+    key(mut w, "Orbit⭐")
+    key(mut w, "\x7f")
+    key(mut w, "\n")
+    assert w.rows.len() == 3 && w.dirty
+    assert w.pin == r#"["rex","Mini","release"]"#
+    key(mut w, "d")
+    assert w.rows[0].item.cached
+    key(mut w, "x")
+    assert w.rows.len() == 10
+}

@@ -1,0 +1,85 @@
+namespace bridge_blood
+
+priv fn private_path(path: str, kind: std.sys.FileKind, limit: u64) -> bool needs { std.os.Libc } {
+    let .Some(uid) = std.os.current_euid() else { return false }
+    let st = std.os.lstat(path) catch { std.os.Errno { .. } => { return false } }
+    let meta = std.sys.stat_meta(st)
+    std.sys.stat_uid(st) == uid && meta.kind == kind && (meta.mode & 63) == 0 && meta.len <= limit
+}
+
+pub fn private_dir(path: str) -> bool needs { std.os.Libc } {
+    private_path(path, .Dir, std.u64.MAX)
+}
+
+pub fn private_file(path: str, limit: u64) -> bool needs { std.os.Libc } {
+    private_path(path, .File, limit)
+}
+
+pub fn ensure_private_dir(path: str) -> bool needs { std.os.Libc } {
+    std.os.mkdir(path, 448) catch { std.os.Errno { .. } => { return private_dir(path) } }
+    private_dir(path)
+}
+
+priv fn settings_root() -> str needs { std.sys.Env } {
+    let root = std.os.env("XDG_STATE_HOME") ?? ""
+    if root.starts_with("/") { return root }
+    let home = std.os.env("HOME") ?? ""
+    if home.starts_with("/") { "$home/.local/state" } else { "" }
+}
+
+priv fn settings_file(dir: str, is_demo: bool) -> str {
+    if is_demo { "$dir/demo-filters.json" } else { "$dir/filters.json" }
+}
+
+priv fn read_filters(mut w: Workspace, root: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if root.is_empty() { return false }
+    let dir = "$root/bridge-blood"
+    let path = settings_file(dir, w.demo)
+    if !(std.sys.Fs.exists(dir) ?? true) { return true }
+    if !private_dir(dir) { return false }
+    if !(std.sys.Fs.exists(path) ?? true) { return true }
+    if !private_file(path, 65536) { return false }
+    let text = std.sys.Fs.read_text(path) ?? ""
+    w.filters = std.json.decode<Filters>(text) catch { std.json.Bad { .. } => { return false } }
+    w.expanded = filtering(w.filters)
+    update_rows(mut w, "", false)
+    true
+}
+
+pub fn load_settings(mut w: Workspace) needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
+    if !read_filters(mut w, settings_root()) { w.notice = "Could not read saved filters" }
+}
+
+priv fn write_filters(w: Workspace, root: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if root.is_empty() { return false }
+    std.sys.Fs.make_dir_all(root) catch { std.sys.IoError { .. } => { return false } }
+    let dir = "$root/bridge-blood"
+    if !ensure_private_dir(dir) { return false }
+    let path = settings_file(dir, w.demo)
+    if (std.sys.Fs.exists(path) ?? true) && !private_file(path, 65536) { return false }
+    let text = std.json.encode(w.filters)
+    if text.len() > 65536 { return false }
+    std.os.save_atomic(path, text) catch { std.os.Errno { .. } => { return false } }
+    private_file(path, 65536)
+}
+
+pub fn save_settings(mut w: Workspace) needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
+    w.dirty = false
+    if !write_filters(w, settings_root()) { w.notice = "Filters active but could not save" }
+}
+
+test "private filters round trip only in same mode" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("bridge-filters")?
+        defer { tmp.close_quiet() }
+        let w = workspace(true)
+        w.filters.query = "Orbit"
+        assert write_filters(w, tmp.path())
+        let live = workspace(false)
+        assert read_filters(mut live, tmp.path())
+        assert live.filters.query.is_empty()
+        let other = workspace(true)
+        assert read_filters(mut other, tmp.path())
+        assert other.rows.len() == 3
+    }
+}

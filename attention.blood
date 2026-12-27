@@ -1,0 +1,88 @@
+namespace bridge_blood
+
+pub fn timestamp(s: str) -> i64 {
+    let t = std.time.parse_rfc3339(s) ?? std.time.Timestamp { ns: -1000000 }
+    t.ns / 1000000
+}
+
+priv fn priority(s: str) -> u64 {
+    match s {
+        "decision" => 0, "review" => 1, "working" => 2, "waiting" => 3,
+        "limited" => 4, "dormant" => 5, "archived" => 6, _ => 7,
+    }
+}
+
+pub fn is_notice(o: Obs) -> bool {
+    o.source == "ranger" && o.state == "limited" && !o.cached && !o.notice_status.is_empty()
+}
+
+priv fn display(o: Obs, now: i64) -> str {
+    if o.cached && o.state != "idle" && o.state != "archived" { return "limited" }
+    if o.state == "working" {
+        let updated = timestamp(o.updated_at)
+        if updated >= 0 && now >= updated + 259200000 { return "dormant" }
+    }
+    o.state.clone()
+}
+
+priv fn obs_key(o: Obs) -> str {
+    std.json.encode<Vec<str>>([o.source.clone(), o.host.clone(), o.id.clone()])
+}
+
+priv fn preferred(a: Obs, b: Obs) -> bool {
+    if a.cached != b.cached { return !a.cached }
+    let left = timestamp(a.updated_at)
+    let right = timestamp(b.updated_at)
+    left > right || (left == right && priority(a.state) <= priority(b.state))
+}
+
+priv fn order_obs(a: Obs, b: Obs, now: i64, primary: bool) -> Ordering {
+    if primary && a.cached != b.cached { return if a.cached { .Greater } else { .Less } }
+    let left = priority(display(a, now))
+    let right = priority(display(b, now))
+    if left != right { return left.cmp(right) }
+    if a.cached != b.cached { return if a.cached { .Greater } else { .Less } }
+    if is_notice(a) != is_notice(b) { return if is_notice(a) { .Less } else { .Greater } }
+    timestamp(b.updated_at).cmp(timestamp(a.updated_at))
+}
+
+pub fn reconcile(data: Vec<Reading>, now: i64) -> Vec<Work> {
+    let groups = Map.new<str, Map<str, Obs>>()
+    for reading in data {
+        for record in reading.items {
+            let o = record.clone()
+            if reading.coverage == "offline" || reading.coverage == "unavailable" { o.cached = true }
+            let id = obs_key(o)
+            let k = if o.work_id.trim().is_empty() { id.clone() } else { std.json.encode<Vec<str>>(["work", o.work_id.clone()]) }
+            let group = groups.remove(k) ?? Map.new<str, Obs>()
+            let accept = if group.get_view(id) is .Some(old) { preferred(o, old) } else { true }
+            if accept { group.insert(move id, move o) }
+            groups.insert(move k, move group)
+        }
+    }
+    let rows: Vec<Work> = []
+    for (k, group) in groups.entries() {
+        let observations: Vec<Obs> = []
+        for (_, o) in group.entries() { observations.push(o.clone()) }
+        observations.sort_by { a, b =>
+            let order = order_obs(a, b, now, true)
+            if order is .Equal { obs_key(a).cmp(obs_key(b)) } else { order }
+        }
+        let item = observations[0].clone()
+        item.state = display(item, now)
+        if item.cached { item.pane = Pane {} }
+        rows.push(Work { key: k.clone(), item, observations })
+    }
+    rows.sort_by { a, b =>
+        let order = order_obs(a.item, b.item, now, false)
+        if order is .Equal { a.key.cmp(b.key) } else { order }
+    }
+    rows
+}
+
+test "stable observations and UTC age" {
+    assert timestamp("1970-01-01T01:00:00+01:00") == 0
+    assert timestamp("invalid") == -1
+    let rows = reconcile([Reading { items: [Obs { state: "working", updated_at: "1970-01-01T00:00:00Z" }] }], 259200000)
+    assert rows[0].item.state == "dormant"
+}

@@ -47,6 +47,7 @@ pub struct Work {
     pub observations: Vec<Obs> = [],
 }
 
+@derive(std.Json)
 pub struct Filters {
     pub source: str = "",
     pub project: str = "",
