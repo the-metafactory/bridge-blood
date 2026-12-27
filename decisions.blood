@@ -1,0 +1,113 @@
+namespace bridge_blood
+
+// Policy only. Neither decision opens a transport or performs a dispatch.
+@derive(Eq)
+pub struct RetryTarget {
+    pub host: str = "",
+    pub id: str = "",
+    pub generation: str = "",
+}
+
+pub struct RetryEvidence {
+    pub request_id: str,
+    pub target: RetryTarget,
+    pub authoritative: bool,
+    pub outcome: str,
+}
+
+pub struct Reconciliation {
+    pub request_id: str,
+    pub target: RetryTarget,
+    pub current_target: RetryTarget = RetryTarget {},
+    pub online: bool = false,
+    pub permission_valid: bool = false,
+    pub expires_at_ms: i64,
+    pub retries: u64 = 0,
+    pub evidence: Vec<RetryEvidence> = [],
+}
+
+priv fn classify_timeout(r: Reconciliation, now: i64) -> str {
+    if r.request_id.trim().is_empty() || r.target.host.trim().is_empty() ||
+        r.target.id.trim().is_empty() || r.target.generation.trim().is_empty() { return "hold" }
+    let facts = Set.new<str>()
+    for e in r.evidence {
+        if !e.authoritative || e.request_id != r.request_id || e.target != r.target { return "hold" }
+        facts.insert(e.outcome.clone())
+    }
+    if facts.contains("not-delivered") {
+        if facts.len() != 1 || r.retries != 0 || !r.online || !r.permission_valid ||
+            r.target != r.current_target || now >= r.expires_at_ms { return "hold" }
+        return "retry-once"
+    }
+    if facts.contains("effect") { return "effect" }
+    if facts.contains("receipt") { return "receipt" }
+    "hold"
+}
+
+pub struct NamedMap {
+    pub host: str = "",
+    pub map_id: str = "",
+    pub name: str = "",
+    pub available: bool = false,
+}
+
+pub struct MapResolution {
+    pub kind: str = "ask",
+    pub reason: str = "",
+    pub basis: str = "",
+    pub candidates: Vec<NamedMap> = [],
+    pub target: NamedMap = NamedMap {},
+}
+
+priv fn resolve_named_map(name: str, catalog: Option<Vec<NamedMap>>, pin: NamedMap) -> MapResolution {
+    let .Some(entries) = catalog else { return MapResolution { reason: "unavailable" } }
+    let candidates = entries.filter { m => !name.trim().is_empty() && m.name == name }
+    if candidates.is_empty() { return MapResolution { reason: "unknown" } }
+    let unique = candidates.len() == 1
+    let exact = candidates.filter { m => unique || (m.host == pin.host && m.map_id == pin.map_id) }
+    if exact.len() != 1 { return MapResolution { reason: "ambiguous", candidates } }
+    let target = exact[0].clone()
+    if !target.available || target.host.trim().is_empty() || target.map_id.trim().is_empty() {
+        return MapResolution { reason: "unavailable", candidates }
+    }
+    MapResolution { kind: "selected", basis: if unique { "name" } else { "pin" }, target }
+}
+
+test "exact catalog matches do not route around unavailable or ambiguous targets" {
+    let a = NamedMap { host: "mini", map_id: "1", name: "Atlas", available: true }
+    let b = NamedMap { host: "laptop", ..a.clone() }
+    let both: Option<Vec<NamedMap>> = .Some([a.clone(), b.clone()])
+    assert resolve_named_map("Atlas", .None, a).reason == "unavailable"
+    assert resolve_named_map("Atlas", .Some([a.clone()]), b).basis == "name"
+    assert resolve_named_map("Atlas", both, NamedMap {}).reason == "ambiguous"
+    assert resolve_named_map("Atlas", both, b).basis == "pin"
+    assert resolve_named_map("Atlas", .Some([a.clone(), a.clone()]), a).reason == "ambiguous"
+    let offline = NamedMap { available: false, ..b.clone() }
+    assert resolve_named_map("Atlas", .Some([a.clone(), offline]), b).reason == "unavailable"
+    for invalid in ["", " ", "Atlas ", "atlas", "#1", "Atl"] {
+        assert resolve_named_map(invalid, both, a).reason == "unknown"
+    }
+}
+
+test "retry requires authoritative non-delivery and a valid current generation" {
+    let t = RetryTarget { host: "mini", id: "worker", generation: "1" }
+    let proof = RetryEvidence { request_id: "req", target: t.clone(), authoritative: true, outcome: "not-delivered" }
+    let r = Reconciliation { request_id: "req", target: t.clone(), current_target: t.clone(),
+        online: true, permission_valid: true, expires_at_ms: 20, evidence: [proof.clone()] }
+    assert classify_timeout(r, 10) == "retry-once"
+    assert classify_timeout(r, 20) == "hold"
+    assert classify_timeout(Reconciliation { permission_valid: false, ..r.clone() }, 10) == "hold"
+    assert classify_timeout(Reconciliation { retries: 1, ..r.clone() }, 10) == "hold"
+    assert classify_timeout(Reconciliation { online: false, ..r.clone() }, 10) == "hold"
+    let changed = RetryTarget { generation: "2", ..t }
+    assert classify_timeout(Reconciliation { current_target: changed, ..r.clone() }, 10) == "hold"
+    r.evidence = []
+    assert classify_timeout(r, 10) == "hold"
+    for outcome in ["receipt", "effect", "unknown"] {
+        let fact = RetryEvidence { outcome: outcome.clone(), ..proof.clone() }
+        r.evidence = [fact]
+        assert classify_timeout(r, 10) == (if outcome == "unknown" { "hold" } else { outcome.clone() })
+        r.evidence.push(proof.clone())
+        assert classify_timeout(r, 10) == "hold"
+    }
+}

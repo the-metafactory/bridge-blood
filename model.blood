@@ -57,6 +57,7 @@ pub struct Filters {
     pub query: str = "",
 }
 
+@derive(Copy)
 pub struct Context {
     pub total: u64 = 0,
     pub ended: u64 = 0,

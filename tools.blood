@@ -1,0 +1,280 @@
+namespace bridge_blood
+
+priv fn text_value(s: str) -> std.json.Value { .Str(s.clone()) }
+priv fn optional_key(k: str) -> std.json.Value { if k.is_empty() { .Null } else { text_value(k) } }
+priv fn number_value(n: u64) -> std.json.Value { std.json.Value.from_u64(n) }
+priv fn list_value(move values: Vec<std.json.Value>) -> std.json.Value { .List(values.items) }
+
+priv fn summary(k: str, o: Obs) -> std.json.ObjectBuilder {
+    let obj = std.json.object()
+    if !k.is_empty() { obj.push("key", text_value(k)) }
+    obj.push("host", text_value(o.host))
+    obj.push("source", text_value(o.source))
+    obj.push("project", text_value(o.project))
+    obj.push("agent", text_value(o.agent))
+    obj.push("title", text_value(o.title))
+    obj.push("state", text_value(o.state))
+    if !o.updated_at.is_empty() { obj.push("updatedAt", text_value(o.updated_at)) }
+    if !o.work_id.is_empty() { obj.push("workId", text_value(o.work_id)) }
+    if !o.attempt_id.is_empty() { obj.push("attemptId", text_value(o.attempt_id)) }
+    if !o.session_id.is_empty() { obj.push("sessionId", text_value(o.session_id)) }
+    obj.push("cached", .Bool(o.cached))
+    obj
+}
+
+priv fn notice_value(o: Obs) -> std.json.Value {
+    let obj = std.json.object()
+    obj.push("status", text_value(o.notice_status))
+    if !o.notice_reason.is_empty() { obj.push("reason", text_value(o.notice_reason)) }
+    obj.finish()
+}
+
+priv fn evidence(row: Work) -> std.json.Value {
+    let entries: Vec<std.json.Value> = []
+    for o in row.observations {
+        let obj = summary("", o)
+        obj.push("id", text_value(o.id))
+        obj.push("detail", text_value(o.detail))
+        if !o.soma_phase.is_empty() { obj.push("somaPhase", text_value(o.soma_phase)) }
+        if !o.notice_status.is_empty() { obj.push("rangerNotice", notice_value(o)) }
+        if !row.item.cached && !o.cached && !o.pane.block.is_empty() {
+            let pane = std.json.object()
+            pane.push("server", text_value(o.pane.server))
+            pane.push("session", text_value(o.pane.session))
+            pane.push("window", text_value(o.pane.window))
+            pane.push("block", text_value(o.pane.block))
+            obj.push("pane", pane.finish())
+        }
+        entries.push(obj.finish())
+    }
+    list_value(move entries)
+}
+
+priv fn counts_json(counts: Map<str, u64>) -> std.json.Value {
+    let obj = std.json.object()
+    for (name, count) in counts.entries() { obj.push(name, number_value(count)) }
+    obj.finish()
+}
+
+priv fn increment(mut counts: Map<str, u64>, name: str) {
+    let n = counts.get(name) ?? 0
+    counts.insert(name.clone(), n + 1)
+}
+
+priv fn overview(mut obj: std.json.ObjectBuilder, w: Workspace, scope: str) {
+    let visible = Set.new<str>()
+    for row in w.rows { visible.insert(row.key.clone()) }
+    let rows: Vec<std.json.Value> = []
+    let attention: Vec<std.json.Value> = []
+    let states = Map.new<str, u64>()
+    let sources = Map.new<str, u64>()
+    let notices: u64 = 0
+    let other: u64 = 0
+    let cached: u64 = 0
+    for row in w.all {
+        let hidden = !visible.contains(row.key)
+        let notice = false
+        if !row.item.cached && row.item.state == "decision" {
+            let record = summary(row.key, row.item)
+            record.push("kind", text_value("decision"))
+            record.push("hiddenByFilters", .Bool(hidden))
+            attention.push(record.finish())
+        } else if !row.item.cached {
+            for o in row.observations {
+                if is_notice(o) {
+                    let record = summary(row.key, o)
+                    record.push("kind", text_value("ranger-notice"))
+                    record.push("rangerNotice", notice_value(o))
+                    record.push("hiddenByFilters", .Bool(hidden))
+                    attention.push(record.finish())
+                    notices += 1
+                    notice = true
+                    break
+                }
+            }
+        }
+        if scope == "visible" && hidden { continue }
+        if scope == "brief" {
+            if is_context(row) { continue }
+            increment(mut states, row.item.state)
+            increment(mut sources, row.item.source)
+            if row.item.state == "limited" && !notice { other += 1 }
+            if row.item.cached { cached += 1 }
+        }
+        let record = summary(row.key, row.item)
+        rows.push(record.finish())
+    }
+    if scope == "brief" {
+        let workload = std.json.object()
+        workload.push("total", number_value(rows.len()))
+        workload.push("byState", counts_json(states))
+        workload.push("bySource", counts_json(sources))
+        workload.push("rangerNotices", number_value(notices))
+        workload.push("otherLimited", number_value(other))
+        workload.push("cached", number_value(cached))
+        obj.push("workload", workload.finish())
+        let counts = context_counts(w.all)
+        let metadata = std.json.object()
+        metadata.push("total", number_value(counts.total))
+        metadata.push("ended", number_value(counts.ended))
+        metadata.push("unknown", number_value(counts.unknown))
+        obj.push("context", metadata.finish())
+    }
+    obj.push("scope", text_value(scope))
+    obj.push("total", number_value(w.all.len()))
+    obj.push("visible", number_value(w.rows.len()))
+    obj.push("attention", list_value(move attention))
+    obj.push("rows", list_value(move rows))
+}
+
+priv fn coverage_value(data: Vec<Reading>) -> std.json.Value {
+    let entries: Vec<std.json.Value> = []
+    for reading in data {
+        let obj = std.json.object()
+        obj.push("source", text_value(reading.source))
+        obj.push("host", text_value(reading.host))
+        obj.push("coverage", text_value(reading.coverage))
+        obj.push("message", text_value(reading.message))
+        obj.push("count", number_value(reading.items.len()))
+        entries.push(obj.finish())
+    }
+    list_value(move entries)
+}
+
+pub fn reply(w: Workspace, args: Vec<str>) -> str {
+    let usage = r#"{"ok":false,"error":"usage"}"#
+    let positional: Vec<str> = []
+    let scope = "visible"
+    for arg in args {
+        if arg == "--json" || arg == "--demo" { continue }
+        if arg == "--brief" || arg == "--all" {
+            if scope != "visible" { return usage }
+            scope = if arg == "--brief" { "brief" } else { "all" }
+        } else { positional.push(arg.clone()) }
+    }
+    if positional.is_empty() || positional.len() > 2 { return usage }
+    let command = positional[0].clone()
+    if command != "selected" && command != "inspect" && command != "status" { return usage }
+    if command != "status" && scope != "visible" { return usage }
+    let explicit = positional.len() == 2
+    if explicit && (command != "inspect" || positional[1].is_empty()) { return usage }
+
+    let cursor = highlighted(w)
+    let pinned = !w.pin.is_empty()
+    let target = if explicit { positional[1].clone() } else if pinned { w.pin.clone() } else { cursor.clone() }
+    let index = w.all.len()
+    for i in 0..w.all.len() { if w.all[i].key == target { index = i; break } }
+    let missing = index == w.all.len()
+    let error = if w.data.is_empty() { "not-ready" }
+        else if !missing || command == "status" { "" }
+        else if explicit { "unknown-key" }
+        else if pinned { "pin-unavailable" }
+        else { "no-selection" }
+    let obj = std.json.object()
+    obj.push("ok", .Bool(error.is_empty()))
+    obj.push("demo", .Bool(w.demo))
+    obj.push("highlightedKey", optional_key(cursor))
+    obj.push("pinnedKey", optional_key(w.pin))
+    obj.push("targetKey", optional_key(target))
+    obj.push("coverage", coverage_value(w.data))
+    if command == "selected" {
+        let hint = std.json.object()
+        let basis = if pinned { "pin" } else if cursor.is_empty() { "none" } else { "highlight" }
+        let action = if missing || w.all[index].item.cached { "unavailable" }
+            else if pinned && !cursor.is_empty() && w.pin != cursor { "clarify" }
+            else { "verify-first" }
+        hint.push("basis", text_value(basis))
+        hint.push("readOnly", .Bool(true))
+        hint.push("disruptive", text_value(action))
+        obj.push("targetHint", hint.finish())
+    }
+    if !error.is_empty() { obj.push("error", text_value(error)) }
+    else if command == "status" { overview(mut obj, w, scope) }
+    else {
+        let item = summary(target, w.all[index].item)
+        if command == "inspect" {
+            item.push("detail", text_value(w.all[index].item.detail))
+            item.push("observations", evidence(w.all[index]))
+        }
+        obj.push("item", item.finish())
+    }
+    obj.finish().encode()
+}
+
+test "paired JSON query targets" {
+    let w = workspace(true)
+    assert reply(w, ["selected"]).starts_with(r#"{"ok":true,"#)
+    assert reply(w, ["inspect"]).contains("twelve checks passed")
+    assert reply(w, ["status", "--brief"]).contains("workload")
+    assert reply(w, ["status", "--brief", "--all"]).contains("usage")
+    key(mut w, "p")
+    key(mut w, "j")
+    assert reply(w, ["selected"]).contains("clarify")
+    assert reply(w, ["inspect", highlighted(w)]).contains("Compare a compact toolbar")
+    replace_data(mut w, [Reading {}])
+    assert reply(w, ["selected"]).contains("pin-unavailable")
+}
+
+test "filtered attention includes decisions and unresolved notices while grouping session context" {
+    let w = workspace(false)
+    let card = Obs { source: "ranger", state: "limited", notice_status: "parked",
+        notice_reason: "historical hold", title: "malformed \"quoted\" text" }
+    replace_data(mut w, [Reading { items: [
+        Obs { source: "rex", state: "decision", title: "release" },
+        Obs { source: "rex", id: "i", state: "idle" },
+        card.clone(), card.clone(),
+        Obs { source: "soma", id: "a", state: "limited", soma_phase: "complete" },
+        Obs { source: "soma", id: "b", state: "limited", soma_phase: "native" },
+    ] }])
+    assert w.rows.len() == 2 && w.all.len() == 4 && w.context.total == 2
+    key(mut w, "m")
+    assert w.rows.len() == 4
+    key(mut w, "/")
+    key(mut w, "absent")
+    key(mut w, "\r")
+    let brief = std.json.Value.parse(reply(w, ["status", "--brief"]))?
+    assert brief.get("visible")?.as_u64() == .Some(0)
+    assert brief.get("total")?.as_u64() == .Some(4)
+    assert brief.get("context")?.get("ended")?.as_u64() == .Some(1)
+    assert brief.get("context")?.get("unknown")?.as_u64() == .Some(1)
+    assert brief.get("rows")?.len() == 2
+    let attention = brief.get("attention")?
+    assert attention.len() == 2
+    assert attention.at(0)?.get("kind")?.as_str() == .Some("decision")
+    assert attention.at(0)?.get("hiddenByFilters")?.as_bool() == .Some(true)
+    assert attention.at(1)?.get("rangerNotice")?.get("reason")?.as_str() == .Some("historical hold")
+    assert brief.get("workload")?.get("rangerNotices")?.as_u64() == .Some(1)
+    assert std.json.Value.parse(reply(w, ["status", "--all"]))?.get("rows")?.len() == 4
+    assert std.json.Value.parse(reply(w, ["status"]))?.get("rows")?.len() == 0
+    key(mut w, "x")
+    assert w.rows.len() == 2 && !w.expanded
+}
+
+test "offline observations lose navigation and never become fresh attention" {
+    let w = workspace(true)
+    key(mut w, "j")
+    key(mut w, "p")
+    key(mut w, "d")
+    assert reply(w, ["selected"]).contains("unavailable")
+    assert !reply(w, ["inspect"]).contains("\"pane\"")
+    assert reply(w, ["inspect", "missing"]).contains("unknown-key")
+    assert reply(w, ["inspect", "--brief"]).contains("usage")
+    assert reply(w, ["selected", "--all"]).contains("usage")
+    assert reply(w, ["send", "hi"]).contains("usage")
+    assert reply(workspace(false), ["selected"]).contains("not-ready")
+    let obs = Obs { source: "ranger", state: "limited", notice_status: "parked" }
+    replace_data(mut w, [Reading { coverage: "offline", items: [obs] }])
+    assert reply(w, ["status"]).contains(r#""attention":[]"#)
+}
+
+test "missing selection stays unavailable through refresh until deliberate movement" {
+    let w = workspace(true)
+    key(mut w, "\r")
+    replace_data(mut w, [Reading { items: [Obs { id: "new", state: "review" }] }])
+    assert w.page == "list" && highlighted(w).is_empty()
+    assert reply(w, ["selected"]).contains("no-selection")
+    replace_data(mut w, demo(true))
+    assert highlighted(w).is_empty()
+    key(mut w, "j")
+    assert !highlighted(w).is_empty()
+}
