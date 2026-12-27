@@ -1,0 +1,86 @@
+namespace bridge_blood
+
+pub struct Pair {
+    pub session: str = "",
+    pub bridge: str = "",
+    pub agent: str = "",
+}
+
+pub struct Pane {
+    pub server: str = "",
+    pub session: str = "",
+    pub window: str = "",
+    pub block: str = "",
+}
+
+pub struct Obs {
+    pub id: str = "",
+    pub host: str = "",
+    pub source: str = "",
+    pub title: str = "",
+    pub project: str = "",
+    pub agent: str = "",
+    pub state: str = "",
+    pub detail: str = "",
+    pub updated_at: str = "",
+    pub work_id: str = "",
+    pub attempt_id: str = "",
+    pub session_id: str = "",
+    pub soma_phase: str = "",
+    pub notice_status: str = "",
+    pub notice_reason: str = "",
+    pub cached: bool = false,
+    pub pane: Pane = Pane {},
+}
+
+pub struct Reading {
+    pub host: str = "",
+    pub source: str = "",
+    pub coverage: str = "",
+    pub message: str = "",
+    pub items: Vec<Obs> = [],
+}
+
+pub struct Work {
+    pub key: str = "",
+    pub item: Obs = Obs {},
+    pub observations: Vec<Obs> = [],
+}
+
+pub struct Filters {
+    pub source: str = "",
+    pub project: str = "",
+    pub agent: str = "",
+    pub host: str = "",
+    pub status: str = "",
+    pub query: str = "",
+}
+
+pub struct Context {
+    pub total: u64 = 0,
+    pub ended: u64 = 0,
+    pub unknown: u64 = 0,
+}
+
+pub struct Workspace {
+    pub now: i64 = 0,
+    pub demo: bool = false,
+    pub online: bool = true,
+    pub data: Vec<Reading> = [],
+    pub rows: Vec<Work> = [],
+    pub all: Vec<Work> = [],
+    pub filtered_rows: Vec<Work> = [],
+    pub selected: u64 = 0,
+    pub page: str = "list",
+    pub notice: str = "",
+    pub offset: u64 = 0,
+    pub cursor: u64 = 0,
+    pub pin: str = "",
+    pub filters: Filters = Filters {},
+    pub context: Context = Context {},
+    pub expanded: bool = false,
+    pub previous: Filters = Filters {},
+    pub previous_key: str = "",
+    pub previous_expanded: bool = false,
+    pub dirty: bool = false,
+}
