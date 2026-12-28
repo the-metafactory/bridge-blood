@@ -80,7 +80,7 @@ pub fn serve_query(w: Workspace, listener: i32)
     if line.is_empty() { return }
     let args = std.json.decode<Vec<str>>(line) ?? []
     if args.is_empty() || args.len() > 8 { return }
-    let answer = reply(w, args)
+    let answer = if args[0] == "sleep" { reply_at(w, args, now_ms()) } else { reply(w, args) }
     transmit(fd, "$answer\n") ?? ()
 }
 

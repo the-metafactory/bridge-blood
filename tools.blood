@@ -143,6 +143,10 @@ priv fn coverage_value(data: Vec<Reading>) -> std.json.Value {
 }
 
 pub fn reply(w: Workspace, args: Vec<str>) -> str {
+    reply_at(w, args, w.now)
+}
+
+priv fn reply_at(w: Workspace, args: Vec<str>, now: i64) -> str {
     let usage = r#"{"ok":false,"error":"usage"}"#
     let positional: Vec<str> = []
     let scope = "visible"
@@ -155,6 +159,7 @@ pub fn reply(w: Workspace, args: Vec<str>) -> str {
     }
     if positional.is_empty() || positional.len() > 2 { return usage }
     let command = positional[0].clone()
+    if command == "sleep" && positional.len() == 1 && scope == "visible" { return sleep_json(w, now) }
     if command != "selected" && command != "inspect" && command != "status" { return usage }
     if command != "status" && scope != "visible" { return usage }
     let explicit = positional.len() == 2

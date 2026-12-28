@@ -94,3 +94,219 @@ test "wake recovery asks even with exact inputs, same device and valid permissio
     assert after_wake(WakeCheck { state: .Disconnected, ..check }) is .Pending
     assert after_wake(WakeCheck {}) is .Pending
 }
+
+test "sleep demo includes filtered work and transitions to unknown offline" {
+    let w = workspace(true)
+    key(mut w, "/")
+    key(mut w, "no match")
+    key(mut w, "\r")
+    assert w.rows.is_empty()
+    let impact = std.json.Value.parse(reply(w, ["sleep"]))?
+    assert impact.get("couldStop")?.len() == 1
+    assert impact.get("continues")?.len() == 2
+    assert impact.get("gaps")?.len() > 0
+    assert sleep_lines(w)[0] == "Could stop · 1"
+    key(mut w, "d")
+    let offline = std.json.Value.parse(reply(w, ["sleep"]))?
+    assert offline.get("couldStop")?.len() == 0
+    assert offline.get("unknown")?.encode().contains("Audit keyboard shortcuts")
+    assert reply(w, ["sleep", "--all"]).contains("usage")
+    assert reply(w, ["sleep", "--once"]).contains("usage")
+}
+
+test "sleep trusts explicit roles, current Rex work and partial per-pane evidence only" {
+    let w = Workspace { now: 300000 }
+    let fresh = Obs { source: "rex", host: "Laptop", id: "one", state: "working",
+        updated_at: "1970-01-01T00:00:01Z", title: "verified" }
+    let reading = Reading { source: "rex", host: "Laptop", coverage: "partial", items: [
+        fresh.clone(), Obs { id: "two", cached: true, ..fresh.clone() },
+        Obs { id: "three", updated_at: "1970-01-01T00:00:00Z", ..fresh.clone() },
+        Obs { id: "four", updated_at: "1970-01-01T00:10:00Z", ..fresh.clone() },
+        Obs { id: "five", state: "review", detail: "Turn finished", ..fresh },
+    ] }
+    replace_data(mut w, [reading.clone()])
+    let unknown = std.json.Value.parse(reply(w, ["sleep"]))?
+    assert unknown.get("unknown")?.len() == 4
+    assert unknown.get("couldStop")?.len() == 0
+    assert unknown.get("gaps")?.encode().contains("Laptop Rex")
+    reading.execution_role = "mini"
+    replace_data(mut w, [reading.clone()])
+    let mini = std.json.Value.parse(reply(w, ["sleep"]))?
+    assert mini.get("continues")?.len() == 1
+    assert mini.get("continues")?.at(0)?.get("ageSeconds")?.as_u64() == .Some(299)
+    assert mini.get("unknown")?.len() == 3
+    assert mini.get("gaps")?.len() >= 2
+    reading.execution_role = "laptop"
+    replace_data(mut w, [reading])
+    assert std.json.Value.parse(reply(w, ["sleep"]))?.get("couldStop")?.len() == 1
+    assert std.json.Value.parse(reply_at(w, ["sleep"], 301000))?.get("couldStop")?.len() == 0
+}
+
+priv struct SleepItem {
+    obs: Obs,
+    role: str = "",
+    age: i64 = -1,
+    reason: str = "",
+}
+
+priv struct SleepReport {
+    groups: SleepSummary = SleepSummary {},
+    items: Map<str, SleepItem> = Map.new<str, SleepItem>(),
+    gaps: Vec<str> = [],
+    caveat: str = "Execution host only. Unobserved laptop or device dependencies may interrupt Mini work.",
+}
+
+// Only demo fixtures can derive a role from a friendly host label.
+priv fn sleep_role(w: Workspace, reading: Reading) -> str {
+    if w.demo { std.text.lower(reading.host) } else { reading.execution_role.clone() }
+}
+
+priv fn sleep_item(w: Workspace, row: Work, now: i64) -> SleepItem {
+    let item = SleepItem { obs: row.item.clone() }
+    let found = false
+    for o in row.observations {
+        if o.source != "rex" || o.state != "working" { continue }
+        if found {
+            item.reason = "Multiple execution observations"
+            return item
+        }
+        item.obs = o.clone()
+        found = true
+    }
+    let at = timestamp(item.obs.updated_at)
+    if at >= 0 && at <= now { item.age = now - at }
+    if item.obs.cached || row.item.cached { item.reason = "Cached"; return item }
+    if !found || row.item.state != "working" { item.reason = "Activity unconfirmed"; return item }
+    if !w.demo && (item.age < 0 || item.age >= 300000 || at > w.now || w.now > now) {
+        item.reason = "Stale or unknown activity time"
+        return item
+    }
+    let matches: u64 = 0
+    for source in w.data {
+        if source.source != "rex" || source.host != item.obs.host { continue }
+        for record in source.items {
+            if record.id != item.obs.id { continue }
+            matches += 1
+            if source.coverage == "ready" || source.coverage == "partial" {
+                item.role = sleep_role(w, source)
+            }
+        }
+    }
+    if matches != 1 || (item.role != "mini" && item.role != "laptop") {
+        item.reason = "Unconfirmed execution host"
+        item.role = ""
+    }
+    item
+}
+
+priv fn sleep_report(w: Workspace, now: i64) -> SleepReport {
+    let report = SleepReport {}
+    // Put the remote gap first so a viewer-only connection cannot be mistaken
+    // for an observed laptop with zero active work.
+    let laptop = false
+    for source in w.data {
+        if source.source != "rex" || sleep_role(w, source) != "laptop" { continue }
+        laptop = true
+        if source.coverage != "ready" {
+            report.gaps.push(clean("Laptop Rex · ${source.coverage} · ${source.message}"))
+        }
+    }
+    if !laptop { report.gaps.push("Laptop Rex not configured or missing") }
+    if !w.demo && (w.now > now || now - w.now >= 300000) {
+        report.gaps.push("Workspace snapshot stale or clock changed")
+    }
+    for source in w.data {
+        if source.source == "rex" {
+            let role = sleep_role(w, source)
+            if role == "laptop" { continue }
+            if role != "mini" { report.gaps.push("Local Rex role unconfirmed") }
+        }
+        if source.coverage != "ready" {
+            report.gaps.push(clean("${source.host} ${source.source} · ${source.coverage}"))
+        }
+    }
+    let context = context_counts(w.all)
+    if context.unknown > 0 { report.gaps.push("${context.unknown} Soma sessions with unknown activity") }
+    let work: Vec<SleepEvidence> = []
+    for row in w.all {
+        if is_context(row) || row.item.state == "archived" || turn_finished(row.item) { continue }
+        let item = sleep_item(w, row, now)
+        let evidence = SleepEvidence { key: row.key.clone() }
+        if item.reason.is_empty() {
+            evidence.coverage = .Fresh
+            evidence.dependency = if item.role == "laptop" { .Laptop } else { .Independent }
+        }
+        work.push(move evidence)
+        report.items.insert(row.key.clone(), move item)
+    }
+    report.groups = sleep_summary(work)
+    report
+}
+
+priv fn sleep_group_lines(mut lines: Vec<str>, report: SleepReport, label: str, keys: Vec<str>) {
+    lines.push("$label · ${keys.len()}")
+    if label == "Could stop" && !report.gaps.is_empty() {
+        lines.push("Coverage gap · ${report.gaps[0]}")
+    }
+    for k in keys {
+        let .Some(item) = report.items.get_view(k) else { continue }
+        let age = if item.age < 0 { "" } else { " · ${item.age / 1000}s" }
+        let note = if item.reason.is_empty() { item.role.clone() } else { item.reason.clone() }
+        lines.push(clean("  ${item.obs.project} / ${item.obs.title} · $note$age"))
+    }
+}
+
+pub fn sleep_lines(w: Workspace) -> Vec<str> {
+    let report = sleep_report(w, w.now)
+    let lines: Vec<str> = []
+    sleep_group_lines(mut lines, report, "Could stop", report.groups.could_stop)
+    sleep_group_lines(mut lines, report, "Continues on Mini", report.groups.continues)
+    lines.push(report.caveat.clone())
+    for i in 1..report.gaps.len() { lines.push("Coverage gap · ${report.gaps[i]}") }
+    sleep_group_lines(mut lines, report, "Unknown", report.groups.unknown)
+    lines
+}
+
+priv fn sleep_values(report: SleepReport, keys: Vec<str>) -> std.json.Value {
+    let values: Vec<std.json.Value> = []
+    for k in keys {
+        let .Some(item) = report.items.get_view(k) else { continue }
+        let obj = summary(k, item.obs)
+        if !item.role.is_empty() { obj.push("executionRole", text_value(item.role)) }
+        if !item.reason.is_empty() { obj.push("reason", text_value(item.reason)) }
+        if item.age >= 0 { obj.push("ageSeconds", number_value((item.age / 1000).to_u64())) }
+        else { obj.push("ageSeconds", .Null) }
+        values.push(obj.finish())
+    }
+    list_value(move values)
+}
+
+priv fn sleep_json(w: Workspace, now: i64) -> str {
+    if w.data.is_empty() { return r#"{"ok":false,"error":"not-ready"}"# }
+    let report = sleep_report(w, now)
+    let obj = std.json.object()
+    obj.push("ok", .Bool(true))
+    obj.push("demo", .Bool(w.demo))
+    obj.push("couldStop", sleep_values(report, report.groups.could_stop))
+    obj.push("continues", sleep_values(report, report.groups.continues))
+    obj.push("unknown", sleep_values(report, report.groups.unknown))
+    let gaps: Vec<std.json.Value> = []
+    for gap in report.gaps { gaps.push(text_value(gap)) }
+    obj.push("gaps", list_value(move gaps))
+    obj.push("caveat", text_value(report.caveat))
+    obj.push("coverage", coverage_value(w.data))
+    obj.finish().encode()
+}
+
+test "sleep shows unavailable laptop explanations before long unknown lists" {
+    let w = workspace(false)
+    replace_data(mut w, [
+        Reading { source: "rex", execution_role: "mini", coverage: "ready",
+            items: [Obs { source: "rex", state: "limited", title: "uncertain" }] },
+        Reading { source: "rex", host: "Laptop", execution_role: "laptop", coverage: "unavailable",
+            message: "Connected viewer only" },
+    ])
+    assert sleep_lines(w)[1].contains("Connected viewer only")
+    let result = std.json.Value.parse(reply(w, ["sleep"]))?
+    assert result.get("gaps")?.at(0)?.encode().contains("Connected viewer only")
+}
