@@ -40,6 +40,8 @@ if Path("test.sqlite").exists():
 if Path("flip").exists():
     drained = not drained
 now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00","Z")
+if Path("cached").exists():
+    now = (datetime.datetime.now(datetime.timezone.utc)-datetime.timedelta(seconds=30)).isoformat(timespec="milliseconds").replace("+00:00","Z")
 print(json.dumps(dict(generatedAt=now, refreshing=False, refreshError=None,
     maps=[dict(key="acme/tool#1",ok=True, servedOnly=False,lane="headless",walk="full")],
     gates=dict(drainedMaps=["acme/tool#1"] if drained else [])))+"200",end="")
@@ -54,6 +56,7 @@ assert args == ["drain","--map","acme/tool#1"] + (["--off"] if off else []) + ["
 with open("calls","a") as f:
     f.write("call\n")
 if Path("uncertain").exists():
+    Path("gate").touch()
     print("unconfirmed")
     sys.exit(0)
 if Path("wrong").exists():
@@ -114,10 +117,13 @@ print(json.dumps(dict(scope="map",key="acme/tool#1",was=was,drained=not off)))
     run("--apply","drain",1,"state changed",lambda: (home/"flip").touch())
     (home/"flip").unlink()
     run("--apply","drain",1,"state changed",lambda: config.write_text(config.read_text()+"\n"))
+    run("--apply","drain",1,"state changed",lambda: (home/"cached").touch())
+    (home/"cached").unlink()
     assert not calls.exists()
     for case in ("uncertain","wrong"):
         (home/case).touch()
-        run("--apply","drain",1,"Unconfirmed")
+        run("--apply","drain",1,"Observed gate: drained" if case == "uncertain" else "Observed gate: open")
+        (home/"gate").unlink(missing_ok=True)
         (home/case).unlink()
     run("--apply","drain",0,"is drained")
     run("--apply",None,0,"already")

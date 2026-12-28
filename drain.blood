@@ -67,6 +67,20 @@ priv fn current_gate(key: str) -> DrainPreview needs {std.sys.Process, std.sys.C
     gate
 }
 
+priv fn confirm_drain(key: str, config: str, off: bool) -> bool needs {std.sys.Stdio} {
+    let verb = if off { "undrain" } else { "drain" }
+    let impact = if off { "Lifting this drain can allow new work to start immediately." }
+        else { "Block new claims. Running workers, queued resumes, sweeps and merges can continue." }
+    std.sys.Stdio.write_out("Local headless map $key\nConfig $config\n$impact\nType $verb within 60 seconds to confirm, or press Enter to cancel: ") ?? return false
+    let input = std.bytes.Bytes.new()
+    let count = std.sys.Stdio.read_in(mut input) ?? 0
+    if count == 0 || (input.to_str() ?? "") != "$verb\n" {
+        std.sys.Stdio.eprintln("Cancelled. No changes made.")
+        return false
+    }
+    true
+}
+
 priv fn change_gate(key: str, off: bool, before: DrainPreview) -> u8 needs {std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Env, std.sys.Fs} {
     let desired: DrainPreview = if off { .Open } else { .Drained }
     if before == desired {
@@ -89,17 +103,8 @@ priv fn change_gate(key: str, off: bool, before: DrainPreview) -> u8 needs {std.
         std.sys.Stdio.eprintln("Cannot read the local Ranger config. No changes made.")
         return 1
     }
-    let verb = if off { "undrain" } else { "drain" }
-    let impact = if off { "Lifting this drain can allow new work to start immediately." }
-        else { "Block new claims. Running workers, queued resumes, sweeps and merges can continue." }
     let deadline = std.sys.Clock.now() + 60000000000
-    std.sys.Stdio.write_out("Local headless map $key\nConfig $config\n$impact\nType $verb within 60 seconds to confirm, or press Enter to cancel: ") ?? return 1
-    let input = std.bytes.Bytes.new()
-    let count = std.sys.Stdio.read_in(mut input) ?? 0
-    if count == 0 || (input.to_str() ?? "") != "$verb\n" {
-        std.sys.Stdio.eprintln("Cancelled. No changes made.")
-        return 1
-    }
+    if !confirm_drain(key,config,off) { return 1 }
     if current_gate(key) != before || local_config(config) != original || std.sys.Clock.now() >= deadline {
         std.sys.Stdio.eprintln("Approval expired or Ranger state changed. No changes made.")
         return 1
@@ -133,6 +138,10 @@ pub fn drain_cli(args: Vec<str>) -> u8 needs {std.sys.Process, std.sys.Clock, st
         .Inactive => "Ranger does not walk this map.",
         .Drained => "Local headless map $key is already drained.",
         .Open => "Local headless map $key has an open drain gate. Draining would block new claims on this map. Running workers, queued resumes, sweeps and merges could continue.",
+    }
+    if args[1] != "--preview" {
+        std.sys.Stdio.eprintln("$message No changes made.")
+        return 1
     }
     std.sys.Stdio.write_out("Preview only. $message No changes made.\n") ?? return 1
     if state == .Open || state == .Drained { 0 } else { 1 }
