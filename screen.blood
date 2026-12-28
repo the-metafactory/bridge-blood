@@ -190,6 +190,14 @@ priv fn inspect_screen(w: Workspace, width: u64, height: u64, color: bool) -> st
         ((w.rows[w.selected].item.pending_questions || (w.demo && w.rows[w.selected].item.id == "release")) && !handled(w,w.rows[w.selected]))) {
         help.push(if w.composer.key.is_empty() { "a answer questions" } else { "a resume saved reply" })
     }
+    if !evidence && !w.demo && w.selected < w.rows.len() {
+        for o in w.rows[w.selected].observations {
+            if o.source == "ranger" && !o.cached {
+                help.push(if o.ranger.list == "current" { "D drain / reopen   X stop" } else { "D drain / reopen   R resume" })
+                break
+            }
+        }
+    }
     let notes: Vec<str> = []
     if w.notice != row_notice(w) { detail_wrap(mut notes, w.notice, width) }
     // Move long notices into the scrollable area rather than clipping the
@@ -378,6 +386,7 @@ priv fn client_screen(w: Workspace, width: u64, height: u64, color: bool) -> str
 priv fn screen(w: Workspace, columns: u64, height: u64, color: bool) -> str {
     if columns < 36 || height < 10 { return fit_cell("Bridge · enlarge terminal", if columns > 0 { columns - 1 } else { 0 }) }
     let width = columns - 1
+    if w.page == "control" { return control_screen(w.control,width,height,color) }
     if w.page == "compose" { return compose_screen(w,width,height,color) }
     if w.page == "clients" { return client_screen(w, width, height, color) }
     if w.page == "detail" || w.page == "evidence" { return inspect_screen(w, width, height, color) }

@@ -35,6 +35,22 @@ A noninteractive invocation also prints one snapshot. Keep snapshots and query r
 
 Missing sources limit coverage. Counts describe observed rows, and multiple rows may refer to the same task. Only an explicit work identity links observations across sources. By default, live mode reads one machine.
 
+## Control a local Ranger task
+
+Highlight a Ranger row and press **Enter**. Use an uppercase key in task details. Review the exact map and, for a worker, its node and generation. Press **Esc** to cancel. Each approval expires after 60 seconds. Press **b** after the result to refresh the list.
+
+| Key | Scope | Approval |
+| --- | --- | --- |
+| **D** | Block new claims on one headless map or reopen it. The preview shows active workers, queued resumes and pending merges when available. | Type `drain` or `reopen` as shown, then Enter. |
+| **R** | Resume a parked or failed implementation task on an open headless map. | After independently checking that the technical blocker has cleared, type `cleared` and press Enter. Confirm there is no operator hold with `resume` and Enter. |
+| **X** | Stop one active worker generation and its process group. Unsaved progress can be lost. | Type `stop` and press Enter. |
+
+In a live pair you can also ask Ivy to **pause this project**. Ivy uses the pinned task if present, otherwise the highlight. The proposal opens in Bridge. Only you can approve it. If a pin conflicts with the task you opened manually, release the pin with **p** first.
+
+The controls use the local Ranger installation described below. An exact Ranger observation is required. Bridge never derives a worker from a terminal title. The operator must check external holds and blocker clearance. Ranger reports the original reason and cannot certify that an external issue has been resolved. Bridge limits resumes to host load, transient errors, failed probes and substrate limits. It refuses unknown reasons, conflicting identities, existing queues, pauses and known holds. Ranger’s `--when-free` can start a worker immediately. Bridge checks the returned queue entry or a new generation and PID. Only stop accepts an atomic generation guard in Ranger. Resume rechecks the generation just before dispatch, so avoid simultaneous operator changes.
+
+A stop needs both a successful receipt and a matching, settled journal row. A pending or unconfirmed result requires checking Ranger. Bridge never retries automatically. Run `python3 scripts/check-controls.py` for a terminal and paired socket walkthrough using isolated fixtures.
+
 ## Drain or reopen one local Ranger map
 
 Use the exact headless map key shown by the local Ranger dashboard. Replace the example key below. Preview is read-only.
@@ -64,7 +80,7 @@ BRIDGE_LAPTOP_REX=registered-label ./bridge_blood sleep --once
 
 Use the first command for the workspace or the second for a standalone JSON report. The same setting works with `./bridge_blood launch`. For Mini-only readings, set `BRIDGE_LOCAL_ROLE=mini` on the Mini. Without either setting the local role remains unconfirmed. Run `./bridge_blood sleep --once --demo` to try the report with simulated readings.
 
-**c** shows sleep impact across the inventory even when the list is filtered. The page refreshes about once a minute. Press **r** for a fresh reading or **s** for source coverage by host. **Could stop** lists active Laptop work. **Continues on Mini** lists active Mini work. These estimates require a Rex activity report less than five minutes old and a known execution host. A Mini job can still depend on a laptop device that Bridge cannot see. Check **Unknown** and coverage gaps before closing the laptop. A missing connection leaves the outcome open. Bridge leaves sleep settings unchanged and cannot restart work.
+**c** shows sleep impact across the inventory even when the list is filtered. The page refreshes about once a minute. Press **r** for a fresh reading or **s** for source coverage by host. **Could stop** lists active Laptop work. **Continues on Mini** lists active Mini work. These estimates require a Rex activity report less than five minutes old and a known execution host. A Mini job can still depend on a laptop device that Bridge cannot see. Check **Unknown** and coverage gaps before closing the laptop. A missing connection leaves the outcome open. The sleep report never changes power settings or restarts work.
 
 ### Verify a laptop over SSH
 
@@ -265,7 +281,7 @@ See the [independent handoff review](docs/handoff-review.md) for a walkthrough o
 
 ### Handoff decisions
 
-The live workspace cannot dispatch work. The following rules guide the simulations and future implementation.
+The following handoff rules guide the simulations and future implementation. The local Ranger controls above have separate approval steps.
 
 - **Q51 · Choosing the reviewer.** Ivy will verify that the named agent is assigned to the work. If the request is ambiguous, Ivy will ask which agent to use before dispatch.
 - **Q52 · Waiting for a session.** If the laptop is online but the reviewer’s session is absent, Bridge will queue the request. Ivy will ask before starting any session that could incur model costs. Before dispatch, Bridge will recheck the deadline, assignment, session availability and authorization. Expired requests will stay unsent.

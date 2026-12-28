@@ -1,0 +1,173 @@
+namespace bridge_blood
+
+priv struct WorkerCheck {
+    generation: u64 = 0, status: str = "", stamp: str = "", pid: u64 = 0,
+    settled: bool = false, resumable: bool = false, outcome: str = "",
+}
+
+priv fn worker_record(body: str, t: RangerTarget) -> WorkerCheck {
+    let bad = WorkerCheck {}
+    if !valid_document(body) { return bad }
+    let root = std.json.Cursor.new(body)
+    let rows = root.field("workers") ?? return bad
+    let .Some(row) = rows.next_elem() ?? return bad else { return bad }
+    if (rows.next_elem() ?? return bad).is_some() || jtext(row,"repo") != t.repo ||
+        jtext(row,"nodeId") != t.node || (row.u64_or("root",0) ?? 0) != t.root { return bad }
+    let status = jtext(row,"status")
+    let time = if status == "parked" || status == "failed" { "finishedAt" } else { "startedAt" }
+    let cleared = json_null(row,"pid") && json_null(row,"workerPgid")
+    let record = WorkerCheck { generation:row.u64_or("generation",0) ?? 0, status,
+        pid:row.u64_or("pid",0) ?? 0, stamp:jtext(row,time), settled:cleared,
+        outcome:jtext(row,"outcome") }
+    if jtext(row,"phase") == "close" { return bad }
+    let alerts = root.field("escalations") ?? return record
+    if (alerts.next_elem() ?? return record).is_some() { return record }
+    record.resumable = !(root.bool_or("paused",true) ?? true) && !(row.bool_or("operatorHold",false) ?? true) &&
+        jtext(row,"lane") == "implement"
+    record
+}
+
+priv fn journal_worker(c: Control) -> WorkerCheck needs {std.sys.Process} {
+    let t = c.target
+    let body = run_capture("${c.home}/.local/bin/ranger",["journal","--repo",t.repo.clone(),"--node",t.node.clone(),
+        "--config","${c.home}/.config/ranger/ranger.yaml"],5000000000)
+    worker_record(body,t)
+}
+
+priv fn queue_state(body:str,t:RangerTarget,stamp:str) -> str {
+    if !valid_document(body) { return "unknown" }
+    let queues = std.json.Cursor.new(body).field("resumeQueue") ?? return "unknown"
+    let lane = queues.field("headless") ?? return "unknown"
+    let entries = lane.field("entries") ?? return "unknown"
+    let state = "absent"
+    loop {
+        let .Some(entry) = entries.next_elem() ?? return "unknown" else { break }
+        if jtext(entry,"repo") != t.repo || jtext(entry,"nodeId") != t.node { continue }
+        if state != "absent" || jtext(entry,"key") != t.map ||
+            (entry.u64_or("root",0) ?? 0) != t.root || stamp.is_empty() || jtext(entry,"queuedAt") != stamp { return "unknown" }
+        state = "queued"
+    }
+    state
+}
+
+priv fn worker_allowed(c:Control, record:WorkerCheck, body:str) -> bool {
+    let t = c.target
+    if record.generation == 0 || timestamp(t.stamp) <= 0 || record.stamp != t.stamp ||
+        t.status != record.status || (c.generation != 0 && record.generation != c.generation) { return false }
+    if c.action == "stop" {
+        return t.list == "current" && (t.status == "running" || t.status == "claimed") &&
+            t.pid > 0 && t.pid == record.pid
+    }
+    if c.action != "resume" || t.list != "needsYou" || (t.status != "parked" && t.status != "failed") ||
+        !t.resumable || !record.resumable || t.detail.trim().is_empty() || t.detail.len() > 400 ||
+        (t.reason != "host load" && t.reason != "transient" && t.reason != "probes failed" && t.reason != "substrate capped") ||
+        queue_state(body,t,"") != "absent" { return false }
+    let gates = std.json.Cursor.new(body).field("gates") ?? return false
+    if gates.bool_or("paused",true) ?? true { return false }
+    let reason = std.text.lower("${t.detail} ${record.outcome}")
+    !reason.contains("operator hold") && !reason.contains("do not resume") && !reason.contains("needs-eye") &&
+        !reason.contains("operator intervention") && !reason.contains("manual hold")
+}
+
+priv fn prepare_worker(mut c:Control,body:str,gate:DrainPreview) -> str needs {std.sys.Process} {
+    if c.action == "resume" && gate != .Open { return "Map drained. Reopen it separately first." }
+    let record = journal_worker(c)
+    if !worker_allowed(c,record,body) {
+        return if c.action == "stop" { "No exact active worker generation. Refresh and check Ranger." }
+            else { "Resume refused. Check the technical blocker, holds, queue and worker identity in Ranger." }
+    }
+    c.generation = record.generation
+    if c.action == "stop" {
+        c.word = "stop"
+        c.impact = "Stop this worker and its process group. Work in progress may be lost."
+    } else {
+        c.word = "cleared"
+        c.impact = "Recorded blocker · ${c.target.reason} · ${c.target.detail} / Confirm only if you verified the blocker has cleared."
+    }
+    ""
+}
+
+priv fn run_worker(c:Control,path:str) -> str needs {std.sys.Process} {
+    let stop = c.action == "stop"
+    let cmd = std.sys.command("${c.home}/.local/bin/ranger")
+    std.sys.arg(mut cmd,if stop { "stop-node" } else { "resume-node" })
+    std.sys.arg(mut cmd,c.target.node)
+    std.sys.arg(mut cmd,"--map")
+    std.sys.arg(mut cmd,c.target.map)
+    if stop {
+        std.sys.arg(mut cmd,"--generation")
+        std.sys.arg(mut cmd,"${c.generation}")
+    } else { std.sys.arg(mut cmd,"--when-free") }
+    std.sys.arg(mut cmd,"--config")
+    std.sys.arg(mut cmd,path)
+    std.sys.timeout(mut cmd,30000000000)
+    let out = std.sys.Process.run(cmd) ?? return ""
+    if out.timed_out || out.status != (std.sys.Exit.Code {code:0}) { return "" }
+    out.stdout
+}
+
+priv fn verified_worker(c:Control,reply:str,after:WorkerCheck,body:str) -> bool {
+    if !valid_document(reply) { return false }
+    let row = std.json.Cursor.new(reply)
+    let t = c.target
+    if jtext(row,"nodeId") != t.node || c.generation == 0 { return false }
+    if c.action == "stop" {
+        let state = jtext(row,"state")
+        return (row.bool_or("ok",false) ?? false) && (state == "stopped" || state == "already-stopped") &&
+            jtext(row,"map") == t.map && (row.u64_or("generation",0) ?? 0) == c.generation &&
+            (row.u64_or("recordedGeneration",0) ?? 0) == c.generation && after.generation == c.generation &&
+            after.status == "stop-requested" && after.settled
+    }
+    if jtext(row,"repo") != t.repo || (row.u64_or("root",0) ?? 0) != t.root { return false }
+    if row.bool_or("queued",false) ?? false {
+        let stamp = jtext(row,"queuedAt")
+        return jtext(row,"lane") == "headless" && timestamp(stamp) > 0 &&
+            after.generation == c.generation && after.status == t.status && queue_state(body,t,stamp) == "queued"
+    }
+    return jtext(row,"kind") == "started" && jtext(row,"was") == t.status && after.pid > 0 &&
+        (row.u64_or("pid",0) ?? 0) == after.pid && after.generation > 0 && after.generation-1 == c.generation &&
+        (after.status == "claimed" || after.status == "running")
+}
+
+priv fn apply_worker(c:Control,body:str,path:str) -> str needs {std.sys.Process,std.sys.Clock,std.sys.Fs} {
+    let before = journal_worker(c)
+    if !worker_allowed(c,before,body) || local_config(path) != c.config || std.sys.Clock.now() >= c.deadline {
+        return "Worker changed or approval expired. No request sent."
+    }
+    let reply = run_worker(c,path)
+    let after = journal_worker(c)
+    let start = now_ms()
+    let state = if c.action == "resume" { ranger_document() } else { "" }
+    if local_config(path) == c.config && verified_worker(c,reply,after,state) {
+        if c.action == "stop" { return "Verified · worker stopped." }
+        if after.generation != c.generation { return "Verified · generation ${after.generation} started." }
+        if preview_drain(state,c.target.map,now_ms()) == .Open && ranger_time(std.json.Cursor.new(state),now_ms()) >= start { return "Verified · resume queued. Work has not been verified running." }
+    }
+    if c.action == "stop" && after.generation == c.generation && after.status == "stop-requested" && !after.settled { return "Stop pending. Check Ranger before retrying." }
+    "Unconfirmed. Check Ranger before retrying."
+}
+
+test "stop requires both the same generation receipt and settled process identities" {
+    let c = Control { action:"stop", generation:7, target:RangerTarget { node:"9",map:"acme/tool#1" } }
+    let reply = r#"{"nodeId":"9","ok":true,"state":"stopped","map":"acme/tool#1","generation":7,"recordedGeneration":7}"#
+    let after = WorkerCheck { generation:7, status:"stop-requested", settled:true }
+    assert verified_worker(c,reply,after,"")
+    assert !verified_worker(c,reply.replace("stopped","stopping"),after,"")
+    assert !verified_worker(c,reply.replace("acme/tool","acme/other"),after,"")
+    assert !verified_worker(c,reply,WorkerCheck { generation:8,..after.clone() },"")
+    assert !verified_worker(c,reply,WorkerCheck { settled:false,..after },"")
+}
+
+test "resume refuses policy blocks, operator holds, pauses and unknown queues" {
+    let stamp = "2026-01-01T00:00:00Z"
+    let t = RangerTarget { list:"needsYou",status:"parked",reason:"transient",detail:"network",stamp:stamp.clone(),resumable:true }
+    let c = Control { action:"resume",target:t }
+    let record = WorkerCheck { status:"parked",stamp,generation:7,resumable:true }
+    let body = r#"{"gates":{"paused":false},"resumeQueue":{"headless":{"entries":[]}}}"#
+    assert worker_allowed(c,record,body)
+    assert !worker_allowed(c,record,"{}")
+    assert !worker_allowed(c,record,body.replace("false","true"))
+    assert !worker_allowed(c,WorkerCheck { outcome:"Operator hold",..record.clone() },body)
+    c.target.reason = "policy blocked"
+    assert !worker_allowed(c,record,body)
+}

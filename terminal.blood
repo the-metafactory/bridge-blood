@@ -8,6 +8,17 @@ priv fn refresh(mut w: Workspace, pair: Pair) needs {std.sys.Clock, std.sys.Env,
 }
 
 priv fn terminal_keys(mut w: Workspace, input: str) -> str needs {std.sys.Fs, std.sys.Env, std.os.Libc, std.sys.Clock, std.sys.Process} {
+    if w.page == "control" {
+        if input == "\x03" || input == "\x04" { return "quit" }
+        return control_input(mut w,input)
+    }
+    if w.page == "detail" && (input == "D" || input == "R" || input == "X") {
+        let action = if input == "D" { "gate" } else if input == "R" { "resume" } else { "stop" }
+        let target = highlighted(w)
+        let reason = begin_control(mut w, target, action, false)
+        if !reason.is_empty() { w.notice = move reason }
+        return "draw"
+    }
     let i: u64 = 0
     while i < input.len() {
         let start = i
@@ -89,11 +100,13 @@ priv fn interact(mut w: Workspace, pair: Pair, listener: i32) needs {
             pending = true
             reload = false
         }
+        if w.page == "control" && expire_control(mut w.control,std.sys.Clock.now()) { pending = true }
         let size = std.sys.Tty.winsize(stdin)?
         let dims = size.cols.to_u64() * 65536 + size.rows.to_u64()
         if pending || dims != previous {
             let frame = screen(w, size.cols.to_u64(), size.rows.to_u64(), color).replace("\n", "\x1b[K\r\n")
             std.sys.Stdio.write_out("\x1b[H${frame}\x1b[K\x1b[J")?
+            w.control.presented = w.page == "control" && control_fits(w.control,size.cols.to_u64(),size.rows.to_u64())
             w.nav_presented = w.page == "clients" && size.cols >= 36 && size.rows >= 10
             w.composer.presented = w.page == "compose" && size.cols >= 36 && size.rows >= 10
             previous = dims

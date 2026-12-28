@@ -1,0 +1,235 @@
+namespace bridge_blood
+
+@derive(Eq)
+pub struct RangerTarget {
+    pub list: str = "", pub repo: str = "", pub root: u64 = 0, pub map: str = "",
+    pub node: str = "", pub status: str = "", pub stamp: str = "", pub pid: u64 = 0,
+    pub reason: str = "", pub detail: str = "", pub resumable: bool = false,
+}
+
+pub struct Control {
+    pub target: RangerTarget = RangerTarget {},
+    pub action: str = "", pub word: str = "", pub typed: str = "",
+    pub home: str = "", pub config: str = "", pub generation: u64 = 0,
+    pub impact: str = "", pub deadline: u64 = 0, pub presented: bool = false,
+    pub back: str = "", pub result: str = "", pub paired: bool = false,
+}
+
+priv fn json_null(row: std.json.Cursor, name: str) -> bool {
+    let value = row.field(name) ?? return false
+    (value.kind() ?? .Bool) is .Null
+}
+
+priv fn ranger_target(row: std.json.Cursor, list: str) -> RangerTarget {
+    let repo = jtext(row,"repo")
+    let root = row.u64_or("root",0) ?? 0
+    let node = jtext(row,"nodeId")
+    let current = list == "current"
+    let map = "$repo#$root"
+    let bad = RangerTarget {}
+    if root == 0 || repo.is_empty() || !repo.contains("/") || repo.starts_with("-") ||
+        node.is_empty() || node.len() > 20 || map.len() > 256 { return bad }
+    for c in repo.chars() {
+        if !(c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 ||
+            c == 45 || c == 46 || c == 47 || c == 58 || c == 95) { return bad }
+    }
+    for c in node.chars() { if c < 48 || c > 57 { return bad } }
+    if current && (row.bool_or("stale",true) ?? true) { return bad }
+    if !current && jtext(row,"key") != map { return bad }
+    let t = RangerTarget { repo, root, map, node, list:list.clone(), status:jtext(row,"status"),
+        stamp:jtext(row,if current { "startedAt" } else { "endedAt" }), pid:row.u64_or("pid",0) ?? 0 }
+    if !current {
+        let reason = row.field("reason") ?? return t
+        t.reason = jtext(reason,"class")
+        t.detail = jtext(reason,"detail")
+        let actions = row.field("actions") ?? return t
+        t.resumable = (actions.bool_or("resume",false) ?? false) && json_null(row,"queued") &&
+            !(row.bool_or("operatorHold",false) ?? true)
+    }
+    t
+}
+
+priv fn fresh_target(body: str, t: RangerTarget) -> bool {
+    let rows = std.json.Cursor.new(body).field(t.list) ?? return false
+    let found = false
+    loop {
+        let .Some(row) = rows.next_elem() ?? return false else { break }
+        if jtext(row,"repo") != t.repo || jtext(row,"nodeId") != t.node { continue }
+        if found || ranger_target(row,t.list) != t { return false }
+        found = true
+    }
+    found
+}
+
+priv fn gate_impact(body: str, t: RangerTarget) -> str {
+    let root = std.json.Cursor.new(body)
+    let gap = "Activity counts unavailable."
+    let queues = root.field("resumeQueue") ?? return gap
+    let lane = queues.field("headless") ?? return gap
+    let counts: Vec<str> = []
+    let lists:Vec<str> = ["current","entries","awaitingMerge"]
+    for name in lists {
+        let rows = if name == "entries" { lane.field(name) ?? return gap } else { root.field(name) ?? return gap }
+        let n:u64 = 0
+        loop {
+            let .Some(row) = rows.next_elem() ?? return gap else { break }
+            if jtext(row,"repo") == t.repo && (row.u64_or("root",0) ?? 0) == t.root { n += 1 }
+        }
+        counts.push("$n")
+    }
+    "${counts[0]} active · ${counts[1]} queued resumes · ${counts[2]} awaiting merge"
+}
+
+priv fn begin_control(mut w: Workspace, key: str, action: str, paired: bool) -> str
+    needs {std.sys.Env,std.sys.Fs,std.sys.Process,std.sys.Clock} {
+    if w.demo || (std.os.env("BRIDGE_DEMO") ?? "") == "1" { return "Controls are live only." }
+    if w.page != "detail" && w.page != "list" { return "Finish the current screen first." }
+    let effective = if w.pin.is_empty() { highlighted(w) } else { w.pin.clone() }
+    if key.is_empty() || key != effective { return "Selection changed or pin conflicts. Check the target." }
+    let targets: Vec<RangerTarget> = []
+    for row in w.all {
+        if row.key != key { continue }
+        for o in row.observations {
+            if o.source == "ranger" && !o.cached { targets.push(o.ranger.clone()) }
+        }
+    }
+    if targets.len() != 1 || targets[0].map.is_empty() { return "Select one verified local Ranger task." }
+    let t = targets[0].clone()
+    let home = std.os.env("HOME") ?? ""
+    let path = "$home/.config/ranger/ranger.yaml"
+    if !home.starts_with("/") || clean(home) != home || (std.os.env("RANGER_CONFIG") ?? path) != path {
+        return "Default local Ranger config required."
+    }
+    let config = local_config(path)
+    if config.is_empty() { return "Cannot verify local Ranger configuration." }
+    let start = now_ms()
+    let body = ranger_document()
+    let gate = preview_drain(body,t.map,now_ms())
+    if gate == .Visual && action != "stop" { return "Only an exact worker stop is available for visual maps." }
+    if (gate != .Open && gate != .Drained && gate != .Visual) || ranger_time(std.json.Cursor.new(body),now_ms()) < start ||
+        !fresh_target(body,t) { return "Ranger target unavailable or changed. Refresh first." }
+    let c = Control { target:t.clone(),home,config,action:action.clone(),paired,back:w.page.clone() }
+    if action == "gate" || action == "drain" {
+        if action == "drain" && gate == .Drained { return "Already drained. No changes made." }
+        c.action = if gate == .Open { "drain" } else { "reopen" }
+        c.word = c.action.clone()
+        let summary = gate_impact(body,t)
+        c.impact = if gate == .Open { "Block new claims for the entire map. Workers, queued resumes, sweeps and merges can continue. $summary" }
+            else { "Reopen the map. New work can start immediately. $summary" }
+    } else {
+        let reason = prepare_worker(mut c,body,gate)
+        if !reason.is_empty() { return reason }
+    }
+    c.deadline = std.sys.Clock.now() + 60000000000
+    w.control = move c
+    w.page = "control"
+    ""
+}
+
+priv fn control_lines(c: Control, width: u64) -> Vec<str> {
+    let rows:Vec<str> = []
+    let origin = if c.paired { "Ivy proposal" } else { "Local Ranger" }
+    detail_wrap(mut rows,"$origin · ${c.action}",width)
+    detail_wrap(mut rows,"Map ${c.target.map}",width)
+    if c.paired { detail_wrap(mut rows,"Local Ranger · node #${c.target.node}",width) }
+    if c.generation > 0 {
+        detail_wrap(mut rows,"Node #${c.target.node} · generation ${c.generation}",width)
+    }
+    rows.push("")
+    if !c.result.is_empty() { detail_wrap(mut rows,c.result,width); rows.push("b back"); return rows }
+    detail_wrap(mut rows,c.impact,width)
+    rows.push("")
+    detail_wrap(mut rows,"Type ${c.word} then Enter · 60s",width)
+    rows.push("Esc cancel")
+    rows.push("> ${c.typed}")
+    rows
+}
+
+priv fn control_fits(c: Control, columns:u64, height:u64) -> bool {
+    columns >= 36 && height >= 10 && control_lines(c,columns-1).len() <= height
+}
+
+priv fn control_screen(c: Control, width:u64, height:u64, color:bool) -> str {
+    let lines = control_lines(c,width)
+    if lines.len() > height { return "Enlarge terminal · Esc cancel" }
+    let _ = lines.replace(0,decorate(lines[0],115,color)) ?? return ""
+    std.text.join(lines,"\n")
+}
+
+priv fn commit_control(c: Control) -> str needs {std.sys.Clock,std.sys.Process,std.sys.Fs} {
+    let path = "${c.home}/.config/ranger/ranger.yaml"
+    let start = now_ms()
+    let body = ranger_document()
+    let gate = preview_drain(body,c.target.map,now_ms())
+    let required:DrainPreview = if c.action == "reopen" { .Drained } else { .Open }
+    let allowed = if c.action == "stop" { gate == .Open || gate == .Drained || gate == .Visual } else { gate == required }
+    if !allowed ||
+        ranger_time(std.json.Cursor.new(body),now_ms()) < start || !fresh_target(body,c.target) ||
+        local_config(path) != c.config || std.sys.Clock.now() >= c.deadline {
+        return "Expired or changed target. No request sent."
+    }
+    if c.action == "resume" || c.action == "stop" { return apply_worker(c,body,path) }
+    let off = c.action == "reopen"
+    let ok = send_drain(c.home,path,c.target.map,off)
+    let after = current_gate(c.target.map)
+    if ok && local_config(path) == c.config && after == (if off { .Open } else { .Drained }) {
+        return if off { "Verified · map open." } else { "Verified · map drained." }
+    }
+    "Unconfirmed. Check Ranger before retrying."
+}
+
+priv fn control_input(mut w: Workspace, input:str) -> str needs {std.sys.Process,std.sys.Clock,std.sys.Fs} {
+    if input == "\x1b" || input == "b" || input == "q" {
+        let changed = !w.control.result.is_empty()
+        w.page = w.control.back.clone()
+        w.control = Control {}
+        if changed { w.page = "list"; return "refresh" }
+        return "draw"
+    }
+    if !w.control.presented || !w.control.result.is_empty() { return "draw" }
+    if expire_control(mut w.control,std.sys.Clock.now()) { return "draw" }
+    if input == "\r" || input == "\n" {
+        if w.control.typed == w.control.word {
+            if w.control.word == "cleared" {
+                w.control.word = "resume"
+                w.control.typed = ""
+                w.control.presented = false
+                w.control.impact = "Confirm no operator hold. Ranger may start work immediately or queue it until the lane is free."
+                return "draw"
+            }
+            let result = commit_control(w.control)
+            w.control.result = result
+            w.control.config = ""
+        }
+        w.control.typed = ""
+    } else if input == "\x7f" { w.control.typed = "" }
+    else if input.len() == 1 && w.control.word.starts_with("${w.control.typed}$input") { w.control.typed.push(input) }
+    else { w.control.typed = "" }
+    "draw"
+}
+
+priv fn expire_control(mut c:Control,now:u64) -> bool {
+    if !c.result.is_empty() || now < c.deadline { return false }
+    c.result = "Approval expired. No request sent."
+    c.config = ""
+    c.typed = ""
+    true
+}
+
+test "expired proposals discard typed approval and config, even between resume steps" {
+    let c = Control { action:"resume",word:"resume",config:"private",typed:"resume",deadline:42 }
+    assert !expire_control(mut c,41)
+    assert expire_control(mut c,42)
+    assert c.typed.is_empty() && c.config.is_empty() && !c.result.is_empty()
+    assert !expire_control(mut c,43)
+}
+
+test "pause proposal rejects mismatched pin and never runs in demo" {
+    provide { std.sys.Host } {
+        let w = Workspace { pin:"pinned" }
+        assert begin_control(mut w,"cursor","drain",true).contains("pin conflicts")
+        w.demo = true
+        assert begin_control(mut w,"pinned","drain",true).contains("live only")
+        assert w.page == "list"
+    }
+}
