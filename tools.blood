@@ -18,7 +18,7 @@ priv fn summary(k: str, o: Obs) -> std.json.ObjectBuilder {
     if !o.work_id.is_empty() { obj.push("workId", text_value(o.work_id)) }
     if !o.attempt_id.is_empty() { obj.push("attemptId", text_value(o.attempt_id)) }
     if !o.session_id.is_empty() { obj.push("sessionId", text_value(o.session_id)) }
-    obj.push("cached", .Bool(o.cached))
+    if !k.is_empty() || o.cached { obj.push("cached", .Bool(o.cached)) }
     obj
 }
 
@@ -204,7 +204,11 @@ pub fn reply(w: Workspace, args: Vec<str>) -> str {
 test "paired JSON query targets" {
     let w = workspace(true)
     assert reply(w, ["selected"]).starts_with(r#"{"ok":true,"#)
-    assert reply(w, ["inspect"]).contains("twelve checks passed")
+    let inspected = reply(w, ["inspect"])
+    assert inspected.contains("twelve checks passed")
+    let item = std.json.Value.parse(inspected)?.get("item")?
+    assert item.get("cached")?.as_bool() == .Some(false)
+    assert item.get("observations")?.at(0)?.get_view("cached") is .None
     assert reply(w, ["status", "--brief"]).contains("workload")
     assert reply(w, ["status", "--brief", "--all"]).contains("usage")
     key(mut w, "p")
