@@ -179,7 +179,7 @@ priv fn screen(w: Workspace, columns: u64, height: u64, color: bool) -> str {
     let mode = if w.demo { "DEMO" } else { "LOCAL" }
     let plural = if decisions == 1 { "" } else { "s" }
     let headline = "BRIDGE / $mode  $decisions decision$plural"
-    if notices > 0 { headline.push(" · $notices notices") }
+    if notices == 1 { headline.push(" · 1 notice") } else if notices > 1 { headline.push(" · $notices notices") }
     if reviews == 1 { headline.push(" · 1 review") } else { headline.push(" · $reviews reviews") }
     if finished > 0 { headline.push(" · $finished finished") }
     out.push(decorate(fit_cell(headline, width), 115, color))
@@ -271,6 +271,8 @@ test "display labels keep session evidence distinct from requests" {
     assert display_tag(merge) == "Merge wait"
     merge.notice_status = "awaiting-merge"
     assert display_tag(merge) == "Notice"
+    let single = screen(Workspace { rows: [Work { item: merge.clone() }] }, 120, 20, false)
+    assert single.contains("1 notice ·")
     merge.cached = true
     assert display_tag(merge) == "Cached"
 }
