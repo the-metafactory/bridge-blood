@@ -29,7 +29,7 @@ Press **c** to ask “Can I close the laptop?” In the demo, sleep could interr
 
 A noninteractive invocation also prints one snapshot. Keep snapshots and query results private. They can contain task titles, locations and other metadata. Interactive live mode refreshes the list about once a minute. Press **s** to check coverage.
 
-- **Rex** uses the local `rex` CLI to read terminal locations, foreground processes and program reports. A finished turn may still need review.
+- **Rex** uses the local `rex` CLI to read terminal locations, foreground processes and program reports. A turn can end with an unanswered question.
 - **Ranger** reads the dashboard at `http://127.0.0.1:7311/api/state` through the system curl. An unresolved notice can describe an older operator hold. Verify the latest ruling before acting.
 - **Soma** reads `$SOMA_HOME/memory/STATE/work.json`, defaulting to `~/.soma/memory/STATE/work.json`. An ended session alone proves no task outcome.
 
@@ -59,19 +59,26 @@ If SSH already works from the Mini to the laptop, you can use it directly withou
 
 ## Read the Command centre
 
-The header counts visible rows. **Working** means a source reports active work. **Finished** means a Rex turn ended. Check the evidence before treating an ended turn as a completed task or a request for review.
+The header counts visible rows. **Working** means a source reports active work. **Turn ended** means Rex received a done report. The task outcome and whether an agent still needs your input can both be unknown.
 
-The default list hides finished Rex turns whose evidence is at least 72 hours old. Fresh activity or an explicit request from the session brings it back on refresh. Otherwise use **t** or search to find an older turn. The toggle hint gives the matching count. A missing or invalid timestamp leaves the row visible. A search or filter reveals matching older turns and Soma metadata. **x** returns to the compact view.
+The default list hides ended Rex turns whose evidence is at least 72 hours old. Fresh activity or an explicit request from the session brings it back on refresh. Otherwise use **t** or search to find an older turn. The toggle hint gives the matching count. A missing or invalid timestamp leaves the row visible. A search or filter reveals matching older turns and Soma metadata. **x** returns to the compact view.
 
 The single-host list shows evidence age where space permits. With multiple hosts the same column shows the host name. Search and the status filter recognize the displayed labels.
 
 | Display | Meaning | JSON state |
 | --- | --- | --- |
-| Finished | Rex reported a finished turn. The header counts these separately from reviews. | `review` |
+| Turn ended | Check for questions. The header counts ended turns separately from reviews. | `review` |
+| Needs input | Bridge detected a closing question in a verified Rex pane. Check the current question before acting. | `decision` |
 | Merge wait | Ranger reports a pending merge with unknown ownership. | `limited` |
 | Notice | Ranger lists an unresolved card whose owner is unconfirmed. | `limited` |
 
 The JSON workload counts keep the underlying states. A Rex summary with `turnFinished: true` contributes to `review` in JSON. For a review count comparable to the header, count visible `review` rows without that flag.
+
+### Questions at the end of a turn
+
+Install the [Rex question action](docs/questions.md) on each host you want to check, including the laptop if configured. During refresh the action checks only eligible turns marked done by a verified foreground Claude or Codex process. It looks for explicit closing questions on the pane’s host. The background check returns a flag without sending terminal text to Bridge. Only a positive flag reaches the workload as `pendingQuestions: true`. Bridge counts these rows as decisions and keeps them visible even after 72 hours. The check runs again on refresh.
+
+Older builds, missing actions, changes in agent or status, unsupported programs and oversized output can leave a turn unconfirmed. The check can miss informal wording or older questions. A missing flag never establishes that a reply is unnecessary. Press **Enter** on a specific row to see an available excerpt, then **o** to check the current context in Rex. Saved **Finished** status filters still match **Turn ended**.
 
 ### When a row disappears
 
@@ -109,8 +116,8 @@ After **o** succeeds, Bridge asks Rex to remember the exact starting pane for th
 | ← → or h l | Cycle choices in the filter editor. Move vertically to change fields. Press Enter to apply |
 | / | Search metadata. Enter keeps the search, Ctrl-U clears the text, Esc cancels |
 | m | Show or hide unlinked Soma session metadata. A new search or filter reveals matching metadata |
-| t | Show or hide finished Rex turns at least 72 hours old |
-| x | Clear search and filters, then hide older finished turns and Soma metadata |
+| t | Show or hide ended Rex turns at least 72 hours old |
+| x | Clear search and filters, then hide older ended turns and Soma metadata |
 | d | Simulate Laptop disconnect or reconnect in the demo |
 | q | Quit outside text entry |
 
@@ -146,7 +153,7 @@ Run these commands from the paired environment. Each returns JSON from the inter
 
 | Command | Scope |
 | --- | --- |
-| `./bridge_blood status --brief` | Unfiltered workload including older finished turns, state and source counts, separate session metadata counts and attention |
+| `./bridge_blood status --brief` | Unfiltered workload including older ended turns, state and source counts, separate session metadata counts and attention |
 | `./bridge_blood status` | Current visible rows |
 | `./bridge_blood status --all` | Every non-idle row, including session metadata |
 | `./bridge_blood sleep` | Unfiltered sleep impact and coverage gaps from the running workspace |
@@ -161,7 +168,7 @@ For manual pairing, set the same fresh UUID v4 in `BRIDGE_INSTANCE` in two shell
 
 - Interactive filters and search text persist in `$XDG_STATE_HOME/bridge-blood/` or `~/.local/state/bridge-blood/`. Demo and live settings use separate files. Pins last only for the session.
 - The same-user query socket and optional launch receipt use a private `/tmp/bridge-blood-<uuid>/` directory. Demo and live use distinct sockets.
-- The list and paired queries use metadata. Opening details can display a [short terminal excerpt](#inspect-a-task-and-return-to-rex). Bridge never sends input to workers or dispatches retries. The paired agent retains its own permissions. Target and timeout policies are standalone tested rules.
+- The list and paired queries use metadata including the [question flag](#questions-at-the-end-of-a-turn). Opening details can display a [short terminal excerpt](#inspect-a-task-and-return-to-rex). Bridge never sends input to workers or dispatches retries. The paired agent retains its own permissions. Target and timeout policies are standalone tested rules.
 - For an additional terminal walkthrough, run `python3 scripts/check-terminal.py` after building. This opens temporary pseudoterminals and exercises both simulated and live local readings with temporary filter storage.
 
 For selection recovery and the older-turn toggle, run `python3 scripts/check-refresh.py` after building. This walkthrough uses synthetic Rex and Soma data. The dashboard reader may still read local Ranger metadata.
