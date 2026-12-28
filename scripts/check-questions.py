@@ -1,0 +1,91 @@
+"""Exercise the actual on-host Lua predicate in an isolated Rex server with synthetic text."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import time
+
+RULE = "─" * 236
+ASK = "- Q28: Should I publish?"
+YES = [
+    f"⏺ Questions for you\n{ASK} The release includes several changes to the format of the\n  exported reports.\n❯",
+    f"• Questions for you\n{ASK}\n›",
+
+    f"❯ Please review\n⏺ Build passed.\n\nQuestions for you\n\n"
+    f"{ASK} The release is staged.\n- Q29: Should I include the optional\n"
+    f"migration? This adds a dependency.\n\n{RULE}\n❯\u00a0Summarize changes\n{RULE}\n? for shortcuts",
+    "⏺ **Questions for you:**\n1. Which branch should we use?\n❯",
+    "● Q7: Would you like me to proceed?\n›",
+    "Questions for you\nShould I update the guide?\n❯",
+    "› check\n• Q18: Should I ship?\n\n› Explain this codebase\n\n  model · 90% left",
+    "⏺ Tests passed.\n- Q28: Should I ship?\n- Q29: Should I update the docs?\n❯",
+    f"⏺ Example:\n```md\n{ASK}\n```\n⏺ Questions for you\n{ASK}\n❯",
+]
+NO = [
+    f"⏺ Earlier questions:\n{ASK}\n❯", f"⏺ Here is a transcript:\n{ASK}\n❯",
+    f"⏺ Questions for you\n{ASK} Answered yesterday.\n❯",
+    f"⏺ Questions for you\n{ASK} The build passed.\n  Already answered.\n❯",
+    f"⏺ Questions for you\n{ASK}\n❯\nUser: yes",
+    f"⏺ Questions for you\n{ASK}\n❯\nDone.",
+    f"⏺ Questions for you\n{ASK}\n❯\nAssistant: completed",
+    f"⏺ Questions for you\n{ASK}\n❯\n✓ Finished",
+    f"⏺ ```\n● Q1: Should I ship?\n❯",
+
+    "", "⏺ Changes committed.\n────────\n❯ Q28: Should I publish?\n────────",
+    f"Questions for you\n{ASK}\n❯ yes\n⏺ Published.\n────────\n❯",
+    f"Questions for you\n{ASK}\n❯ yes", f"Questions for you\n{ASK}\nAnswer: yes\n❯",
+    f"Questions for you\n{ASK}\n⏺ Done.\n❯", f"⏺ Previous questions:\n{ASK}\n❯",
+    f"❯ Questions for you\n{ASK}\n────────\n❯", f"⏺ Example:\nQuestions for you\n{ASK}\n❯",
+    f"⏺ Questions for you\n{ASK}\n❯ yes\n⏺ Working…", "> Questions for you\n> Q1: Should I ship?\n❯",
+    f"```md\nQuestions for you\n{ASK}\n```\n❯", f"~~~\nQuestions for you\n{ASK}\n❯",
+    f"Questions for you\n{ASK} Yes.\n❯", "⏺ How did this happen?\n❯",
+    "⏺ Q1: Why is the sky blue?\n❯", "⏺ Questions for you\n❯",
+    "• Q2: Should I ship?\n› yes\n• Done.\n› Find bugs",
+    "• Q2: Should I ship?\n› yes", "• Done.\n› Q2: Should I ship?",
+    "x" * 4096 + "\n⏺ Q7: Should I proceed?\n❯", "x\n" * 97 + "⏺ Q7: Should I proceed?\n❯",
+]
+
+
+def exercise(tmp):
+    config = tmp / "init.lua"
+    shutil.copyfile(Path(__file__).resolve().parents[1] / "rex/bridge_questions.lua", tmp / "bridge_questions.lua")
+    config.write_text("""
+local pending_questions = require("bridge_questions")
+rex.action{
+  name="test_questions", title="Synthetic question test", args={text="string"},
+  run=function(ctx,args) return {pending=pending_questions(args.text)} end
+}
+""")
+    sock = tmp / "test.sock"
+    endpoint = "unix://" + str(sock)
+    env = dict(PATH=os.environ["PATH"], HOME=str(tmp), XDG_CONFIG_HOME=str(tmp), SHELL="/bin/sh")
+    server = subprocess.Popen(["rex", "server", "run", "--listen", endpoint, "--state-dir", tmp,
+                               "--restore=false", "--config", config], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def run(*args):
+        result = subprocess.run(["rex", "--autostart=false", "-S", endpoint, *args], env=env,
+                                text=True, capture_output=True, timeout=5)
+        assert result.returncode == 0, result.stderr
+        return json.loads(result.stdout)
+
+    try:
+        for _ in range(150):
+            if sock.is_socket() or server.poll() is not None:
+                break
+            time.sleep(.02)
+        assert sock.is_socket()
+        session = run("new", "Fixture", "--json", "--shell=none", "--", "/bin/sleep", "30")
+        for expected, cases in [(True, YES), (False, NO)]:
+            for index, text in enumerate(cases):
+                out = run("do", "-s", session["session_id"], "test_questions", "text="+text, "--json")
+                assert out == {"pending": expected}, (expected, index, out)
+    finally:
+        server.terminate()
+        server.wait(timeout=5)
+
+
+with tempfile.TemporaryDirectory(prefix="bridge-questions-", dir="/tmp") as root:
+    exercise(Path(root))
+    print(f"PASS · {len(YES) + len(NO)} synthetic turns in isolated Rex")
