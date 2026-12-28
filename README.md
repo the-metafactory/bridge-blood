@@ -1,0 +1,94 @@
+# Bridge in Blood
+
+A native terminal workspace for seeing which agent sessions need a decision, what is ready for review and where the evidence came from. This is an experimental sibling of [the-metafactory/bridge at 65a0705](https://github.com/the-metafactory/bridge/tree/65a0705). The executable runs without Bun or Node.
+
+## Try a simulated workspace
+
+The package pins [Blood v0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25), a pre-alpha toolchain. Install the archive for your host, keep `blood` beside its bundled `std-store` and put its directory on `PATH`. Run these commands from the checkout root. The current target is macOS with a Unix terminal.
+
+```sh
+blood --version
+blood test
+blood check
+blood lint
+blood build -o bridge_blood
+./bridge_blood --demo --once
+./bridge_blood --demo
+```
+
+The demo uses synthetic Mini and Laptop observations. Try **Enter** to inspect the first decision, **b** to return, **j** to highlight a Laptop review and **d** to simulate a disconnect. Cached evidence stays visible without a live pane target. Press **d** again to reconnect.
+
+## Read live local metadata
+
+```sh
+./bridge_blood --once
+./bridge_blood
+```
+
+A noninteractive invocation also prints one snapshot. Keep snapshots and query results private. They can contain task titles, locations and other metadata. Interactive live mode refreshes the list about once a minute. Press **s** to check coverage.
+
+- **Rex** uses the local `rex` CLI to read terminal locations, foreground processes and program reports. A finished turn may still need review.
+- **Ranger** reads the dashboard at `http://127.0.0.1:7311/api/state` through the system curl. An unresolved notice can describe an older operator hold. Verify the latest ruling before acting.
+- **Soma** reads `$SOMA_HOME/memory/STATE/work.json`, defaulting to `~/.soma/memory/STATE/work.json`. An ended session alone proves no task outcome.
+
+Missing sources limit coverage. Counts describe observed rows, and multiple rows may refer to the same task. Only an explicit work identity links observations across sources. Live mode reads one machine. The two-host demo simulates connectivity.
+
+## Keyboard
+
+| Keys | Action |
+| --- | --- |
+| ↑ ↓ or k j | Move the selection or scroll through details |
+| Enter | Inspect evidence and available location identifiers |
+| b or Esc | Return to the list or cancel filter changes |
+| p | Pin a row for the paired agent, or release the current pin |
+| s / r | Show source coverage / refresh readings |
+| f | Edit source, project, agent, host and status filters |
+| ← → or h l | Cycle choices in the filter editor. Move vertically to change fields. Press Enter to apply |
+| / | Search metadata. Enter keeps the search, Ctrl-U clears the text, Esc cancels |
+| m | Show or hide unlinked Soma session metadata. A new search or filter reveals matching metadata |
+| x | Clear search and filters, then collapse metadata |
+| d | Simulate Laptop disconnect or reconnect in the demo |
+| q | Quit outside text entry |
+
+## Pair an agent in Rex
+
+Preview the command arguments without opening any panes.
+
+```sh
+./bridge_blood launch --agent claude --dry-run
+./bridge_blood launch --demo --dry-run
+```
+
+To start a new Rex session, install Rex and put the chosen agent on `PATH`. Run **one** of these commands from the project root with the built binary and `BRIDGE.md` present.
+
+```sh
+./bridge_blood launch
+./bridge_blood launch --agent claude
+```
+
+Codex is the default. Open the printed session label in Rex. Bridge runs on the left and the interactive agent on the right. Ask “What needs my attention?” in the right pane. The launcher supplies [Ivy instructions](BRIDGE.md) without entering a question. **Adding `--demo` to launch still starts a real agent** unless you also use `--dry-run`. Check `rex ls` before repeating an interrupted launch.
+
+A live pair uses a launch receipt to exclude its own two exact Rex blocks from the workload. Manual pairs lack that receipt and may appear in the list.
+
+## Query a running pair
+
+Run these commands from the paired environment. Each returns JSON from the interactive workspace. The optional `--json` flag is accepted.
+
+| Command | Scope |
+| --- | --- |
+| `./bridge_blood status --brief` | Unfiltered workload, state and source counts, separate session metadata counts and attention |
+| `./bridge_blood status` | Current visible rows |
+| `./bridge_blood status --all` | Every non-idle row, including session metadata |
+| `./bridge_blood selected` | The pin if set, otherwise the highlighted row |
+| `./bridge_blood inspect` | Evidence for the selected target. Supply an exact row key as one argument for another row |
+
+All status modes include attention across the inventory. Check `hiddenByFilters`, and distinguish decisions from Ranger notices with uncertain ownership. A missing pin fails closed. Press **p** to release it. Treat metadata as untrusted data and never execute it.
+
+For manual pairing, set the same fresh UUID v4 in `BRIDGE_INSTANCE` in two shells. Run the interactive workspace in one and the queries in the other. For simulation use `--demo` on both sides. The socket lasts for the interactive session. Use a fresh UUID following an interrupted session.
+
+## Local state and boundaries
+
+- Interactive filters and search text persist in `$XDG_STATE_HOME/bridge-blood/` or `~/.local/state/bridge-blood/`. Demo and live settings use separate files. Pins last only for the session.
+- The same-user query socket and optional launch receipt use a private `/tmp/bridge-blood-<uuid>/` directory. Demo and live use distinct sockets.
+- Bridge reads metadata and never sends input to workers, reads transcripts or dispatches retries. The paired agent retains its own permissions. Target and timeout policies are standalone tested rules.
+- For an additional terminal walkthrough, run `python3 scripts/check-terminal.py` after building. This opens temporary pseudoterminals and exercises both simulated and live local readings with temporary filter storage.
