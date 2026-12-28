@@ -58,12 +58,17 @@ priv struct HostChoice {
     mode: WorkMode,
     mini: MiniStatus,
     laptop_eligible: bool,
+    laptop_only_device_test: bool = false,
+    laptop_authorized: bool = false,
     requested: Option<str> = .None,
     assigned: Option<str> = .None,
 }
 
 @derive(Copy)
-priv enum Placement { NoPreference, PreferMini, PreferMiniAttachRex, QueueMiniAskBeforeLaptop }
+priv enum Placement {
+    NoPreference, PreferMini, PreferMiniAttachRex, QueueMiniAskBeforeLaptop,
+    OfferLaptopAwaitApproval, ChooseLaptopWarnSleepRisk,
+}
 
 // A laptop switch needs explicit approval. An approved request then carries
 // an explicit host, which this policy leaves untouched.
@@ -71,10 +76,18 @@ priv fn placement(job: HostChoice) -> Placement {
     if !job.new_work || !job.laptop_eligible || job.requested.is_some() || job.assigned.is_some() {
         return .NoPreference
     }
+    // Conflicting hardware information cannot justify placement on either host.
+    if job.laptop_only_device_test {
+        if job.mode is .Unattended && job.mini is .Ineligible && job.laptop_authorized {
+            return .ChooseLaptopWarnSleepRisk
+        }
+        return .NoPreference
+    }
     match (job.mode, job.mini) {
         (.Unattended, .Eligible) => .PreferMini,
         (.Unattended, .TemporarilyUnavailable) => .QueueMiniAskBeforeLaptop,
         (.InteractiveCoding, .Eligible) => .PreferMiniAttachRex,
+        (.InteractiveCoding, .TemporarilyUnavailable) => .OfferLaptopAwaitApproval,
         _ => .NoPreference,
     }
 }
@@ -146,7 +159,30 @@ test "interactive coding prefers Mini with Rex attachment only when both are eli
     assert placement(job) is .PreferMiniAttachRex
     assert placement(HostChoice { requested: .Some("Laptop"), ..job.clone() }) is .NoPreference
     assert placement(HostChoice { assigned: .Some("Mini"), ..job.clone() }) is .NoPreference
-    assert placement(HostChoice { mini: .TemporarilyUnavailable, ..job.clone() }) is .NoPreference
+    assert placement(HostChoice { mini: .TemporarilyUnavailable, ..job.clone() }) is .OfferLaptopAwaitApproval
     assert placement(HostChoice { laptop_eligible: false, ..job.clone() }) is .NoPreference
     assert placement(HostChoice { new_work: false, ..job }) is .NoPreference
+}
+
+test "interactive outage offers the eligible laptop and waits for approval" {
+    let job = HostChoice { new_work: true, mode: .InteractiveCoding, mini: .TemporarilyUnavailable, laptop_eligible: true }
+    assert placement(job) is .OfferLaptopAwaitApproval
+    assert placement(HostChoice { mini: .Ineligible, ..job.clone() }) is .NoPreference
+    assert placement(HostChoice { laptop_eligible: false, ..job.clone() }) is .NoPreference
+    assert placement(HostChoice { requested: .Some("Mini"), ..job.clone() }) is .NoPreference
+    assert placement(HostChoice { assigned: .Some("Laptop"), ..job }) is .NoPreference
+}
+
+test "only authorized unattended laptop device tests select laptop with a sleep warning" {
+    let job = HostChoice { new_work: true, mode: .Unattended, mini: .Ineligible, laptop_eligible: true,
+        laptop_only_device_test: true, laptop_authorized: true }
+    assert placement(job) is .ChooseLaptopWarnSleepRisk
+    assert placement(HostChoice { laptop_authorized: false, ..job.clone() }) is .NoPreference
+    assert placement(HostChoice { laptop_only_device_test: false, ..job.clone() }) is .NoPreference
+    assert placement(HostChoice { laptop_eligible: false, ..job.clone() }) is .NoPreference
+    assert placement(HostChoice { mode: .InteractiveCoding, ..job.clone() }) is .NoPreference
+    assert placement(HostChoice { new_work: false, ..job.clone() }) is .NoPreference
+    assert placement(HostChoice { requested: .Some("Mini"), ..job.clone() }) is .NoPreference
+    assert placement(HostChoice { assigned: .Some("Laptop"), ..job.clone() }) is .NoPreference
+    assert placement(HostChoice { mini: .Eligible, ..job }) is .NoPreference
 }
