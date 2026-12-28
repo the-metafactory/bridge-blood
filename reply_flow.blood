@@ -1,0 +1,288 @@
+namespace bridge_blood
+
+pub struct ReplyWatch {
+    pub key: str,
+    pub target: Obs,
+    pub resumed: bool = false,
+    pub newer_turn: bool = false,
+    pub partial: bool = false,
+}
+
+test "question extraction keeps numbered inline context and excludes suggested prompt text" {
+    let lines: Vec<str> = ["⏺ Done.", "Questions for you", "- Q28: Should I publish? The preview is final.",
+        "- Q29: Should I include", "the new index? It adds one page.", "────────", "❯ Q30: Should I send it?", "────────"]
+    let questions = closing_questions(lines)
+    assert questions.len() == 2
+    assert questions[0] == "Q28: Should I publish? The preview is final."
+    assert questions[1] == "Q29: Should I include the new index? It adds one page."
+    assert closing_questions(["⏺ Done.", "────────", "❯ Q12: Should I send?", "────────"]).is_empty()
+    assert closing_questions(["Questions for you", "Q28: Should I go?", "❯ yes", "⏺ Sent.", "❯"]).is_empty()
+    assert closing_questions(["Questions for you", "Q28: Should I go?", "Q29: Should I…", "❯"]).is_empty()
+    assert closing_questions(["Questions for you", "Q28: Should I go?", "❯ yes"]).is_empty()
+    assert closing_questions(["Q28: Should I go?", "Q28: Should we wait?", "❯"]).is_empty()
+    let raw = "Q28: Should I go? "
+    for _ in 0..110 { raw.push("語") }
+    raw.push("\n❯")
+    assert closing_questions(recent_text(raw)).is_empty()
+    assert reply_context(["Q28: Should I go?", "›", "80% left"]) ==
+        reply_context(["Q28: Should I go?", "›", "79% left"])
+}
+
+test "a manual confirmation skips previously handled visible turns and leaves an unapproved reply unsent" {
+    let w = workspace(true)
+    key(mut w, "\r")
+    let recipient = highlighted(w)
+    assert open_questions(mut w).is_empty()
+    assert w.composer.questions.len() == 2 && w.composer.answers.len() == 2
+    w.composer.answers = ["Yes", "No"]
+    let _ = confirm_delivery(mut w)
+    assert w.watches.is_empty() && w.composer.key == recipient && highlighted(w) == recipient
+    w.composer.approved = true
+    let _ = confirm_delivery(mut w)
+    assert w.watches.len() == 1 && w.composer.key.is_empty() && w.page == "list"
+    assert w.rows[w.selected].item.id == "draft" && w.watches[0].key == recipient
+}
+
+test "watches require a new, fresh report from exactly the same pane and foreground" {
+    let agent = Obs {id:"a", source:"rex", host:"Mini", state:"decision", foreground_name:"claude",
+        foreground_pid:123, pane:Pane {session:"s",window:"w",block:"b"},updated_at:"2026-09-01T00:00:00Z"}
+    let w = Workspace { now:timestamp("2026-09-01T00:10:00Z"),
+        watches:[ReplyWatch { key:"key",target:agent.clone() }] }
+    let working = Obs {state:"working", updated_at:"2026-09-01T00:09:00Z", ..agent.clone()}
+    for wrong in [Obs {cached:true,..working.clone()}, Obs {foreground_pid:124,..working.clone()},
+        Obs {pane:Pane {window:"other",..agent.pane.clone()},..working.clone()},
+        Obs {updated_at:"2026-09-01T00:02:00Z",..working.clone()},Obs {updated_at:"2026-09-01T00:11:00Z",..working.clone()}] {
+        w.all = [Work {key:"key",item:wrong.clone(),observations:[wrong.clone()]}]
+        track_resumption(mut w)
+        assert !w.watches[0].resumed
+    }
+    w.all = [Work {key:"key",item:working.clone(),observations:[working.clone()]}]
+    track_resumption(mut w)
+    assert w.watches[0].resumed
+    w.watches = [ReplyWatch {key:"key",target:agent}]
+    let done = Obs {state:"review",detail:"Turn finished",..working}
+    w.all = [Work {key:"key",item:done.clone(),observations:[done.clone()]}]
+    track_resumption(mut w)
+    assert !w.watches[0].resumed && w.watches[0].newer_turn
+}
+
+priv fn question_start(s: str, heading: bool) -> bool {
+    let start: u64 = if s.starts_with("q") { 1 } else { 0 }
+    let i = start
+    while i < s.len() && s.byte(i) >= 48 && s.byte(i) <= 57 { i += 1 }
+    if i > start && i < s.len() && (s.byte(i) == 58 || s.byte(i) == 46 || s.byte(i) == 41) { return true }
+    if !heading { return false }
+    for prefix in ["should i ","should we ","shall i ","would you ","do you ","can you ","could you ","which ","what ","how "] {
+        if s.starts_with(prefix) { return true }
+    }
+    false
+}
+
+// Parse only the highlighted excerpt. Prompt suggestions and previous replies
+// are never questions, even when their wording looks exactly like a question.
+priv fn reply_context(lines: Vec<str>) -> Vec<str> {
+    let end: u64 = 0
+    for i in 0..lines.len() {
+        if lines[i].starts_with("❯") || lines[i].starts_with("›") { end = i }
+    }
+    if end == 0 { return [] }
+    let prompt = lines[end]
+    if prompt != "❯" && prompt != "›" && !lines[end-1].starts_with("────") &&
+        !(prompt.starts_with("› ") && end+1 < lines.len() && lines[end+1].contains("% left")) { return [] }
+    while end > 0 && lines[end-1].starts_with("────") { end -= 1 }
+    return lines.slice(0,end)
+}
+
+priv fn closing_questions(lines: Vec<str>) -> Vec<str> {
+    let context = reply_context(lines)
+    let questions: Vec<str> = []
+    let heading = false
+    let user = false
+    for raw in context {
+        // recent_text marks a truncated line with a trailing ellipsis.
+        if raw.ends_with("…") { return [] }
+        let line = raw.clone()
+        if line.starts_with("❯") || line.starts_with("›") { user = true; continue }
+        for prefix in ["⏺ ","• ","● "] {
+            if line.starts_with(prefix) {
+                questions = []
+                heading = false
+                user = false
+                line = line[prefix.len()..].clone()
+                break
+            }
+        }
+        if user || line.starts_with("────") { continue }
+        if line.starts_with(">") || line.contains("```") || line.contains("~~~") { return [] }
+        line = line.replace("**","")
+        while line.starts_with("#") { line = line[1..].trim().clone() }
+        if line.starts_with("- ") { line = line[2..].clone() }
+        let lower = std.text.lower(line)
+        if lower == "questions for you" || lower == "questions for you:" || lower == "question for you" || lower == "question for you:" {
+            questions = []
+            heading = true
+        } else if question_start(lower,heading) {
+            questions.push(move line)
+        } else if !questions.is_empty() {
+            let idx = questions.len()-1
+            questions[idx] = "${questions[idx]} $line"
+        }
+    }
+    if user { return [] }
+    let labels: Vec<str> = []
+    for i in 0..questions.len() {
+        let q = questions[i]
+        let label = std.text.lower(answer_label(q,i))
+        if !q.contains("?") || labels.contains(label) { return [] }
+        labels.push(move label)
+    }
+    questions
+}
+
+priv fn same_worker(a: Obs, b: Obs) -> bool {
+    !a.cached && !b.cached && a.source == "rex" && b.source == "rex" &&
+        a.host == b.host && a.id == b.id && a.session_id == b.session_id &&
+        a.attempt_id == b.attempt_id && a.work_id == b.work_id && same_pane(a.pane,b.pane) &&
+        a.foreground_pid == b.foreground_pid && a.foreground_name == b.foreground_name
+}
+
+priv fn reply_target(w: Workspace) -> Option<Obs> {
+    let key = highlighted(w)
+    if key.is_empty() || !w.lost_key.is_empty() || (!w.pin.is_empty() && w.pin != key) { return .None }
+    let row = w.rows[w.selected]
+    if w.demo && row.item.id == "release" && !row.item.cached { return .Some(row.item.clone()) }
+    if unique_pane(w).is_none() { return .None }
+    for o in row.observations {
+        if o.source == "rex" && o.pending_questions && o.state == "decision" &&
+            o.foreground_pid > 0 && (o.foreground_name == "claude" || o.foreground_name == "codex") &&
+            timestamp(o.updated_at) >= 0 { return .Some(o.clone()) }
+    }
+    .None
+}
+
+priv fn demo_questions() -> Vec<str> {
+    ["Approve the public release?", "Include the migration guide?"]
+}
+
+priv fn handled(w: Workspace, row: Work) -> bool {
+    for watch in w.watches {
+        if watch.key != row.key || watch.partial { continue }
+        for o in row.observations {
+            if same_worker(o,watch.target) && o.updated_at == watch.target.updated_at { return true }
+        }
+    }
+    false
+}
+
+pub fn open_questions(mut w: Workspace) -> str {
+    if !w.composer.key.is_empty() { return "Finish or discard your saved reply first" }
+    let .Some(target) = reply_target(w) else { return "Select a verified question · check pin" }
+    let key = highlighted(w)
+    if handled(w,w.rows[w.selected]) { return "Already recorded · refresh with r" }
+    if !w.demo && w.recent_key != key { return "Enter to inspect this turn first" }
+    let questions = if w.demo { demo_questions() } else { closing_questions(w.recent) }
+    if questions.is_empty() { return "Questions unclear · check directly in Rex" }
+    let c = Composer {key:move key,target:move target,context:reply_context(w.recent),questions:move questions}
+    for _ in 0..c.questions.len() {
+        c.answers.push("")
+        c.deferred.push(false)
+    }
+    w.composer = move c
+    ""
+}
+
+pub fn fresh_composer(w: Workspace) -> bool needs {std.sys.Process,std.sys.Env,std.sys.Clock} {
+    let .Some(o) = reply_target(w) else { return false }
+    let c = w.composer
+    if highlighted(w) != c.key || !same_worker(o,c.target) || o.updated_at != c.target.updated_at { return false }
+    if w.demo { return c.questions == demo_questions() }
+    let lines = verified_excerpt(o.pane,o.foreground_pid,o.foreground_name,o.updated_at)
+    !lines.is_empty() && reply_context(lines) == c.context && closing_questions(lines) == c.questions
+}
+
+pub fn recheck_questions(w: Workspace) -> str needs {std.sys.Process,std.sys.Env,std.sys.Clock} {
+    if fresh_composer(w) { "" } else { "Turn changed or unavailable · unsent" }
+}
+
+priv fn next_attention(w: Workspace) -> u64 {
+    for kind in ["decision","notice","review"] {
+        for step in 1..w.rows.len() {
+            let idx = (w.selected+step) % w.rows.len()
+            let row = w.rows[idx]
+            let o = row.item
+            if o.cached || turn_finished(o) || handled(w,row) { continue }
+            if kind == "review" && o.pane.block.is_empty() && o.source == "rex" { continue }
+            if o.state == kind || (kind == "notice" && is_notice(o)) { return idx }
+        }
+    }
+    w.selected
+}
+
+pub fn confirm_delivery(mut w: Workspace) -> str {
+    let c = w.composer
+    if !c.approved || c.key.is_empty() || c.answers.is_empty() || c.answers.len() != c.questions.len() ||
+        c.deferred.len() != c.answers.len() || !c.deferred.contains(false) { return "Delivery unconfirmed" }
+    if highlighted(w) != c.key || (!w.pin.is_empty() && w.pin != c.key) || !w.lost_key.is_empty() {
+        return "Selection changed · delivery unconfirmed"
+    }
+    for a in c.answers { if a.trim().is_empty() { return "Incomplete reply · unsent" } }
+    // A second handoff for a deferred turn supersedes its earlier watch.
+    w.watches = w.watches.filter { old => old.key != c.key || !same_worker(old.target,c.target) }
+    let partial = c.deferred.contains(true)
+    w.watches.push(ReplyWatch {key:c.key.clone(),target:c.target.clone(),partial})
+    w.composer = Composer {}
+    clear_recent(mut w)
+    w.page = "list"
+    w.offset = 0
+    w.selected = next_attention(w)
+    if w.demo { return "Simulated · no message sent" }
+    if partial { return "Partial reply · deferred questions open" }
+    "Delivery recorded · watching for activity"
+}
+
+pub fn track_resumption(mut w: Workspace) {
+    if w.demo { return }
+    for i in 0..w.watches.len() {
+        let watch = w.watches[i].clone()
+        if watch.resumed || watch.newer_turn { continue }
+        for row in w.all {
+            if row.key != watch.key || row.item.cached { continue }
+            let matches = row.observations.filter { o => o.source == "rex" }
+            if matches.len() != 1 { continue }
+            let o = matches[0]
+            let at = timestamp(o.updated_at)
+            if !same_worker(o,watch.target) || at <= timestamp(watch.target.updated_at) ||
+                at > w.now || w.now-at >= 300000 { continue }
+            if o.state == "working" {
+                watch.resumed = true
+                w.notice = "Resumed · ${o.title}"
+            } else if turn_finished(o) || o.pending_questions {
+                watch.newer_turn = true
+                w.notice = "Newer turn · ${o.title}"
+            }
+        }
+        w.watches[i] = move watch
+    }
+}
+
+test "advance stays in visible order, bypasses completed deliveries and keeps deferred turns open" {
+    let rows: Vec<Work> = []
+    for id in ["first","second","third"] {
+        let o = Obs { source:"rex", id:id.clone(), state:"decision", pending_questions:true }
+        rows.push(Work {key:id.clone(),item:o.clone(),observations:[o.clone()]})
+    }
+    let w = Workspace {rows:move rows}
+    for i in 0..3 {
+        assert w.selected == i
+        w.composer = Composer {key:highlighted(w),target:w.rows[i].item.clone(),approved:true,
+            questions:["Q1: Should I go?", "Q2: Should I wait?"],answers:["Yes", "No"],deferred:[false,false]}
+        if i == 1 {
+            w.composer.deferred[1] = true
+            w.composer.answers[1] = "Leaving this open for now."
+        }
+        let _ = confirm_delivery(mut w)
+    }
+    assert w.selected == 1 && w.watches[1].partial
+    w.watches[1].partial = false
+    assert next_attention(w) == w.selected
+}

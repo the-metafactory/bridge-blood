@@ -20,7 +20,18 @@ pub fn main() -> u8 {
         replace_data(mut w, rex_readings("Fixture", Pair {}, ""))
         if w.rows.len() != 1 { return 1 }
         let _ = terminal_keys(mut w, "\r")
-        let expected = (std.os.env("CASE") ?? "") == "agent"
+        let scenario = std.os.env("CASE") ?? ""
+        let questions = scenario.starts_with("questions")
+        let expected = scenario == "agent" || questions
+        if questions {
+            if !open_questions(mut w).is_empty() { return 6 }
+            if w.composer.questions != ["Q28: Should I publish? Check fixture-secret.", "Q29: Should I test?"] { return 7 }
+            w.pin = "other"
+            if fresh_composer(w) { return 8 }
+            w.pin = ""
+            if fresh_composer(w) != (scenario == "questions") || w.composer.approved { return 9 }
+            w.composer = Composer {}
+        }
         if screen(w, 120, 40, false).contains("fixture-secret") != expected { return 2 }
         for query in ["status", "selected", "inspect", "sleep"] {
             let json = reply(w, [query.clone()])
@@ -43,6 +54,8 @@ a = sys.argv[1:]
 assert a[:3] == ["--autostart=false", "--timeout", "1s"]
 a = a[3:]
 case = os.environ["CASE"]
+questions = case.startswith("questions")
+at = "2026-01-01T00:00:00Z"
 host = "11111111-1111-4111-8111-111111111111"
 sid, wid, bid = "session:"+host, "window:"+host, "block:"+host
 pane = dict(host_id=host, block_id=bid, window_id=wid,
@@ -60,16 +73,30 @@ elif a == ["block", "inspect", "-s", sid, "-w", wid, bid, "--json"]:
 elif a[:6] == ["block", "call", "-s", sid, "-b", bid]:
     if case == "changed" and Path("inspected").exists():
         owner["pid"] = 12
-    out = {"program_status":dict(records=[dict(owner=owner,state="working",
-        title="Demo",updated_at="2026-01-01T00:00:00Z")]),
+    out = {"program_status":dict(records=[dict(owner=owner,state="done" if questions else "working",
+        title="Demo",updated_at=at)]),
         "process":dict(foreground=owner)}[a[6]]
+elif a[:5] == ["api", "call", "-s", sid, "client.action"]:
+    assert questions and json.loads(a[5]) == dict(action="bridge_detect", block_id=bid,
+        args=dict(host=host, window=wid, pid=11, name="codex", at=at))
+    out = dict(result=dict(pending=True))
 elif a[:4] == ["do", "-s", sid, "-e"]:
     with open("captured", "a") as log:
         log.write("called\n")
-    assert case == "agent" and Path("inspected").exists()
-    assert a[5:] == ["sid="+sid,"bid="+bid,"pid=11","name=codex","--json"]
+    assert (questions or case == "agent") and Path("inspected").exists()
+    assert a[5:9] == ["sid="+sid,"bid="+bid,"pid=11","name=codex"]
+    fresh = len(a) > 10
+    assert a[9:] == (["at="+at,"host="+host,"window="+wid] if fresh else []) + ["--json"]
     assert 'read("format"' in a[4] and 'read("process")' in a[4]
     out = dict(session=sid,block=bid,pid=11,text="fixture-secret")
+    if questions:
+        out["text"] = "⏺ Questions for you\n- Q28: Should I publish? Check fixture-secret.\n- Q29: Should I test?\n────────\n❯ Suggested text"
+        if fresh:
+            out["text"] += "\n────────\ncontext 80%"
+            assert 'action="bridge_detect"' in a[4] and a[4].count("not same_turn()") == 2
+            out["at"] = "2026-01-01T00:00:01Z" if case == "questions-turn" else at
+            if case == "questions-context":
+                out["text"] = out["text"].replace("Check", "Ignore")
 else:
     raise RuntimeError("unexpected command")
 print(json.dumps(out))
@@ -86,7 +113,7 @@ with tempfile.TemporaryDirectory(prefix="bridge-recent-") as scratch:
     rex = tmp / "rex"
     rex.write_text("#!" + sys.executable + "\n" + FAKE)
     rex.chmod(0o700)
-    for case in ("agent", "changed", "shell", "self"):
+    for case in ("agent", "changed", "shell", "self", "questions", "questions-context", "questions-turn"):
         folder = tmp / case
         folder.mkdir()
         env = dict(PATH=scratch, HOME=scratch, CASE=case)
@@ -94,7 +121,7 @@ with tempfile.TemporaryDirectory(prefix="bridge-recent-") as scratch:
             env["REX_BLOCK"] = "block:11111111-1111-4111-8111-111111111111"
         subprocess.run([binary], cwd=folder, env=env, timeout=10, check=True)
         marker = folder / "captured"
-        assert marker.exists() == (case == "agent")
+        assert marker.exists() == (case == "agent" or case.startswith("questions"))
         if marker.exists():
-            assert marker.read_text() == "called\n"
-print("PASS · verified agent only, local excerpt, no JSON exposure, back clears it")
+            assert marker.read_text() == "called\n" * (2 if case.startswith("questions") else 1)
+print("PASS · verified agent, exact turn and context, local excerpt, no JSON exposure, back clears it")

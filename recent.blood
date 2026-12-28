@@ -62,7 +62,7 @@ priv fn recent_text(raw: str) -> Vec<str> {
 // The format method offers a prefix or a full plain-text result. Keep the
 // result inside the scoped script and return only its UTF-8-safe suffix.
 // Never fetch a blob or retry a failed/oversized capture.
-priv fn recent_args(p: Pane, pid: u64, name: str) -> Vec<str> {
+priv fn recent_args(p: Pane, pid: u64, name: str, turn: str = "") -> Vec<str> {
     let script = r#"
 local sid,bid=rex.args.sid,rex.args.bid
 if rex.session_id~=sid then return {} end
@@ -75,15 +75,28 @@ local function same_agent()
     return fg and fg.pid==rex.args.pid and fg.name==rex.args.name
         and (fg.name=="codex" or fg.name=="claude")
 end
-if not same_agent() then return {} end
+local function same_turn()
+    if not rex.args.at then return true end
+    local result=rex.call("client.action",{session_id=sid,block_id=bid,action="bridge_detect",
+        args={host=rex.args.host,window=rex.args.window,pid=rex.args.pid,name=rex.args.name,at=rex.args.at}})
+    return result and result.result and result.result.pending==true
+end
+if not same_agent() or not same_turn() then return {} end
 local data=read("format",{format="text",trim=true})
-if not data or data.id or type(data.content)~="string" or not same_agent() then return {} end
+if not data or data.id or type(data.content)~="string" or not same_agent() or not same_turn() then return {} end
 local text=data.content:sub(-4096)
 while #text>0 and text:byte(1)>=128 and text:byte(1)<192 do text=text:sub(2) end
-return {session=sid,block=bid,pid=rex.args.pid,text=text}
+return {session=sid,block=bid,pid=rex.args.pid,text=text,at=rex.args.at}
 "#
-    ["do", "-s", p.session.clone(), "-e", move script, "sid=${p.session}", "bid=${p.block}",
-        "pid=$pid", "name=$name", "--json"]
+    let args: Vec<str> = ["do", "-s", p.session.clone(), "-e", move script, "sid=${p.session}", "bid=${p.block}",
+        "pid=$pid", "name=$name"]
+    if turn != "" {
+        args.push("at=$turn")
+        args.push("host=${p.server}")
+        args.push("window=${p.window}")
+    }
+    args.push("--json")
+    args
 }
 
 priv fn load_recent(mut w: Workspace) needs {std.sys.Process, std.sys.Env, std.sys.Clock} {
@@ -99,16 +112,21 @@ priv fn load_recent(mut w: Workspace) needs {std.sys.Process, std.sys.Env, std.s
             name = o.foreground_name.clone()
         }
     }
-    if pid == 0 || (name != "codex" && name != "claude") { return }
+    w.recent = verified_excerpt(p, pid, name, "")
+    if !w.recent.is_empty() { w.recent_key = highlighted(w) }
+}
+
+priv fn verified_excerpt(p: Pane, pid: u64, name: str, turn: str) -> Vec<str>
+    needs {std.sys.Process, std.sys.Env, std.sys.Clock} {
+    if pid == 0 || (name != "codex" && name != "claude") { return [] }
     let start = std.sys.Clock.now()
-    let .Some(remote) = pane_route(p, start) else { return }
-    if !verified_pane(p, start, remote, pid, name) { return }
-    let response = rex_request(recent_args(p, pid, name), start, remote)
+    let .Some(remote) = pane_route(p, start) else { return [] }
+    if !verified_pane(p, start, remote, pid, name) { return [] }
+    let response = rex_request(recent_args(p, pid, name, turn), start, remote)
     let obj = std.json.Cursor.new(response)
     if jtext(obj, "session") != p.session || jtext(obj, "block") != p.block ||
-        (obj.u64_or("pid", 0) ?? 0) != pid { return }
-    w.recent_key = highlighted(w)
-    w.recent = recent_text(jtext(obj, "text"))
+        (obj.u64_or("pid", 0) ?? 0) != pid || jtext(obj, "at") != turn { return [] }
+    recent_text(jtext(obj, "text"))
 }
 
 pub fn recent_lines(w: Workspace, row: Work, width: u64) -> Vec<str> {
@@ -119,7 +137,7 @@ pub fn recent_lines(w: Workspace, row: Work, width: u64) -> Vec<str> {
             if o.source == "rex" && !o.cached && !o.pane.block.is_empty() { break o.pane.block.clone() }
         } else { "" }
         let answer = match pane {
-            "release" => "I can publish once you approve.",
+            "release" => std.text.join(demo_questions()," "),
             "index" => "I reduced the batch size for this attempt.",
             "notes" => "I am checking the last two layouts.",
             "glossary" => "I saved the approved wording.",
