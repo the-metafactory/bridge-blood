@@ -12,12 +12,7 @@ pub fn full_id(id:str, prefix:str) -> bool {
 }
 
 priv fn rex_request(args:Vec<str>,start:u64) -> str needs {std.sys.Process,std.sys.Clock} {
-    if std.sys.Clock.now() > start+5000000000 { return "" }
-    let argv:Vec<str> = ["-u","REX_SERVER","rex","--autostart=false","--timeout","1s"]
-    for arg in args { argv.push(arg.clone()) }
-    let out = run_capture("/usr/bin/env",argv,1500000000)
-    if out.len() > 1048576 || !valid_document(out) { return "" }
-    out
+    rex_batch([rex_command(args)],start)[0].clone()
 }
 
 priv fn rex_observe(host:str,p:Pane,status:str,proc:str) -> Obs {
@@ -93,39 +88,99 @@ priv fn block_args(p:Pane,method:str)->Vec<str> {
     ["block","call","-s",p.session.clone(),"-b",p.block.clone(),method.clone(),"{}"]
 }
 
-priv fn rex_blocks(mut result:Reading,mut seen:Set<str>,pair:Pair,origin:Pane,title:str,body:str,start:u64)
-    needs {std.sys.Process,std.sys.Clock} fails {std.json.Bad} {
+priv struct Target { pane:Pane, title:str }
+
+priv fn collect_panes(mut reading: Reading, targets:Vec<Target>, start:u64)
+    needs {std.sys.Process,std.sys.Clock} {
+    let first:u64 = 0
+    while first < targets.len() {
+        let end = std.num.min(first + 12, targets.len())
+        let requests:Vec<std.sys.Command> = []
+        for idx in first..end {
+            for method in ["program_status","process"] {
+                requests.push(rex_command(block_args(targets[idx].pane,method)))
+            }
+        }
+        let outputs = rex_batch(requests,start)
+        let batch:Vec<Obs> = []
+        let titles:Vec<std.sys.Command> = []
+        for idx in first..end {
+            let i = 2*(idx-first)
+            let o = rex_observe(reading.host,targets[idx].pane,outputs[i],outputs[i+1])
+            if o.title == "" && !outputs[i+1].is_empty() {
+                titles.push(rex_command(block_args(targets[idx].pane,"title")))
+            }
+            batch.push(move o)
+        }
+        let hints = rex_batch(titles,start)
+        let next:u64 = 0
+        for idx in 0..batch.len() {
+            let item = batch[idx].clone()
+            let title = targets[first+idx].title.clone()
+            if item.title == "" {
+                let proc = outputs[2*idx+1].clone()
+                let fallback = if title == "" {"Rex terminal"} else {clean(title)}
+                if proc.is_empty() { item.title = move fallback }
+                else {
+                    item.title = pane_title(proc,hints[next],fallback)
+                    next += 1
+                }
+            }
+            if item.state == "limited" { reading.coverage = "partial" }
+            reading.items.push(move item)
+        }
+        first = end
+    }
+}
+
+priv fn rex_command(args:Vec<str>) -> std.sys.Command {
+    let cmd = std.sys.command("/usr/bin/env")
+    for arg in ["-u","REX_SERVER","rex","--autostart=false","--timeout","1s"] { std.sys.arg(mut cmd,arg) }
+    for arg in args { std.sys.arg(mut cmd,arg) }
+    std.sys.timeout(mut cmd,1500000000)
+    cmd
+}
+
+priv fn rex_batch(cmds:Vec<std.sys.Command>,start:u64) -> Vec<str> needs {std.sys.Process,std.sys.Clock} {
+    let values:Vec<str> = []
+    if cmds.is_empty() { return values }
+    if std.sys.Clock.now() <= start + 5000000000 {
+        let outputs = std.sys.run_batch(cmds, 12) ?? []
+        for out in outputs {
+            if !out.timed_out && out.status == (std.sys.Exit.Code {code:0}) &&
+                out.stdout.len() <= 1048576 && valid_document(out.stdout) {
+                values.push(out.stdout.clone())
+            } else { values.push("") }
+        }
+    }
+    while values.len() < cmds.len() { values.push("") }
+    values
+}
+
+priv fn rex_blocks(mut targets:Vec<Target>,mut seen:Set<str>,pair:Pair,origin:Pane,title:str,body:str)
+    -> bool fails {std.json.Bad} {
     let session = origin.session.clone()
     let server = origin.server.clone()
+    let complete = true
     let blocks = std.json.Cursor.new(body).field("blocks")?
     loop {
         let .Some(b) = blocks.next_elem()? else { break }
-        if jtext(b,"creator_name") == "" { result.coverage = "partial"; continue }
+        if jtext(b,"creator_name") == "" { complete = false; continue }
         if jtext(b,"creator_name") != "com.superlogical.terminal" { continue }
         let window = jtext(b,"window_id")
         let id = jtext(b,"block_id")
         if jtext(b,"host_id") != server || jtext(b,"placement") != "placed" || !full_id(id,"block:") ||
             !full_id(window,"window:") || seen.contains(id) {
-            result.coverage = "partial"
+            complete = false
             continue
         }
         if session == pair.session && full_id(pair.bridge,"block:") && full_id(pair.agent,"block:") &&
             (id == pair.bridge || id == pair.agent) { continue }
         let _ = seen.insert(id.clone())
         let pane = Pane { server:server.clone(),session:session.clone(),block:move id,window:move window }
-        let status = rex_request(block_args(pane,"program_status"),start)
-        let proc = rex_request(block_args(pane,"process"),start)
-        let item = rex_observe(result.host,pane,status,proc)
-        if item.title == "" {
-            let fallback = if title == "" {"Rex terminal"} else {clean(title)}
-            let raw = if proc == "" || item.agent == "Rex" {""} else {
-                rex_request(block_args(pane,"title"),start)
-            }
-            item.title = pane_title(proc,raw,fallback)
-        }
-        if item.state == "limited" { result.coverage = "partial" }
-        result.items.push(move item)
+        targets.push(Target {pane:move pane,title:title.clone()})
     }
+    complete
 }
 
 pub fn read_rex(host:str,pair:Pair) -> Reading needs {std.sys.Process,std.sys.Clock} {
@@ -139,15 +194,17 @@ pub fn read_rex(host:str,pair:Pair) -> Reading needs {std.sys.Process,std.sys.Cl
     let sessions = std.json.Cursor.new(inventory).field("sessions") ?? return bad
     let result = Reading { host:host.clone(),source:"rex",coverage:"ready" }
     let seen = Set.new<str>()
+    let targets:Vec<Target> = []
     loop {
         let .Some(row) = sessions.next_elem() ?? return bad else { break }
         let session = jtext(row,"session_id")
         if !full_id(session,"session:") { result.coverage = "partial"; continue }
         let blocks = rex_request(["block","ls","-s",session.clone(),"--json"],start)
         let origin = Pane {server:server.clone(), session:move session}
-        let parsed = try rex_blocks(mut result,mut seen,pair,origin,jtext(row,"label"),blocks,start)
-        if parsed.is_err() { result.coverage = "partial" }
+        let parsed = rex_blocks(mut targets,mut seen,pair,origin,jtext(row,"label"),blocks) ?? false
+        if !parsed { result.coverage = "partial" }
     }
+    collect_panes(mut result,targets,start)
     result.message = "${result.items.len()} terminal panes"
     result
 }
@@ -170,4 +227,17 @@ test "Rex pane titles require both matching foreground fields" {
     assert pane_title(proc,title.replace("42","43"),"session") == "session"
     assert pane_title(proc,title.replace("demo","other"),"session") == "session"
     assert pane_title(proc,"{}","session") == "session"
+}
+
+test "batch failures do not shift later pane metadata" {
+    provide { std.sys.Host } {
+        let commands:Vec<std.sys.Command> = []
+        for text in ["1","bad","3"] {
+            let cmd = std.sys.command("/bin/echo")
+            std.sys.arg(mut cmd,text)
+            commands.push(move cmd)
+        }
+        let results = rex_batch(commands,std.sys.Clock.now())
+        assert results.len() == 3 && results[0].trim() == "1" && results[1].is_empty() && results[2].trim() == "3"
+    }
 }
