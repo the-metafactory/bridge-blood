@@ -22,20 +22,55 @@ pub fn replace_data(mut w: Workspace, data: Vec<Reading>) {
     update_rows(mut w, wanted, true)
 }
 
+priv fn reveal_matches(mut w: Workspace) {
+    w.expanded = filtering(w.filters)
+    w.show_finished = w.expanded
+}
+
+priv fn clear_lost(mut w: Workspace) {
+    w.lost_key = ""
+    w.lost_title = ""
+    w.lost_position = 0
+}
+
+priv fn row_notice(w: Workspace) -> str {
+    let prefix = if w.lost_key.is_empty() { "" } else { "Selection unavailable · " }
+    "${prefix}${w.rows.len()} of ${w.all.len()} rows"
+}
+
 priv fn update_rows(mut w: Workspace, wanted: str, refresh: bool) {
     w.filtered_rows = w.all.filter { r => matches(r, w.filters) }
     w.context = context_counts(w.filtered_rows)
-    w.rows = w.filtered_rows.filter { r => w.expanded || !is_context(r) }
-    let keep = refresh && (!wanted.is_empty() || w.selected == std.u64.MAX)
-    w.selected = if keep { std.u64.MAX } else { 0 }
-    for i in 0..w.rows.len() {
-        if w.rows[i].key == wanted { w.selected = i; break }
+    w.old_finished = 0
+    let visible: Vec<Work> = []
+    for row in w.filtered_rows {
+        if old_turn(row.item, w.now) {
+            w.old_finished += 1
+            if !w.show_finished { continue }
+        }
+        if w.expanded || !is_context(row) { visible.push(row.clone()) }
     }
-    let gone = w.selected == std.u64.MAX
-    if gone && w.page == "detail" { w.page = "list" }
+
+    // A refresh can reorder or remove the selected row. Never infer identity
+    // from position, title or the first matching row while the key is absent.
+    if refresh && w.lost_key.is_empty() && w.selected < w.rows.len() {
+        w.lost_key = wanted.clone()
+        w.lost_title = w.rows[w.selected].item.title.clone()
+        w.lost_position = w.selected
+    }
+    w.rows = move visible
+    let target = if w.lost_key.is_empty() { wanted.clone() } else { w.lost_key.clone() }
+    w.selected = if w.lost_key.is_empty() { 0 } else { std.u64.MAX }
+    for i in 0..w.rows.len() {
+        if w.rows[i].key == target {
+            w.selected = i
+            clear_lost(mut w)
+            break
+        }
+    }
+    if !w.lost_key.is_empty() && w.page == "detail" { w.page = "list" }
     if w.page == "list" { w.offset = 0 }
-    let prefix = if gone { "Selection unavailable · " } else { "" }
-    w.notice = "${prefix}${w.rows.len()} of ${w.all.len()} rows"
+    w.notice = row_notice(w)
 }
 
 priv fn apply_filters(mut w: Workspace) {
@@ -89,6 +124,7 @@ pub fn key(mut w: Workspace, k: str) {
     if editing && (k == "\x1b" || (w.page == "filters" && k == "b")) {
         w.filters = w.previous.clone()
         w.expanded = w.previous_expanded
+        w.show_finished = w.previous_show_finished
         w.page = "list"
         let wanted = w.previous_key.clone()
         update_rows(mut w, wanted, false)
@@ -101,7 +137,7 @@ pub fn key(mut w: Workspace, k: str) {
     }
     if w.page == "search" {
         w.filters.query = edit_query(w.filters.query, k)
-        w.expanded = filtering(w.filters)
+        reveal_matches(mut w)
         let wanted = w.previous_key.clone()
         update_rows(mut w, wanted, false)
         return
@@ -110,6 +146,7 @@ pub fn key(mut w: Workspace, k: str) {
         w.previous_key = highlighted(w)
         w.filters = Filters {}
         w.expanded = false
+        w.show_finished = false
         apply_filters(mut w)
         return
     }
@@ -120,7 +157,7 @@ pub fn key(mut w: Workspace, k: str) {
         let back = k == "\x1b[D" || k == "h"
         if back || k == "\x1b[C" || k == "l" || k == " " {
             cycle_filter(mut w, back)
-            w.expanded = filtering(w.filters)
+            reveal_matches(mut w)
             let wanted = w.previous_key.clone()
             update_rows(mut w, wanted, false)
         }
@@ -147,8 +184,15 @@ pub fn key(mut w: Workspace, k: str) {
         w.previous = w.filters.clone()
         w.previous_key = highlighted(w)
         w.previous_expanded = w.expanded
+        w.previous_show_finished = w.show_finished
         w.page = if k == "f" { "filters" } else { "search" }
         w.cursor = 0
+        return
+    }
+    if k == "t" && w.old_finished > 0 {
+        w.show_finished = !w.show_finished
+        let wanted = highlighted(w)
+        update_rows(mut w, wanted, false)
         return
     }
     if k == "m" && w.context.total > 0 {
@@ -163,7 +207,12 @@ pub fn key(mut w: Workspace, k: str) {
     }
     if w.rows.is_empty() { return }
     if w.selected >= w.rows.len() {
-        if up || down { w.selected = 0 }
+        if up || down {
+            let nearby = if up && w.lost_position > 0 { w.lost_position - 1 } else { w.lost_position }
+            w.selected = if nearby < w.rows.len() { nearby } else { w.rows.len() - 1 }
+            clear_lost(mut w)
+            w.notice = row_notice(w)
+        }
         return
     }
     if up && w.selected > 0 { w.selected -= 1 }
@@ -193,4 +242,104 @@ test "navigation filter cancel and pin" {
     assert w.rows[0].item.cached
     key(mut w, "x")
     assert w.rows.len() == 10
+}
+
+test "only confirmed Rex turns at least 72 hours old collapse" {
+    let w = Workspace { now: timestamp("2026-10-04T00:00:00Z") }
+    let old = Obs { source: "rex", state: "review", detail: "Turn finished · 1/1 current reports",
+        updated_at: "2026-10-01T00:00:00Z", title: "history", id: "old" }
+    replace_data(mut w, [Reading { items: [
+        old.clone(),
+        Obs { id: "recent", updated_at: "2026-10-01T00:00:00.001Z", ..old.clone() },
+        Obs { id: "future", updated_at: "2026-10-05T00:00:00Z", ..old.clone() },
+        Obs { id: "invalid", updated_at: "bad", ..old.clone() },
+        Obs { id: "missing", updated_at: "", ..old.clone() },
+        Obs { id: "review", detail: "Review requested", ..old.clone() },
+        Obs { id: "decision", state: "decision", ..old.clone() },
+        Obs { id: "other", source: "ranger", ..old },
+        Obs { source: "soma", state: "limited", soma_phase: "complete" },
+    ] }])
+    assert w.old_finished == 1 && !w.show_finished
+    assert w.rows.len() == 7 && w.all.len() == 9
+    for row in w.rows { assert row.item.id != "old" }
+    assert std.json.Value.parse(reply(w, ["status", "--brief"]))?.get("rows")?.len() == 8
+    assert std.json.Value.parse(reply(w, ["status", "--all"]))?.get("rows")?.len() == 9
+    key(mut w, "m")
+    assert w.rows.len() == 8 && !w.show_finished
+    key(mut w, "t")
+    assert w.rows.len() == 9 && w.expanded
+    key(mut w, "m")
+    assert w.rows.len() == 8 && w.show_finished
+    key(mut w, "x")
+    assert w.rows.len() == 7 && !w.expanded && !w.show_finished
+    key(mut w, "/")
+    key(mut w, "history")
+    assert w.rows.len() == 8 && w.show_finished
+    key(mut w, "\x1b")
+    assert w.rows.len() == 7 && !w.show_finished
+    key(mut w, "f")
+    key(mut w, "l")
+    assert w.rows.len() == 7 && w.show_finished
+    key(mut w, "b")
+    assert !w.show_finished
+}
+
+test "lost identity survives unrelated refresh and filter cancellation until restored" {
+    let w = workspace(true)
+    key(mut w, "j")
+    key(mut w, "j")
+    let original = highlighted(w)
+    let name = w.rows[w.selected].item.title.clone()
+    key(mut w, "p")
+    key(mut w, "\r")
+    let removed = demo(true)
+    removed[0].items[1].id = "same title different identity"
+    replace_data(mut w, removed)
+    assert w.page == "list" && w.lost_key == original && w.lost_title == name
+    assert w.lost_position == 2 && highlighted(w).is_empty()
+    key(mut w, "/")
+    key(mut w, "Grove")
+    key(mut w, "\x1b")
+    assert highlighted(w).is_empty() && w.lost_key == original
+    replace_data(mut w, [Reading {}])
+    assert w.lost_position == 2 && w.lost_title == name
+    assert reply(w, ["selected"]).contains("pin-unavailable")
+    replace_data(mut w, demo(true))
+    assert highlighted(w) == original && w.lost_key.is_empty() && w.lost_title.is_empty()
+    for action in ["k", "j"] {
+        w.selected = 2
+        replace_data(mut w, removed)
+        key(mut w, action)
+        assert w.selected == (if action == "j" { 2 } else { 1 })
+        assert w.lost_key.is_empty() && !w.notice.contains("unavailable")
+        assert reply(w, ["inspect"]).contains("pin-unavailable")
+        replace_data(mut w, demo(true))
+        assert highlighted(w) != original && w.pin == original
+    }
+}
+
+test "age boundary preserves the old turn key for explicit reveal and pins" {
+    let w = Workspace { now: 259199999 }
+    let data: Vec<Reading> = [Reading { items: [
+        Obs { id: "one", source: "rex", state: "review", detail: "Turn finished", updated_at: "1970-01-01T00:00:00Z" },
+        Obs { id: "two", source: "rex", state: "limited" },
+    ] }]
+    replace_data(mut w, data)
+    let original = highlighted(w)
+    key(mut w, "p")
+    w.now += 1
+    replace_data(mut w, data)
+    assert w.lost_key == original && highlighted(w).is_empty() && w.rows.len() == 1
+    assert reply(w, ["selected"]).contains("turnFinished")
+    key(mut w, "t")
+    assert w.lost_key.is_empty() && highlighted(w) == original && w.rows.len() == 2
+    key(mut w, "/")
+    key(mut w, "none")
+    key(mut w, "\x1b")
+    assert w.show_finished && highlighted(w) == original
+    replace_data(mut w, [Reading { items: [Obs { id: "two", source: "rex", state: "limited" }] }])
+    key(mut w, "k")
+    let chosen = highlighted(w)
+    replace_data(mut w, data)
+    assert highlighted(w) == chosen && w.pin == original
 }

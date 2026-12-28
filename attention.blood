@@ -36,13 +36,25 @@ priv fn preferred(a: Obs, b: Obs) -> bool {
     left > right || (left == right && priority(a.state) <= priority(b.state))
 }
 
+priv fn attention_rank(o: Obs, now: i64) -> u64 {
+    if is_notice(o) { return 4 }
+    if !o.cached && turn_finished(o) { return 5 }
+    let rank = priority(display(o, now))
+    if rank < 4 { rank } else { rank + 2 }
+}
+
+priv fn old_turn(o: Obs, now: i64) -> bool {
+    if o.cached || !turn_finished(o) { return false }
+    let updated = timestamp(o.updated_at)
+    updated >= 0 && now >= updated + 259200000
+}
+
 priv fn order_obs(a: Obs, b: Obs, now: i64, primary: bool) -> Ordering {
     if primary && a.cached != b.cached { return if a.cached { .Greater } else { .Less } }
-    let left = priority(display(a, now))
-    let right = priority(display(b, now))
+    let left = attention_rank(a, now)
+    let right = attention_rank(b, now)
     if left != right { return left.cmp(right) }
     if a.cached != b.cached { return if a.cached { .Greater } else { .Less } }
-    if is_notice(a) != is_notice(b) { return if is_notice(a) { .Less } else { .Greater } }
     timestamp(b.updated_at).cmp(timestamp(a.updated_at))
 }
 
@@ -85,4 +97,28 @@ test "stable observations and UTC age" {
     assert timestamp("invalid") == -1
     let rows = reconcile([Reading { items: [Obs { state: "working", updated_at: "1970-01-01T00:00:00Z" }] }], 259200000)
     assert rows[0].item.state == "dormant"
+}
+
+test "ordinary finished turns trail actionable signals but precede limited coverage" {
+    let rows = reconcile([Reading { items: [
+        Obs { id: "a", state: "review", source: "rex", detail: "Turn finished" },
+        Obs { id: "b", state: "limited", source: "ranger", notice_status: "parked" },
+        Obs { id: "c", state: "working" }, Obs { id: "d", state: "waiting" },
+        Obs { id: "e", state: "decision" }, Obs { id: "f", state: "limited" },
+        Obs { id: "g", state: "review" },
+    ] }], 0)
+    let order = ""
+    for row in rows { order.push(row.item.id) }
+    assert order == "egcdbaf"
+    assert rows[5].item.state == "review"
+}
+
+test "linked work retains its active observation when an older turn ended" {
+    let w = Workspace { now: timestamp("2026-10-04T00:00:00Z") }
+    replace_data(mut w, [Reading { items: [
+        Obs { source: "rex", work_id: "task", state: "review", detail: "Turn finished", updated_at: "2026-09-01T00:00:00Z" },
+        Obs { source: "ranger", work_id: "task", state: "working" },
+    ] }])
+    assert w.rows.len() == 1 && w.rows[0].item.state == "working"
+    assert w.rows[0].observations.len() == 2
 }

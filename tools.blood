@@ -14,6 +14,7 @@ priv fn summary(k: str, o: Obs) -> std.json.ObjectBuilder {
     obj.push("agent", text_value(o.agent))
     obj.push("title", text_value(o.title))
     obj.push("state", text_value(o.state))
+    if !k.is_empty() && !o.cached && turn_finished(o) { obj.push("turnFinished", .Bool(true)) }
     if !o.updated_at.is_empty() { obj.push("updatedAt", text_value(o.updated_at)) }
     if !o.work_id.is_empty() { obj.push("workId", text_value(o.work_id)) }
     if !o.attempt_id.is_empty() { obj.push("attemptId", text_value(o.attempt_id)) }
@@ -271,14 +272,28 @@ test "offline observations lose navigation and never become fresh attention" {
     assert reply(w, ["status"]).contains(r#""attention":[]"#)
 }
 
-test "missing selection stays unavailable through refresh until deliberate movement" {
+test "missing selection stays unavailable through unrelated refresh until deliberate movement" {
     let w = workspace(true)
     key(mut w, "\r")
     replace_data(mut w, [Reading { items: [Obs { id: "new", state: "review" }] }])
     assert w.page == "list" && highlighted(w).is_empty()
     assert reply(w, ["selected"]).contains("no-selection")
-    replace_data(mut w, demo(true))
+    replace_data(mut w, [Reading { items: [Obs { id: "other", state: "working" }] }])
     assert highlighted(w).is_empty()
     key(mut w, "j")
     assert !highlighted(w).is_empty()
+}
+
+test "routine Rex turn flag stays separate from review state and raw evidence" {
+    let w = workspace(false)
+    replace_data(mut w, [Reading { items: [
+        Obs { source: "rex", state: "review", detail: "Turn finished" },
+    ] }])
+    let selected = std.json.Value.parse(reply(w, ["selected"]))?.get("item")?
+    assert selected.get("turnFinished")?.as_bool() == .Some(true)
+    assert selected.get("state")?.as_str() == .Some("review")
+    assert reply(w, ["status", "--brief"]).contains("turnFinished")
+    let raw = std.json.Value.parse(reply(w, ["inspect"]))?.get("item")?.get("observations")?.at(0)?
+    assert raw.get_view("turnFinished") is .None
+    assert !reply(workspace(true), ["status", "--all"]).contains("turnFinished")
 }

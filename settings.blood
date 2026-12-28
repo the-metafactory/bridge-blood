@@ -41,7 +41,7 @@ priv fn read_filters(mut w: Workspace, root: str) -> bool needs { std.sys.Fs, st
     if !private_file(path, 65536) { return false }
     let text = std.sys.Fs.read_text(path) ?? ""
     w.filters = std.json.decode<Filters>(text) catch { std.json.Bad { .. } => { return false } }
-    w.expanded = filtering(w.filters)
+    reveal_matches(mut w)
     update_rows(mut w, "", false)
     true
 }
@@ -81,5 +81,21 @@ test "private filters round trip only in same mode" {
         let other = workspace(true)
         assert read_filters(mut other, tmp.path())
         assert other.rows.len() == 3
+    }
+}
+
+test "saved searches reveal matching older turns" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("bridge-history")?
+        defer { tmp.close_quiet() }
+        let w = workspace(false)
+        w.filters.query = "history"
+        assert write_filters(w, tmp.path())
+        let restored = Workspace { now: timestamp("2026-10-04T00:00:00Z") }
+        assert read_filters(mut restored, tmp.path())
+        replace_data(mut restored, [Reading { items: [
+            Obs { source: "rex", title: "history", state: "review", detail: "Turn finished", updated_at: "2026-09-01T00:00:00Z" },
+        ] }])
+        assert restored.rows.len() == 1 && restored.show_finished
     }
 }
