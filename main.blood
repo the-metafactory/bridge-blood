@@ -3,6 +3,7 @@ namespace bridge_blood
 pub fn main() -> u8 {
     provide { std.sys.Host, std.os.Libc } {
         let args = std.os.args()
+        if !args.is_empty() && (args[0] == "draft-request" || args[0] == "draft-offer") { return draft_cli(args) }
         if !args.is_empty() && (args[0] == "defer" || args[0] == "deferrals") { return deferrals_cli(args) }
         if !args.is_empty() && (args[0] == "suggest" || args[0] == "propose") { return suggestions_cli(args) }
         if !args.is_empty() && args[0] == "handoff" { return handoff_cli(args.slice(1, args.len())) }

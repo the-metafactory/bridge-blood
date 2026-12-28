@@ -69,19 +69,27 @@ priv fn transmit(fd: std.os.Fd, payload: [u8])
     }
 }
 
-pub fn serve_query(w: Workspace, listener: i32)
-    needs {std.sys.Unix, std.sys.Clock, std.sys.Poll, std.sys.Fs, std.os.Libc} {
+pub fn serve_query(mut w: Workspace, listener: i32) -> bool
+    needs {std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Clock, std.sys.Poll, std.sys.Fs, std.os.Libc} {
     let socket = std.os.from_raw(listener)
     defer { let _ = std.os.into_raw(move socket) }
-    let fd = std.os.unix_accept(socket) catch { std.os.Errno { .. } => { return } }
+    let fd = std.os.unix_accept(socket) catch { std.os.Errno { .. } => { return false } }
     defer { std.sys.Fs.close_quiet(move fd) }
-    if !same_user(fd) { return }
-    let line = receive_line(fd, 16384, 250000000) ?? ""
-    if line.is_empty() { return }
+    if !same_user(fd) { return false }
+    let line = receive_line(fd, 66000, 250000000) ?? ""
+    if line.is_empty() { return false }
     let args = std.json.decode<Vec<str>>(line) ?? []
-    if args.is_empty() || args.len() > 8 { return }
+    if args.is_empty() || args.len() > 8 { return false }
+    if args[0] == "draft-request" || args[0] == "draft-offer" {
+        let before = w.composer.stage.clone()
+        let draft = draft_reply(mut w, args)
+        transmit(fd, "$draft\n") ?? ()
+        return before != w.composer.stage
+    }
+    if line.len() >= 16384 { return false }
     let answer = if args[0] == "sleep" { reply_at(w, args, now_ms()) } else { reply(w, args) }
     transmit(fd, "$answer\n") ?? ()
+    false
 }
 
 priv fn fetch_workspace(args: Vec<str>, instance: str)
@@ -94,7 +102,8 @@ priv fn fetch_workspace(args: Vec<str>, instance: str)
     defer { std.sys.Fs.close_quiet(move fd) }
     if !same_user(fd) { return "" }
     let line = std.json.encode(args)
-    if line.len() >= 16384 { return "" }
+    let cap: u64 = if args[0] == "draft-offer" { 66000 } else { 16384 }
+    if line.len() >= cap { return "" }
     std.os.send_all(fd, "$line\n") catch { std.os.Errno { .. } => { return "" } }
     receive_line(fd, 8388608, 5000000000)?
 }

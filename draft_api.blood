@@ -1,0 +1,171 @@
+namespace bridge_blood
+
+pub fn cancel_draft(mut w: Workspace) {
+    w.composer.request_id = ""
+    w.composer.requested_at = 0
+    w.composer.draft_requested = false
+    w.composer.draft_fetched = false
+}
+
+pub fn request_draft(mut w: Workspace) -> str needs {std.sys.Clock, std.sys.Process, std.sys.Env} {
+    if w.demo || (std.os.env("BRIDGE_DEMO") ?? "") == "1" ||
+        channel_dir(std.os.env("BRIDGE_INSTANCE") ?? "").is_empty() { return "Live paired Ivy required" }
+    if w.page != "compose" || w.composer.stage != "await" || w.composer.draft_requested ||
+        w.composer.key.is_empty() || w.composer.key != highlighted(w) || w.composer.questions.is_empty() ||
+        w.composer.questions.len() > 12 { return "Draft request unavailable" }
+    for answer in w.composer.answers { if !answer.is_empty() { return "Existing answers cannot be replaced" } }
+    let id = run_capture("/usr/bin/uuidgen", [], 1000000000).trim()
+    if channel_dir(id).is_empty() { return "Could not create request" }
+    w.composer.request_id = move id
+    w.composer.requested_at = std.sys.Clock.now()
+    w.composer.draft_requested = true
+    w.composer.draft_fetched = false
+    w.composer.draft_accepted = false
+    w.composer.approved = false
+    w.composer.presented = false
+    ""
+}
+
+priv fn active_draft(w: Workspace, now: u64) -> bool {
+    let c = w.composer
+    !w.demo && w.page == "compose" && c.stage == "await" && c.draft_requested &&
+        !c.draft_accepted && !c.request_id.is_empty() && !c.key.is_empty() && c.key == highlighted(w) &&
+        (w.pin.is_empty() || w.pin == c.key) && now >= c.requested_at && now - c.requested_at < 300000000000
+}
+
+priv fn offer_answers(body: str, request: str, count: u64) -> Option<Vec<str>> {
+    if count == 0 || count > 12 || request.is_empty() || body.len() > 32768 || !valid_document(body) { return .None }
+    let root = std.json.Cursor.new(body)
+    let matched = false
+    let answers: Vec<str> = []
+    loop {
+        let .Some(field) = root.next_field() ?? return .None else { break }
+        let key = std.text.from_utf8_slice(field.key_raw) ?? return .None
+        if key == "requestId" && !matched {
+            if (field.value.as_str() ?? "") != request { return .None }
+            matched = true
+        } else if key == "answers" && answers.is_empty() {
+            let items = field.value
+            loop {
+                let .Some(item) = items.next_elem() ?? return .None else { break }
+                let text = item.as_str() ?? return .None
+                if answers.len() >= count || text.trim().is_empty() || std.text.char_count(text) > 512 { return .None }
+                for ch in text.chars() { if control_char(ch) { return .None } }
+                answers.push(move text)
+            }
+            if answers.len() != count { return .None }
+        } else { return .None }
+    }
+    if !matched || answers.len() != count { return .None }
+    .Some(move answers)
+}
+
+priv fn draft_packet(c: Composer) -> str {
+    let obj = std.json.object()
+    obj.push("ok", .Bool(true))
+    obj.push("requestId", text_value(c.request_id))
+    obj.push("targetKey", text_value(c.key))
+    obj.push("host", text_value(c.target.host))
+    obj.push("agent", text_value(c.target.agent))
+    let questions: Vec<std.json.Value> = []
+    for q in c.questions { questions.push(text_value(q)) }
+    obj.push("questions", list_value(move questions))
+    obj.finish().encode()
+}
+
+priv fn end_stale(mut w: Workspace) -> str {
+    cancel_draft(mut w)
+    w.composer.stage = "choose"
+    w.composer.presented = false
+    w.offset = 0
+    w.notice = "Draft expired or target changed. Recheck."
+    r#"{"ok":false,"error":"stale-request"}"#
+}
+
+priv fn draft_reply(mut w: Workspace, args: Vec<str>) -> str needs {std.sys.Env, std.sys.Process, std.sys.Clock} {
+    let get = args[0] == "draft-request"
+    if (get && args.len() != 1) || (!get && args.len() != 2) { return r#"{"ok":false,"error":"usage"}"# }
+    if w.demo || !w.composer.draft_requested || w.composer.stage != "await" || w.page != "compose" ||
+        get == w.composer.draft_fetched { return r#"{"ok":false,"error":"no-request"}"# }
+    let answers: Vec<str> = []
+    if !get {
+        let .Some(values) = offer_answers(args[1], w.composer.request_id, w.composer.questions.len())
+            else { return r#"{"ok":false,"error":"invalid-offer"}"# }
+        answers = move values
+    }
+    // A fresh read can span the expiry boundary.
+    if !active_draft(w, std.sys.Clock.now()) || !fresh_composer(w) || !active_draft(w, std.sys.Clock.now()) {
+        return end_stale(mut w)
+    }
+    if get {
+        w.composer.draft_fetched = true
+        return draft_packet(w.composer)
+    }
+    cancel_draft(mut w)
+    w.composer.answers = move answers
+    w.composer.draft_accepted = true
+    w.composer.index = 0
+    w.composer.stage = "edit"
+    w.composer.approved = false
+    w.composer.presented = false
+    w.offset = 0
+    w.notice = "Ivy draft · edit before approval"
+    r#"{"ok":true,"state":"editable","sent":false}"#
+}
+
+priv fn draft_cli(args: Vec<str>) -> u8 needs {
+    std.sys.Env, std.sys.Unix, std.sys.Clock, std.sys.Poll, std.sys.Fs, std.os.Libc, std.sys.Stdio
+} {
+    if args.len() != 1 || (std.os.env("BRIDGE_DEMO") ?? "") == "1" {
+        std.sys.Stdio.write_out(r#"{"ok":false,"error":"usage"}"#) ?? ()
+        return 2
+    }
+    if args[0] == "draft-request" { return query_channel(args) }
+    if !std.sys.Stdio.is_tty(0) {
+        let bytes = try std.sys.Stdio.read_all_bytes(32768)
+        if bytes is .Ok(data) {
+            let body = data.to_str() ?? ""
+            if !body.is_empty() { return query_channel(["draft-offer", move body]) }
+        }
+    }
+    std.sys.Stdio.write_out(r#"{"ok":false,"error":"invalid-offer"}"#) ?? ()
+    2
+}
+
+test "draft offers require matching identity and exactly one bounded answer per question" {
+    assert offer_answers(r#"{"requestId":"a","answers":["Yes","No"]}"#, "a", 2) is .Some(_)
+    for invalid in [
+        r#"{"requestId":"b","answers":["Yes"]}"#,
+        r#"{"requestId":"a","answers":["Yes","No"]}"#,
+        r#"{"requestId":"a","answers":["Yes"],"send":true}"#,
+        r#"{"requestId":"a","requestId":"a","answers":["Yes"]}"#,
+        r#"{"requestId":"a","answers":["Yes"],"answers":["No"]}"#,
+        r#"{"requestId":"a","answers":[" "]}"#,
+        r#"{"requestId":"a","answers":["line\nbreak"]}"#,
+        r#"{"requestId":"a","answers":[12]}"#,
+    ] { assert offer_answers(invalid, "a", 1) is .None }
+    let long = ""
+    for _ in 0..513 { long.push("x") }
+    let payload = r#"{"requestId":"a","answers":[""#
+    payload.push(long)
+    payload.push(r#""]}"#)
+    assert offer_answers(payload, "a", 1) is .None
+}
+
+test "a draft expires after five minutes and cannot cross a selection or a pin" {
+    let w = workspace(true)
+    w.demo = false
+    w.page = "compose"
+    w.composer = Composer { key: highlighted(w), stage: "await", request_id: "new",
+        draft_requested: true, requested_at: 9, answers: ["existing"] }
+    assert active_draft(w, 300000000008)
+    assert !active_draft(w, 300000000009)
+    assert !active_draft(w, 8)
+    w.pin = "other"
+    assert !active_draft(w, 10)
+    w.pin = ""
+    w.selected = 1
+    assert !active_draft(w, 10)
+    cancel_draft(mut w)
+    assert w.composer.answers[0] == "existing" && w.composer.request_id.is_empty()
+}
