@@ -21,12 +21,13 @@ from pathlib import Path
 
 case = Path("case").read_text()
 args = sys.argv[1:]
-assert args[:3] == ["--autostart=false", "--timeout", "1s"]
+script = args[3:6] == ["-S","synthetic-laptop","do"]
+assert args[:3] == ["--autostart=false", "--timeout", "3s" if script else "1s"]
 args = args[3:]
 remote = args[:2] == ["-S","synthetic-laptop"]
 if remote:
     args = args[2:]
-cmd = " ".join(args)
+cmd = "do" if script else " ".join(args)
 with open("calls","a") as f:
     f.write(("remote " if remote else "local ") + cmd + "\\n")
 local_id = "11111111-1111-4111-8111-111111111111"
@@ -38,8 +39,6 @@ if cmd == "hosts --json" and not remote:
     row = dict(held=case=="held",host=dict(label="synthetic-laptop",host_id=remote_id))
     if case == "unbound": del row["host"]["host_id"]
     if case == "self": row["host"]["host_id"] = local_id
-    if case == "local":
-        assert not impact["continues"] and not impact["couldStop"]
     if case == "prefix": row["host"]["label"] += "-other"
     data = dict(hosts=[row,row] if case=="duplicate" else [row])
 elif cmd == "client ls --json" and not remote:
@@ -49,10 +48,31 @@ elif cmd == "whoami --json":
     data = dict(host_id=local_id if case == "wrong" else server,endpoint="tcp://fixture" if remote or case=="unsafe" else "unix:///local")
 elif cmd == "ls --json":
     data = dict(sessions=[] if remote and case == "empty" else [dict(session_id=sid,label="Same")])
-elif cmd == "block ls -s "+sid+" --json":
+elif script:
+    assert args[:4]==["do","-s",sid,"-e"] and args[5:]==["sid="+sid,"server="+remote_id,"--json"]
+    code=args[4]
+    assert sid not in code and remote_id not in code
+    assert 'rex.call("session.list_blocks"' in code and 'rex.call("block.method"' in code
+    assert 'session_id=sid,block_id=b.block_id' in code
+    assert all('read("'+m+'")' in code for m in ("process","program_status","title"))
+    assert not any(m in code for m in ("capture","send","input","paste","write","os.execute"))
+    record=dict(owner=owner,state="working",updated_at=time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime()))
+    block=dict(host_id=local_id if case=="foreign" else server,block_id=bid,window_id=wid,
+               creator_name="com.superlogical.terminal",placement="placed",foreground=owner,
+               records=[record],title="Portable job",owner=owner)
+    data=dict(session_id=sid,count=1,blocks=[block])
+    if case=="swapped": data["session_id"]="session:"+remote_id
+    if case=="short": data["count"]=2
+    if case=="no_blocks": data=dict(session_id=sid,count=0)
+    if case=="no_status":
+        del block["records"]
+    if case=="shell":
+        del block["records"]
+        block.update(empty=True,foreground=dict(name="zsh",pid=42))
+elif cmd == "block ls -s "+sid+" --json" and not remote:
     data = dict(blocks=[dict(host_id=local_id if case=="foreign" else server,block_id=bid,
         window_id=wid,creator_name="com.superlogical.terminal",placement="placed")])
-elif args[:6] == ["block","call","-s",sid,"-b",bid]:
+elif not remote and args[:6] == ["block","call","-s",sid,"-b",bid]:
     record = dict(owner=owner,state="working",updated_at=time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime()))
     data = {"process":dict(foreground=owner),"program_status":dict(records=[record]),
             "title":dict(owner=owner,title="Portable job" if remote else "Local job")}[args[6]]
@@ -94,7 +114,8 @@ def trial(tmp, env, case):
     if case == "local":
         assert not remote and "local hosts --json" not in calls
     else:
-        expected = "ready" if case in ("good","empty") else "unavailable"
+        expected = "ready" if case in ("good","empty","no_blocks","shell") else "unavailable"
+        if case=="no_status": expected="partial"
         assert len(remote)==1 and remote[0]["coverage"] == expected, case
     if case == "local":
         assert not impact["continues"] and not impact["couldStop"]
@@ -102,18 +123,21 @@ def trial(tmp, env, case):
         assert "Rex client connected" in remote[0]["message"]
     if case == "good":
         assert any(x["host"]=="Laptop" and x["title"]=="Portable job" for x in rows)
-        assert any(" title " in c for c in routed)
+        assert routed == ["remote whoami --json","remote ls --json","remote do"]
         assert [(x["title"],x["executionRole"]) for x in impact["couldStop"]] == [("Portable job","laptop")]
         assert [(x["title"],x["executionRole"]) for x in impact["continues"]] == [("Local job","mini")]
     elif case in ("wrong","timeout"):
         assert routed == ["remote whoami --json"], case
-    elif case in ("foreign","empty"):
-        assert not any("block call" in c for c in routed)
+    elif case=="empty":
+        assert routed == ["remote whoami --json","remote ls --json"]
+    elif case in ("foreign","swapped","short","no_blocks","shell","no_status"):
+        assert routed == ["remote whoami --json","remote ls --json","remote do"]
     else:
         assert not routed, case
     expected_titles = [] if case=="unsafe" else ["Local job"]
-    if case=="good": expected_titles.append("Portable job")
-    assert sorted(row["title"] for row in rows) == expected_titles, case
+    if case in ("good","no_status"): expected_titles.append("Portable job")
+    if case=="shell": assert remote[0]["count"]==1  # Idle shells stay outside the workload.
+    assert sorted(row["title"] for row in rows) == expected_titles, (case, [r["title"] for r in rows])
 
 
 with tempfile.TemporaryDirectory(prefix="bridge-remote-") as scratch:
@@ -125,7 +149,7 @@ with tempfile.TemporaryDirectory(prefix="bridge-remote-") as scratch:
     registry.parent.mkdir(parents=True)
     registry.write_text('{"sessions":{}}')
     env = dict(PATH=scratch, HOME=scratch, XDG_STATE_HOME=scratch, SOMA_HOME=scratch, NO_COLOR="1")
-    for case in ("local","good","empty","held","duplicate","unbound","prefix","self","unsafe","wrong","foreign","timeout","invalid"):
+    for case in ("local","good","empty","shell","no_status","no_blocks","short","swapped","held","duplicate","unbound","prefix","self","unsafe","wrong","foreign","timeout","invalid"):
         env["BRIDGE_INSTANCE"] = str(uuid.uuid4())
         if case != "local":
             env["BRIDGE_LAPTOP_REX"] = LABEL if case!="invalid" else "bad;label"
