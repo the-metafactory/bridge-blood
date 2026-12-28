@@ -1,0 +1,176 @@
+namespace bridge_blood
+
+@derive(Copy, Eq)
+priv enum DrainPreview { Unknown, Visual, Inactive, Open, Drained }
+
+priv fn preview_drain(body: str, key: str, now: i64) -> DrainPreview {
+    if key.trim() == "" || clean(key) != key || !valid_document(body) { return .Unknown }
+    let root = std.json.Cursor.new(body)
+    if ranger_time(root, now) < 0 { return .Unknown }
+    if root.bool_or("refreshing", true) ?? true { return .Unknown }
+    let maps = root.field("maps") ?? return .Unknown
+    let result: DrainPreview = .Unknown
+    loop {
+        let .Some(row) = maps.next_elem() ?? return .Unknown else { break }
+        if jtext(row, "key") != key { continue }
+        if result != .Unknown || !(row.bool_or("ok", false) ?? false) { return .Unknown }
+        if row.bool_or("servedOnly", true) ?? true { return .Unknown }
+        result = match jtext(row, "lane") {
+            "visual" => .Visual,
+            "headless" if jtext(row, "walk") == "none" => .Inactive,
+            "headless" if jtext(row, "walk") == "full" => .Open,
+            _ => return .Unknown,
+        }
+    }
+    if result != .Open { return result }
+    let gates = root.field("gates") ?? return .Unknown
+    let drained = gates.field("drainedMaps") ?? return .Unknown
+    loop {
+        let .Some(item) = drained.next_elem() ?? return .Unknown else { break }
+        let id = item.as_str() ?? return .Unknown
+        if id == key { result = .Drained }
+    }
+    result
+}
+
+priv fn receipt_matches(body: str, key: str, off: bool) -> bool {
+    if !valid_document(body) { return false }
+    let r = std.json.Cursor.new(body)
+    jtext(r,"scope") == "map" && jtext(r,"key") == key &&
+        (r.bool_or("drained",off) ?? off) == !off &&
+        (r.bool_or("was",!off) ?? !off) == off
+}
+
+priv fn send_drain(home: str, config: str, key: str, off: bool) -> bool needs {std.sys.Process} {
+    let cmd = std.sys.command("$home/.local/bin/ranger")
+    std.sys.arg(mut cmd,"drain")
+    std.sys.arg(mut cmd,"--map")
+    std.sys.arg(mut cmd,key)
+    if off { std.sys.arg(mut cmd,"--off") }
+    std.sys.arg(mut cmd,"--config")
+    std.sys.arg(mut cmd,config)
+    std.sys.timeout(mut cmd,15000000000)
+    let out = std.sys.Process.run(cmd) ?? return false
+    !out.timed_out && out.status == (std.sys.Exit.Code {code:0}) && receipt_matches(out.stdout,key,off)
+}
+
+priv fn local_config(path: str) -> str needs {std.sys.Fs} {
+    let data = std.sys.Fs.read_regular_bounded_nofollow(path,1048576) ?? return ""
+    data.to_str() ?? ""
+}
+
+priv fn current_gate(key: str) -> DrainPreview needs {std.sys.Process, std.sys.Clock} {
+    let start = now_ms()
+    let body = ranger_document()
+    let gate = preview_drain(body,key,now_ms())
+    if gate == .Unknown || ranger_time(std.json.Cursor.new(body),now_ms()) < start { return .Unknown }
+    gate
+}
+
+priv fn confirm_drain(key: str, config: str, off: bool) -> bool needs {std.sys.Stdio} {
+    let verb = if off { "undrain" } else { "drain" }
+    let impact = if off { "Lifting this drain can allow new work to start immediately." }
+        else { "Block new claims. Running workers, queued resumes, sweeps and merges can continue." }
+    std.sys.Stdio.write_out("Local headless map $key\nConfig $config\n$impact\nType $verb within 60 seconds to confirm, or press Enter to cancel: ") ?? return false
+    let input = std.bytes.Bytes.new()
+    let count = std.sys.Stdio.read_in(mut input) ?? 0
+    if count == 0 || (input.to_str() ?? "") != "$verb\n" {
+        std.sys.Stdio.eprintln("Cancelled. No changes made.")
+        return false
+    }
+    true
+}
+
+priv fn change_gate(key: str, off: bool, before: DrainPreview) -> u8 needs {std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Env, std.sys.Fs} {
+    let desired: DrainPreview = if off { .Open } else { .Drained }
+    if before == desired {
+        std.sys.Stdio.write_out("Local map $key already has the requested gate. No changes made.\n") ?? return 1
+        return 0
+    }
+    if !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(1) {
+        std.sys.Stdio.eprintln("A terminal is required for approval. No changes made.")
+        return 2
+    }
+    let home = std.os.env("HOME") ?? ""
+    let config = "$home/.config/ranger/ranger.yaml"
+    if !home.starts_with("/") || clean(home) != home || (std.os.env("RANGER_CONFIG") ?? config) != config ||
+        key.starts_with("-") || !key.contains("#") || key.contains(" ") {
+        std.sys.Stdio.eprintln("Require the default local Ranger config and an exact map key.")
+        return 1
+    }
+    let original = local_config(config)
+    if original.is_empty() {
+        std.sys.Stdio.eprintln("Cannot read the local Ranger config. No changes made.")
+        return 1
+    }
+    let deadline = std.sys.Clock.now() + 60000000000
+    if !confirm_drain(key,config,off) { return 1 }
+    if current_gate(key) != before || local_config(config) != original || std.sys.Clock.now() >= deadline {
+        std.sys.Stdio.eprintln("Approval expired or Ranger state changed. No changes made.")
+        return 1
+    }
+    let accepted = send_drain(home,config,key,off)
+    let after = current_gate(key)
+    if after == desired && accepted && local_config(config) == original {
+        let gate = if off { "open" } else { "drained" }
+        std.sys.Stdio.write_out("Verified local map $key is $gate.\n") ?? return 1
+        return 0
+    }
+    let observed = match after { .Open => "open", .Drained => "drained", _ => "unknown" }
+    std.sys.Stdio.eprintln("Unconfirmed request for $key. Observed gate: $observed. Check Ranger before retrying.")
+    1
+}
+
+pub fn drain_cli(args: Vec<str>) -> u8 needs {std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Env, std.sys.Fs} {
+    if args.len() != 3 || (args[1] != "--preview" && args[1] != "--apply" && args[1] != "--off") || (std.os.env("BRIDGE_DEMO") ?? "") == "1" {
+        std.sys.Stdio.eprintln("Usage: bridge_blood drain (--preview|--apply|--off) <exact-local-map-key> (live only)")
+        return 2
+    }
+    let key = args[2].clone()
+    let body = ranger_document()
+    let state = preview_drain(body, key, now_ms())
+    if args[1] != "--preview" && (state == .Open || state == .Drained) {
+        return change_gate(key,args[1] == "--off",state)
+    }
+    let message = match state {
+        .Unknown => "Cannot verify one current local Ranger map and its drain gate.",
+        .Visual => "A drain would affect the entire visual lane. Refusing a wider scope.",
+        .Inactive => "Ranger does not walk this map.",
+        .Drained => "Local headless map $key is already drained.",
+        .Open => "Local headless map $key has an open drain gate. Draining would block new claims on this map. Running workers, queued resumes, sweeps and merges could continue.",
+    }
+    if args[1] != "--preview" {
+        std.sys.Stdio.eprintln("$message No changes made.")
+        return 1
+    }
+    std.sys.Stdio.write_out("Preview only. $message No changes made.\n") ?? return 1
+    if state == .Open || state == .Drained { 0 } else { 1 }
+}
+
+test "a drain receipt must name the exact map and both gate states" {
+    let key = "demo/tool#1"
+    let body = r#"{"scope":"map","key":"demo/tool#1","was":false,"drained":true}"#
+    assert receipt_matches(body,key,false)
+    assert !receipt_matches(body,key,true)
+    assert !receipt_matches(body,"demo/tool#10",false)
+    assert !receipt_matches(body.replace("was","other"),key,false)
+    assert !receipt_matches(body.replace("map","lane"),key,false)
+    assert !receipt_matches(body.replace("false","true"),key,false)
+}
+
+test "drain preview requires a unique fresh headless map and reads the exact gate" {
+    let at = timestamp("2026-01-01T00:00:00Z")
+    let row = "{\"key\":\"demo#1\",\"lane\":\"headless\",\"walk\":\"full\",\"servedOnly\":false,\"ok\":true}"
+    let body = "{\"generatedAt\":\"2026-01-01T00:00:00Z\",\"refreshing\":false,\"refreshError\":null,\"maps\":[$row],\"gates\":{\"drainedMaps\":[\"demo#10\"]}}"
+    let key = "demo#1"
+    assert preview_drain(body,key,at) == .Open
+    assert preview_drain(body.replace("demo#10",key),key,at) == .Drained
+    assert preview_drain(body,"demo",at) == .Unknown
+    assert preview_drain(body.replace(row,"$row,$row"),key,at) == .Unknown
+    assert preview_drain(body.replace("headless","visual"),key,at) == .Visual
+    assert preview_drain(body.replace("full","none"),key,at) == .Inactive
+    assert preview_drain(body.replace("drainedMaps","missing"),key,at) == .Unknown
+    assert preview_drain(body.replace("null","true"),key,at) == .Unknown
+    assert preview_drain(body,key,at+300000) == .Unknown
+    assert preview_drain(body,key,at-1) == .Unknown
+}
