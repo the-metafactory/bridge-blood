@@ -1,0 +1,193 @@
+namespace bridge_blood
+
+// A proposal describes potential new resources only. Nothing is provisioned.
+@derive(Eq)
+pub struct ProjectSuggestion {
+    pub id: str,
+    pub title: str,
+    pub kind: str,
+    pub reason: str,
+    pub scope: str,
+    pub project_id: str = "",
+    pub provenance: Vec<str> = [],
+    pub repo: bool = false,
+    pub map: bool = false,
+    pub rex: bool = false,
+    pub requires_approval: bool = true,
+}
+
+@derive(Copy)
+priv enum Origin { Idea, Project, Issue, Map, Memory, Theme }
+
+priv struct Lead {
+    id: str,
+    title: str,
+    source: Origin,
+    reference: str,
+    project_id: str = "",
+    scope: str = "",
+    code: bool = false,
+    milestones: bool = false,
+    design: bool = false,
+}
+
+priv fn attribution(lead: Lead) -> str {
+    let source = match lead.source {
+        .Idea => "Operator idea", .Project => "Project", .Issue => "GitHub issue",
+        .Map => "Map", .Memory => "Soma memory", .Theme => "Recurring theme",
+    }
+    "$source · ${lead.reference}"
+}
+
+priv fn project_links(leads: Vec<Lead>) -> Vec<str> {
+    let links: Vec<str> = []
+    for lead in leads {
+        if !lead.project_id.trim().is_empty() && !links.contains(lead.project_id) {
+            links.push(lead.project_id.clone())
+        }
+    }
+    links
+}
+
+priv fn propose(group: Vec<Lead>) -> ProjectSuggestion {
+    let links = project_links(group)
+    let refs: Vec<str> = []
+    let scopes: Vec<str> = []
+    for lead in group {
+        if (lead.source is .Idea | .Issue) && !lead.scope.trim().is_empty() && !scopes.contains(lead.scope) {
+            scopes.push(lead.scope.clone())
+        }
+        let reference = attribution(lead)
+        if !refs.contains(reference) { refs.push(move reference) }
+    }
+    refs.sort()
+    scopes.sort()
+    let primary = group[0]
+    let row = ProjectSuggestion { id: primary.id.clone(), title: primary.title.clone(),
+        provenance: refs, kind: "explore", scope: "Ask what outcome would make this worth pursuing.",
+        reason: "The notes suggest a recurring need. No deliverable has been requested." }
+    if links.len() > 1 {
+        row.reason = "The references point to different projects."
+        row.scope = "Confirm which project owns the work."
+        return row
+    }
+    let scoped = primary.source is .Idea && !primary.scope.trim().is_empty()
+    if links.len() == 1 {
+        row.kind = "continue"
+        row.project_id = links[0].clone()
+        row.reason = "The references link to ${row.project_id}. Reuse its existing work."
+        row.scope = if !scopes.is_empty() { std.text.join(scopes, ". ") } else { "Review the next open item together." }
+    } else if scoped {
+        row.kind = "new"
+        row.scope = primary.scope.clone()
+        row.reason = "The operator described a concrete deliverable with no linked project."
+        row.repo = primary.code
+        row.map = primary.milestones
+        if row.repo { row.reason.push(" Keep the code in a repository.") }
+        if row.map { row.reason.push(" Track milestones on a map.") }
+    }
+    row.rex = scoped && primary.design
+    if row.rex { row.reason.push(" Resolve design questions in Rex.") }
+    row
+}
+
+priv fn recommend(leads: Vec<Lead>) -> Vec<ProjectSuggestion> {
+    // Only the objective ID joins evidence. Shared titles or project IDs
+    // do not make two issues the same task.
+    let ideas = Map.new<str, Vec<Lead>>()
+    for lead in leads {
+        if lead.id.trim().is_empty() || lead.reference.trim().is_empty() { continue }
+        let group = ideas.remove(lead.id) ?? []
+        group.push(lead.clone())
+        ideas.insert(lead.id.clone(), move group)
+    }
+    let rows: Vec<ProjectSuggestion> = []
+    for (_, evidence) in ideas.entries() {
+        let group = evidence.clone()
+        group.sort_by { a, b =>
+            let scoped_a = a.source is .Idea && !a.scope.trim().is_empty()
+            let scoped_b = b.source is .Idea && !b.scope.trim().is_empty()
+            if scoped_a != scoped_b { if scoped_a { .Less } else { .Greater } }
+            else if attribution(a) != attribution(b) { attribution(a).cmp(attribution(b)) }
+            else if a.title != b.title { a.title.cmp(b.title) }
+            else if a.scope != b.scope { a.scope.cmp(b.scope) }
+            else { "${a.code}${a.milestones}${a.design}".cmp("${b.code}${b.milestones}${b.design}") }
+        }
+        rows.push(propose(group))
+    }
+    rows.sort_by { a, b =>
+        if a.kind == b.kind { a.id.cmp(b.id) }
+        else if a.kind == "continue" || b.kind == "explore" { .Less }
+        else { .Greater }
+    }
+    rows
+}
+
+pub fn simulate_suggestions() -> Vec<ProjectSuggestion> {
+    let atlas = Lead { id: "atlas-accessibility", title: "Atlas accessibility", source: .Idea,
+        reference: "Improve keyboard navigation", scope: "Agree on focus order for the Atlas sidebar.",
+        code: true, milestones: true, design: true }
+    let existing = Lead { source: .Project, reference: "Atlas", project_id: "atlas", ..atlas.clone() }
+    recommend([
+        atlas,
+        Lead { source: .Issue, reference: "Atlas #42", ..existing.clone() },
+        Lead { source: .Map, reference: "Atlas interface", ..existing.clone() },
+        existing,
+        Lead { id: "grove-preview", title: "Grove preview", source: .Idea, reference: "Build a preview tool",
+            scope: "Prototype a local preview for one Markdown document.", code: true, milestones: true, design: true },
+        Lead { id: "orbit-notes", title: "Orbit notes", source: .Memory, reference: "Weekly notes" },
+        Lead { id: "orbit-notes", title: "Orbit notes", source: .Theme, reference: "Repeated note cleanup" },
+    ])
+}
+
+test "suggestions prefer linked projects, scope new work and keep themes exploratory" {
+    let rows = simulate_suggestions()
+    assert rows.len() == 3
+    for row in rows {
+        assert row.requires_approval && !row.provenance.is_empty()
+        assert !row.reason.is_empty() && !row.scope.is_empty()
+    }
+    let linked = rows[0]
+    assert linked.kind == "continue" && linked.project_id == "atlas"
+    assert linked.rex && !linked.repo && !linked.map
+    assert linked.provenance.len() == 4
+    let scoped = rows[1]
+    assert scoped.kind == "new" && scoped.project_id.is_empty()
+    assert scoped.rex && scoped.repo && scoped.map
+    let weak = rows[2]
+    assert weak.kind == "explore" && !weak.repo && !weak.map && !weak.rex
+}
+
+test "suggestions ignore title similarity, merge stable identities and deduplicate provenance" {
+    let idea = Lead { id: "a", title: "Notes", source: .Idea, reference: "one", scope: "Draft outline" }
+    let link = Lead { id: "a", title: "Other", source: .Map, reference: "map", project_id: "docs" }
+    let same = Lead { id: "a", source: .Issue, reference: "#3", ..link.clone() }
+    let other = Lead { id: "c", reference: "another", ..idea.clone() }
+    let rows = recommend([link.clone(), same.clone(), idea.clone(), other.clone(), idea.clone()])
+    assert rows.len() == 2 && rows[0].id == "a" && rows[0].kind == "continue"
+    assert rows[0].provenance.len() == 3 && rows[1].id == "c" && rows[1].kind == "new"
+    assert !rows[1].repo && !rows[1].map && !rows[1].rex
+    let reversed = recommend([other, idea, same, link])
+    assert reversed == rows
+}
+
+test "suggestions hold conflicting links and never infer a commitment from memory" {
+    let memory = Lead { id: "one", title: "Notes", source: .Memory, reference: "memory",
+        scope: "Draft implementation", code: true, milestones: true, design: true }
+    let weak = recommend([memory.clone()])
+    assert weak[0].kind == "explore" && !weak[0].repo && !weak[0].map && !weak[0].rex
+    let linked = Lead { source: .Idea, project_id: "a", ..memory.clone() }
+    let ambiguous = recommend([linked, Lead { project_id: "b", ..memory }])
+    assert ambiguous[0].kind == "explore" && ambiguous[0].project_id.is_empty()
+    assert !ambiguous[0].repo && !ambiguous[0].map && !ambiguous[0].rex
+}
+
+test "suggestions retain independent issue scopes in one project" {
+    let first = Lead { id: "issue-1", project_id: "app", title: "Accessibility", source: .Issue,
+        reference: "app #1", scope: "Check motion settings" }
+    let second = Lead { id: "issue-2", reference: "app #2", scope: "Test keyboard focus", ..first.clone() }
+    let rows = recommend([second, first])
+    assert rows.len() == 2
+    assert rows[0].scope == "Check motion settings" && rows[1].scope == "Test keyboard focus"
+    for row in rows { assert row.kind == "continue" && !row.repo && !row.map }
+}
