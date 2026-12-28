@@ -160,6 +160,8 @@ priv fn closing_questions(lines: Vec<str>) -> Vec<str> {
         while line.starts_with("#") { line = line[1..].trim().clone() }
         if line.starts_with("- ") { line = line[2..].clone() }
         let lower = std.text.lower(line)
+        if lower.starts_with("⎿") || lower.starts_with("∷") || lower.starts_with("answer:") ||
+            lower.starts_with("user:") { return [] }
         if lower.starts_with("example") || lower.starts_with("earlier questions") || lower.starts_with("history") ||
             lower.starts_with("quoted") || lower.starts_with("previous questions") || lower.contains("transcript:") ||
             lower.contains("already answered") { return [] }
@@ -182,6 +184,13 @@ priv fn closing_questions(lines: Vec<str>) -> Vec<str> {
             wraps += 1
         } else if !questions.is_empty() {
             let idx = questions.len()-1
+            if questions[idx].contains("?") {
+                for word in ["yes","no","answer","done","updated"] {
+                    if lower == word || (lower.starts_with(word) && (lower.byte(word.len()) < 97 || lower.byte(word.len()) > 122)) {
+                        return []
+                    }
+                }
+            }
             questions[idx] = "${questions[idx]} $line"
         }
         if !single.is_empty() && (lower.ends_with(".") || lower.ends_with("!") || lower.ends_with(":")) { return [] }

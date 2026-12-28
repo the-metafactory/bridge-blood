@@ -25,13 +25,17 @@ pub fn main() -> u8 {
         let expected = scenario == "agent" || questions
         if questions {
             if !open_questions(mut w).is_empty() { return 6 }
-            if scenario == "questions-single" {
+            if scenario == "questions-compacted" {
+                if w.composer.questions != ["Q30: Should I update those items? I recommend yes. The fixture-secret checks passed."] { return 11 }
+                let packet = draft_packet(w.composer)
+                if packet.contains("private") || packet.contains("update them") || !packet.contains("Q30:") { return 12 }
+            } else if scenario == "questions-single" {
                 if w.composer.questions != ["Shall I file an issue for fixture-secret?"] { return 10 }
             } else if w.composer.questions != ["Q28: Should I publish? Check fixture-secret.", "Q29: Should I test?"] { return 7 }
             w.pin = "other"
             if fresh_composer(w) { return 8 }
             w.pin = ""
-            if fresh_composer(w) != (scenario == "questions" || scenario == "questions-single") || w.composer.approved { return 9 }
+            if fresh_composer(w) != (scenario == "questions" || scenario == "questions-single" || scenario == "questions-compacted") || w.composer.approved { return 9 }
             w.composer = Composer {}
         }
         if screen(w, 120, 40, false).contains("fixture-secret") != expected { return 2 }
@@ -93,6 +97,12 @@ elif a[:4] == ["do", "-s", sid, "-e"]:
     out = dict(session=sid,block=bid,pid=11,text="fixture-secret")
     if questions:
         out["text"] = "⏺ Questions for you\n- Q28: Should I publish? Check fixture-secret.\n- Q29: Should I test?\n────────\n❯ Suggested text"
+        if case == "questions-compacted":
+            chrome = "" if fresh else (
+                "  ⎿  Referenced file private/path\n"*5 + "  ⎿  Skills restored (private-skill)\n\n"
+                '∷ Compacted while idle, before the prompt cache expired · turn off with "idleCompaction": false in settings.json\n\n')
+            out["text"] = ("⏺ Done.\n  Q30: Should I update those items? I recommend yes. The fixture-secret checks passed.\n"
+                           f"{chrome}────────\n❯ yes, update them\n────────\n○ status\n⏵⏵ auto mode on")
         if case == "questions-single":
             count = "121k" if fresh else "119.2k"
             rule = "─" * 194
@@ -120,7 +130,7 @@ with tempfile.TemporaryDirectory(prefix="bridge-recent-") as scratch:
     rex = tmp / "rex"
     rex.write_text("#!" + sys.executable + "\n" + FAKE)
     rex.chmod(0o700)
-    for case in ("agent", "changed", "shell", "self", "questions", "questions-context", "questions-turn", "questions-single"):
+    for case in ("agent", "changed", "shell", "self", "questions", "questions-context", "questions-turn", "questions-single", "questions-compacted"):
         folder = tmp / case
         folder.mkdir()
         env = dict(PATH=scratch, HOME=scratch, CASE=case)

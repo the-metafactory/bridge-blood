@@ -46,17 +46,45 @@ priv fn clear_recent(mut w: Workspace) {
     w.recent = []
 }
 
+// Claude may insert a block of restored-file hints above its idle prompt.
+// Match the whole notice and its exact position before discarding any lines.
+priv fn without_idle_notice(lines: Vec<str>) -> Vec<str> {
+    let prompt: u64 = 0
+    for i in 0..lines.len() {
+        if lines[i].starts_with("❯") || lines[i].starts_with("›") { prompt = i }
+    }
+    if prompt < 2 || !lines[prompt].starts_with("❯") || !prompt_rule(lines[prompt-1]) { return lines.clone() }
+    let end = prompt-1
+    let notice = r#"∷ compacted while idle, before the prompt cache expired · turn off with "idlecompaction": false in settings.json"#
+    if std.text.lower(lines[end-1]) != notice { return lines.clone() }
+    let start = end-1
+    while start > 0 {
+        let hint = std.text.lower(lines[start-1])
+        if !hint.starts_with("⎿ referenced file ") && !(hint.starts_with("⎿ skills restored (") &&
+            hint.ends_with(")") && hint != "⎿ skills restored ()") { break }
+        start -= 1
+    }
+    let kept = lines.slice(0,start)
+    for i in end..lines.len() { kept.push(lines[i].clone()) }
+    kept
+}
+
 priv fn recent_text(raw: str) -> Vec<str> {
     if raw.len() > 4096 { return [] }
     let lines: Vec<str> = []
     for line in raw.lines() {
         let text = clean(line)
-        if text.is_empty() { continue }
-        if text.len() > 320 { let part = text[0..text.floor_char_boundary(317)].clone(); lines.push("$part…") }
-        else { lines.push(move text) }
+        if !text.is_empty() { lines.push(move text) }
     }
-    if lines.len() > 12 { return lines.slice(lines.len() - 12, lines.len()) }
-    lines
+    let kept = without_idle_notice(lines)
+    let start = if kept.len() > 12 { kept.len()-12 } else { 0 }
+    let excerpt: Vec<str> = []
+    for i in start..kept.len() {
+        let text = kept[i]
+        if text.len() > 320 { let part = text[0..text.floor_char_boundary(317)].clone(); excerpt.push("$part…") }
+        else { excerpt.push(text.clone()) }
+    }
+    excerpt
 }
 
 // The format method offers a prefix or a full plain-text result. Keep the
@@ -171,4 +199,27 @@ test "closed and disconnected demo panes do not fabricate conversations" {
     assert !recent_lines(w, w.rows[w.selected], 60).is_empty()
     key(mut w, "d")
     assert recent_lines(w, w.rows[w.selected], 60).is_empty()
+}
+
+test "only terminal Claude idle compaction metadata is removed before taking twelve lines" {
+    let question = "Q30: Should I update those items? I recommend yes."
+    let pre = "⏺ Done.\n  $question\n  The two checks passed.\n"
+    let hints = ""
+    for i in 0..5 { hints.push("  ⎿  Referenced file private/path-$i\n") }
+    hints.push("  ⎿  Skills restored (private-skill)\n\n")
+    let compact = "∷ Compacted while idle, before the prompt cache expired · turn off with \"idleCompaction\": false in settings.json"
+    let footer = "\n\n────────\n❯ yes, update them\n────────\n  ○ status\n  ⏵⏵ auto mode on"
+    let raw = "$pre$hints$compact$footer"
+    let lines = recent_text(raw)
+    assert closing_questions(lines) == ["$question The two checks passed."]
+    assert !std.text.join(lines," ").contains("private")
+    assert reply_context(lines) == reply_context(recent_text("$pre$footer"))
+    for inserted in ["❯ no", "Answer: no", "⏺ Handled.", "⎿ Other output", "Yes, update them.", "Updated."] {
+        let changed = recent_text("$pre$inserted\n$hints$compact$footer")
+        assert changed.contains(inserted) && closing_questions(changed).is_empty()
+    }
+    for changed in [raw.replace("❯","›"),raw.replace("────────","────────\n────────"),raw.replace("────────",""),raw.replace("while idle","now"),
+        raw.replace("settings.json","settings.json (test)"),raw.replace("settings.json","settings.json\n❯ no")] {
+        assert std.text.join(recent_text(changed)," ").contains("private")
+    }
 }
