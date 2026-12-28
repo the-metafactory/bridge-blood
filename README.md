@@ -128,7 +128,11 @@ For selection recovery and the older-turn toggle, run `python3 scripts/check-ref
 - **Q56 · Starting on time.** By default, work must start within 24 hours. Acceptance alone does not satisfy that deadline. If work starts on time and the report arrives later, Ivy will show its arrival time and verify it using the same checks. An explicit finish-by deadline applies separately.
 - **Q57 · Choosing a host.** When both machines are eligible for a new unattended job and the operator has not named a host, Bridge will prefer the Mini so the laptop can sleep.
 - **Q58 · Waiting for the Mini.** If the Mini is unavailable before assignment, Bridge will queue new unattended work for the Mini. If the laptop is eligible, Ivy will offer it as an alternative and wait for operator approval before assigning the job there.
-- **Q59 · Starting interactive coding.** When both machines are eligible, Bridge will default to the Mini and attach the operator through Rex. These placement defaults preserve explicit host choices and existing ownership.
+- **Q59 · Starting interactive coding.** When both machines are eligible, Bridge will default to the Mini and attach the operator through Rex.
+- **Q60 · Coding while the Mini is offline.** Ivy will offer the local laptop if it is eligible and wait for operator approval before starting the interactive session there.
+- **Q61 · Testing a laptop-only device.** If an authorized unattended test requires a device available only on the laptop, Bridge will start it automatically on the eligible laptop and warn that sleep can interrupt the test.
+
+All placement rules preserve explicit host choices and existing ownership.
 
 ## Optional demo parity check
 
