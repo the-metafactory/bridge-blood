@@ -14,12 +14,17 @@ pub struct ProjectSuggestion {
     pub map: bool = false,
     pub rex: bool = false,
     pub requires_approval: bool = true,
+    priv priority: u64 = 3,
 }
 
 @derive(Copy)
 priv enum Origin { Idea, Project, Issue, Map, Memory, Theme }
 
+@derive(Copy)
+priv enum ProjectProgress { Blocked, Finishing, Underway, Unknown }
+
 priv struct Lead {
+    progress: ProjectProgress = .Unknown,
     id: str,
     title: str,
     source: Origin,
@@ -76,6 +81,15 @@ priv fn propose(group: Vec<Lead>) -> ProjectSuggestion {
         row.kind = "continue"
         row.project_id = links[0].clone()
         row.reason = "The references link to ${row.project_id}. Reuse its existing work."
+        for lead in group {
+            if lead.project_id != row.project_id || !(lead.source is .Issue | .Map | .Project) { continue }
+            let rank: u64 = match lead.progress {
+                .Blocked => 0, .Finishing => 1, .Underway => 2, .Unknown => 3,
+            }
+            if rank < row.priority { row.priority = rank }
+        }
+        if row.priority == 0 { row.reason.push(" This work is blocked.") }
+        if row.priority == 1 { row.reason.push(" This work is close to completion.") }
         row.scope = if !scopes.is_empty() { std.text.join(scopes, ". ") } else { "Review the next open item together." }
     } else if scoped {
         row.kind = "new"
@@ -116,19 +130,20 @@ priv fn recommend(leads: Vec<Lead>) -> Vec<ProjectSuggestion> {
         rows.push(propose(group))
     }
     rows.sort_by { a, b =>
-        if a.kind == b.kind { a.id.cmp(b.id) }
+        if a.priority != b.priority { a.priority.cmp(b.priority) }
+        else if a.kind == b.kind { a.id.cmp(b.id) }
         else if a.kind == "continue" || b.kind == "explore" { .Less }
         else { .Greater }
     }
     rows
 }
 
-pub fn simulate_suggestions() -> Vec<ProjectSuggestion> {
+priv fn sample_leads() -> Vec<Lead> {
     let atlas = Lead { id: "atlas-accessibility", title: "Atlas accessibility", source: .Idea,
         reference: "Improve keyboard navigation", scope: "Agree on focus order for the Atlas sidebar.",
         code: true, milestones: true, design: true }
     let existing = Lead { source: .Project, reference: "Atlas", project_id: "atlas", ..atlas.clone() }
-    recommend([
+    [
         atlas,
         Lead { source: .Issue, reference: "Atlas #42", ..existing.clone() },
         Lead { source: .Map, reference: "Atlas interface", ..existing.clone() },
@@ -137,7 +152,35 @@ pub fn simulate_suggestions() -> Vec<ProjectSuggestion> {
             scope: "Prototype a local preview for one Markdown document.", code: true, milestones: true, design: true },
         Lead { id: "orbit-notes", title: "Orbit notes", source: .Memory, reference: "Weekly notes" },
         Lead { id: "orbit-notes", title: "Orbit notes", source: .Theme, reference: "Repeated note cleanup" },
-    ])
+    ]
+}
+
+// Full browsing is a direct request only. No timer, refresh, attention or
+// decision path produces proposals.
+pub fn simulate_suggestions() -> Vec<ProjectSuggestion> {
+    recommend(sample_leads())
+}
+
+priv fn brief_leads(trigger: str, leads: Vec<Lead>) -> Vec<ProjectSuggestion> {
+    if trigger != "request" && trigger != "briefing" { return [] }
+    let rows = recommend(leads)
+    let brief: Vec<ProjectSuggestion> = []
+    // The ranked list puts existing objectives first. Reserve the last
+    // place only if a new idea actually exists, including exploratory leads.
+    let has_idea = !rows.is_empty() && rows[rows.len() - 1].kind != "continue"
+    let limit: u64 = if has_idea { 2 } else { 3 }
+    for row in rows {
+        if row.kind != "continue" {
+            brief.push(row.clone())
+            break
+        }
+        if brief.len() < limit { brief.push(row.clone()) }
+    }
+    brief
+}
+
+pub fn suggestion_brief(trigger: str) -> Vec<ProjectSuggestion> {
+    brief_leads(trigger, sample_leads())
 }
 
 test "suggestions prefer linked projects, scope new work and keep themes exploratory" {
@@ -190,4 +233,49 @@ test "suggestions retain independent issue scopes in one project" {
     assert rows.len() == 2
     assert rows[0].scope == "Check motion settings" && rows[1].scope == "Test keyboard focus"
     for row in rows { assert row.kind == "continue" && !row.repo && !row.map }
+}
+
+test "suggestion briefing is explicit, never interrupting or creating a decision" {
+    for trigger in ["", "timer", "refresh", "startup", "decision", "attention", "alert", "brief"] {
+        assert suggestion_brief(trigger).is_empty()
+    }
+    let rows = suggestion_brief("request")
+    assert rows == suggestion_brief("briefing")
+    assert rows.len() == 2 && rows[0].id == "atlas-accessibility" && rows[1].id == "grove-preview"
+    for row in rows { assert row.kind != "decision" && row.requires_approval }
+    assert simulate_suggestions().len() == 3
+}
+
+test "suggestion briefing leaves gaps empty and reserves at most one new idea" {
+    let theme = Lead { id: "a", title: "Ideas", source: .Theme, reference: "Repeated note cleanup" }
+    let second = Lead { id: "b", ..theme.clone() }
+    let new_idea = Lead { id: "c", source: .Idea, scope: "Draft sketch", ..theme.clone() }
+    assert brief_leads("request", []).is_empty()
+    let weak = brief_leads("briefing", [theme.clone(), second.clone(), theme.clone()])
+    assert weak.len() == 1 && weak[0].kind == "explore" && weak[0].id == "a"
+    let rows = brief_leads("request", [new_idea, theme, second])
+    assert rows.len() == 1 && rows[0].id == "c"
+}
+
+test "suggestion briefing prioritizes confirmed blockers then finishing over underway work" {
+    let active = Lead { id: "a", title: "Current", source: .Issue, project_id: "atlas",
+        reference: "Atlas #1", progress: .Underway }
+    let close = Lead { id: "b", progress: .Finishing, reference: "Atlas #2", ..active.clone() }
+    let blocked = Lead { id: "c", progress: .Blocked, reference: "Atlas #3", ..active.clone() }
+    let weak = Lead { id: "d", title: "Consider", source: .Theme, reference: "Notes" }
+    let rows = brief_leads("request", [active.clone(), weak.clone(), blocked.clone(), close.clone(), blocked.clone()])
+    assert rows.len() == 3 && rows[0].id == "c" && rows[1].id == "b" && rows[2].id == "d"
+    assert rows == brief_leads("request", [weak, close.clone(), blocked.clone(), active.clone()])
+    let existing = brief_leads("request", [active, close, blocked])
+    assert existing.len() == 3 && existing[2].id == "a"
+}
+
+test "suggestion briefing caps existing work and ignores incomplete or speculative priority" {
+    let issue = Lead { id: "a", source: .Issue, project_id: "atlas", title: "Check", reference: "Issue 1" }
+    let rows = brief_leads("briefing", [
+        Lead { id: "d", source: .Theme, progress: .Blocked, ..issue.clone() },
+        Lead { id: "c", ..issue.clone() }, Lead { id: "b", ..issue.clone() },
+        Lead { id: "", ..issue.clone() }, Lead { id: "0", reference: "", ..issue.clone() }, issue,
+    ])
+    assert rows.len() == 3 && rows[0].id == "a" && rows[1].id == "b" && rows[2].id == "c"
 }
