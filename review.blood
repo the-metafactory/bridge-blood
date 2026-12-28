@@ -1,0 +1,134 @@
+namespace bridge_blood
+
+// Pure review policy. Revision IDs are exact immutable identities within the
+// requested repository. The caller resolves the branch again at start time.
+@derive(Copy)
+priv enum RevisionMode { Pinned, FollowLatest }
+
+priv struct ReviewRequest {
+    mode: RevisionMode,
+    revision: str,
+    scope: Vec<str>,
+}
+
+priv struct ReviewStart {
+    revision: str = "",
+    scope: Vec<str> = [],
+    moved: bool = false,
+    hold: str = "",
+}
+
+// heads and available come from independent lookups at start, never from the
+// reviewer. Multiple matches for the requested identity are ambiguous.
+priv fn start_review(request: ReviewRequest, heads: Vec<str>, available: Vec<str>) -> ReviewStart {
+    if request.revision.trim().is_empty() || heads.is_empty() {
+        return ReviewStart { hold: "unavailable" }
+    }
+    if heads.len() != 1 { return ReviewStart { hold: "ambiguous" } }
+    if heads[0].trim().is_empty() { return ReviewStart { hold: "unavailable" } }
+    let moved = request.revision != heads[0]
+    let revision = match request.mode {
+        .Pinned => request.revision.clone(),
+        .FollowLatest => heads[0].clone(),
+    }
+    let matches = available.filter { candidate => candidate == revision }
+    if matches.is_empty() { return ReviewStart { moved, hold: "unavailable" } }
+    if matches.len() != 1 { return ReviewStart { moved, hold: "ambiguous" } }
+    ReviewStart { revision, moved, scope: request.scope.clone() }
+}
+
+priv struct ReviewReport {
+    revision: str,
+    covered: Vec<str>,
+    links: Vec<str>,
+    verdict: str,
+}
+
+// Supplied separately by a trusted caller after inspecting the linked content.
+// A validated link counts only for the exact revision and scope it supports.
+priv struct ValidatedEvidence {
+    revision: str,
+    scope: str,
+    link: str,
+}
+
+priv struct ReviewGap {
+    reason: str,
+    scope: str = "",
+}
+
+// Empty gaps verify coverage only. Neither the verdict nor this check grants approval.
+priv fn review_gaps(start: ReviewStart, report: ReviewReport, validated: Vec<ValidatedEvidence>) -> Vec<ReviewGap> {
+    if !start.hold.is_empty() || start.revision.trim().is_empty() {
+        return [ReviewGap { reason: "unresolved-revision" }]
+    }
+    let gaps: Vec<ReviewGap> = []
+    if report.revision != start.revision { gaps.push(ReviewGap { reason: "revision-mismatch" }) }
+    if start.scope.is_empty() { gaps.push(ReviewGap { reason: "missing-requested-scope" }) }
+    let linked = report.links.filter { link => !link.trim().is_empty() }
+    for part in start.scope {
+        if part.trim().is_empty() {
+            gaps.push(ReviewGap { reason: "missing-requested-scope" })
+            continue
+        }
+        if !report.covered.contains(part) {
+            gaps.push(ReviewGap { reason: "uncovered-scope", scope: part.clone() })
+        }
+        let verified = for fact in validated {
+            if fact.revision == start.revision && fact.scope == part && linked.contains(fact.link) {
+                break true
+            }
+        } else { false }
+        if !verified {
+            let reason = if linked.is_empty() { "missing-link" } else { "unverified-evidence" }
+            gaps.push(ReviewGap { reason, scope: part.clone() })
+        }
+    }
+    gaps
+}
+
+test "review branch movement never silently changes a pin" {
+    let req = ReviewRequest { mode: .Pinned, revision: "before", scope: ["tests"] }
+    let available: Vec<str> = ["before", "after"]
+    let pinned = start_review(req, ["after"], available)
+    assert pinned.moved && pinned.revision == "before"
+    let gone = start_review(req, ["after"], ["after"])
+    assert gone.moved && gone.hold == "unavailable" && gone.revision.is_empty()
+    assert start_review(req, ["after"], ["before", "before"]).hold == "ambiguous"
+    req.mode = .FollowLatest
+    let latest = start_review(req, ["after"], available)
+    assert latest.moved && latest.revision == "after"
+    assert !start_review(req, ["before"], available).moved
+    assert start_review(req, ["after"], ["before"]).hold == "unavailable"
+    assert start_review(req, [], available).hold == "unavailable"
+    assert start_review(req, ["before", "after"], available).hold == "ambiguous"
+}
+
+test "review gaps identify incorrect revision, partial scope and missing links independently" {
+    let start = ReviewStart { revision: "before", scope: ["code", "tests"] }
+    let report = ReviewReport { revision: "after", covered: ["code"], links: [" "], verdict: "pass" }
+    let gaps = review_gaps(start, report, [])
+    assert gaps.len() == 4
+    assert gaps[0].reason == "revision-mismatch"
+    assert gaps[1].reason == "missing-link" && gaps[1].scope == "code"
+    assert gaps[2].reason == "uncovered-scope" && gaps[2].scope == "tests"
+    assert gaps[3].reason == "missing-link" && gaps[3].scope == "tests"
+    assert review_gaps(ReviewStart { hold: "ambiguous" }, report, [])[0].reason == "unresolved-revision"
+    assert review_gaps(ReviewStart { revision: "after" }, report, [])[0].reason == "missing-requested-scope"
+}
+
+test "review verification requires independent evidence for every requested scope regardless of verdict" {
+    let request = ReviewRequest { mode: .FollowLatest, revision: "before", scope: ["code", "tests"] }
+    let start = start_review(request, ["after"], ["after"])
+    let report = ReviewReport { revision: "after", covered: ["code", "tests"], links: ["artifact"], verdict: "pass" }
+    assert review_gaps(start, report, []).len() == 2
+    let code = ValidatedEvidence { revision: "after", scope: "code", link: "artifact" }
+    let tests = ValidatedEvidence { scope: "tests", ..code.clone() }
+    let wrong: Vec<ValidatedEvidence> = [code.clone(),
+        ValidatedEvidence { revision: "before", ..tests.clone() },
+        ValidatedEvidence { link: "elsewhere", ..tests.clone() }]
+    let gaps = review_gaps(start, report, wrong)
+    assert gaps.len() == 1 && gaps[0].reason == "unverified-evidence" && gaps[0].scope == "tests"
+    report.verdict = "changes requested"
+    assert review_gaps(start, report, [code, tests]).is_empty()
+}
