@@ -70,20 +70,22 @@ local function pending_questions(text)
     else
       local numbered = s:match("^q%d+[:.)] +") or s:match("^%d+[.)] +")
       if numbered then s = s:sub(#numbered+1) end
-      local direct = s:match("^should i ") or s:match("^should we ") or s:match("^shall i ")
+      local offer = s:match("^want me to %a")
+      local direct = offer or s:match("^should i ") or s:match("^should we ") or s:match("^shall i ")
         or s:match("^would you ") or s:match("^do you ") or s:match("^can you ") or s:match("^could you ")
         or (heading and (s:match("^which ") or s:match("^what ") or s:match("^how ")))
       -- Without a heading or number, accept only a direct closing request.
       -- Never treat arbitrary "do you..." or punctuation in prose as a request.
       local asking = direct and not heading and not numbered and
-        (s:match("^should ") or s:match("^shall i ") or s:match("^would you like ")
+        (offer or s:match("^should ") or s:match("^shall i ") or s:match("^would you like ")
         or s:match("^do you want ") or s:match("^do you prefer ")
         or ((s:match("^can you ") or s:match("^could you "))
           and not s:find(" you believe ") and not s:find(" you imagine ")))
       if asking and last-i <= 3 then
         local prev = i > start and lines[i-1] or ""
         if not (prev:find("example") or prev:find("asked:") or prev:match("^quote") or prev:match("^rhetorical")) then
-          local tail = table.concat(lines, "\n", i, last)
+          local tail = s
+          if i < last then tail = tail .. "\n" .. table.concat(lines, "\n", i+1, last) end
           standalone = tail:match("^[^?]+%?$") ~= nil and not tail:find("answer:")
             and not tail:find("[.!:]\n") and not tail:find("\nnew task")
         end

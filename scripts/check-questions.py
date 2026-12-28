@@ -20,7 +20,15 @@ COMPACTED = ('∷ Compacted while idle, before the prompt cache expired ·\u00a0
              '"idleCompaction": false in settings.json')
 IDLE = f"{RESTORED}\n\n{COMPACTED}\n\n"
 UPDATE_PROMPT = PROMPT.replace("file it", "update them")
+SUMMARY = "- Q24: the old material.\n- Q30: 17 other items."
+OFFER = "Want me to relink those items and then reproject into all four tools?"
 YES = [
+    f"{SUMMARY}\n\n  {OFFER}\n{BAR}\n❯\n{BAR}",
+    f"⏺ Questions for you:\n- {OFFER}\n{PROMPT}",
+    f"⏺ Q31: {OFFER}\n{PROMPT}",
+    "• Want me to run the\n  checks again?\n›",
+    "⏺ **Want me to proceed?**\n❯",
+
     f"⏺ {UPDATE}\n{IDLE}{UPDATE_PROMPT}",
     f"⏺ Done.\n  {UPDATE}\n{COMPACTED}\n{BAR}\n❯\n{BAR}",
     f"⏺ {DIRECT}\n{IDLE}{PROMPT}",
@@ -51,6 +59,17 @@ YES = [
     f"⏺ Example:\n```md\n{ASK}\n```\n⏺ Questions for you\n{ASK}\n❯",
 ]
 NO = [
+    f"{SUMMARY}\n{BAR}\n❯ {OFFER}\n{BAR}",
+    f"{SUMMARY}\n{OFFER}\n❯ yes\n⏺ Updated.\n{PROMPT}",
+    f"⏺ {OFFER} No, done already.\n{PROMPT}",
+    f"⏺ Rhetorical question:\n{OFFER}\n{PROMPT}",
+    f"⏺ Example:\n{OFFER}\n{PROMPT}",
+    f"⏺ > {OFFER}\n{PROMPT}",
+    f"⏺ Why would anyone want me to redo it?\n{PROMPT}",
+    f"⏺ Want a better tool?\n{PROMPT}",
+    f"⏺ Want me to?\n{PROMPT}",
+    f"⏺ Want me to do this.\nWhy?\n{PROMPT}",
+
     f"⏺ {UPDATE.rstrip('.')}\n  No, do not update them.\n{IDLE}{UPDATE_PROMPT}",
     f"⏺ {UPDATE.rstrip('.')}\n  Updated.\n{IDLE}{UPDATE_PROMPT}",
 
