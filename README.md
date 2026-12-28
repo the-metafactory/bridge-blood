@@ -146,7 +146,29 @@ Run `python3 scripts/check-remote.py` to test the two-host trial with a syntheti
 
 ## Future handoffs
 
-**P3 design only.** Policy tests run in isolation. The current workspace cannot dispatch work.
+### Replay a review in the terminal
+
+These deterministic simulations use fictional evidence. Each step shows who owns the review, what the reviewer reported and what happens next. The command reads no live workspace, starts no agent and sends no work. A simulated verification only checks the example report. Any approval remains a separate decision.
+
+```sh
+./bridge_blood handoff --demo
+./bridge_blood handoff --demo expired
+./bridge_blood handoff --demo incomplete
+./bridge_blood handoff --demo recovered --json
+```
+
+| Scenario | What to watch for |
+| --- | --- |
+| `reconnect` (default) | Mira keeps the review during a disconnect. The branch moves to B. The report arrives after 25 hours and covers the requested revision A. |
+| `expired` | The 24-hour start deadline passes without a start. |
+| `incomplete` | Missing test evidence leaves the report unverified. The operator can approve a follow-up request. |
+| `recovered` | A crash follows acceptance. Evidence confirms the review never started. Recovery records one start under the original request ID. |
+
+Pass `--json` last for a machine-readable trace with `simulated: true` and an ordered `steps` array. The command requires `--demo`. After building, run `python3 scripts/check-handoff.py` to check the four scenarios and rejection of invalid commands.
+
+### Handoff decisions
+
+The live workspace cannot dispatch work. The following rules guide the simulations and future implementation.
 
 - **Q51 · Choosing the reviewer.** Ivy will verify that the named agent is assigned to the work. If the request is ambiguous, Ivy will ask which agent to use before dispatch.
 - **Q52 · Waiting for a session.** If the laptop is online but the reviewer’s session is absent, Bridge will queue the request. Ivy will ask before starting any session that could incur model costs. Before dispatch, Bridge will recheck the deadline, assignment, session availability and authorization. Expired requests will stay unsent.
@@ -161,6 +183,10 @@ Run `python3 scripts/check-remote.py` to test the two-host trial with a syntheti
 - **Q61 · Testing a laptop-only device.** If an authorized unattended test requires a device available only on the laptop, Bridge will start it automatically on the eligible laptop and warn that sleep can interrupt the test.
 - **Q62 · “Can I close the laptop?”** Ivy will lead with what could stop, what will continue and what remains unknown. Bridge will leave sleep settings unchanged.
 - **Q63 · Resuming after sleep.** A disconnect alone leaves the outcome unknown. If fresh evidence after wake confirms that the device test stopped without a result, Ivy will report the interruption and ask before starting a new attempt, even with the same device, revision and valid permissions.
+- **Q64 · Two-host trial.** The read-only [sleep report](#check-laptop-sleep-impact) combines local observations with optional Laptop Rex readings.
+- **Q65 · Recovery after acceptance.** After a crash, verify that work never started, the assigned reviewer is still the same, the deadline and permissions remain valid and no new paid session is needed. When all checks pass, record the recovery and start once under the original request ID.
+- **Q66 · Incomplete report.** Show the evidence gap and offer to request the missing evidence. Wait for operator approval before sending the request.
+- **Q67 · Review material (design only).** Send only the task, exact revision, requested scope and authorized references. The reviewer reads files locally. If anything is missing, ask the operator. Never transfer patches or transcripts automatically.
 
 All placement rules preserve explicit host choices and existing ownership.
 

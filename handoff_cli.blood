@@ -1,0 +1,115 @@
+namespace bridge_blood
+
+priv fn handoff_scenario(args: Vec<str>) -> Option<str> {
+    if args.is_empty() || args[0] != "--demo" { return .None }
+    let count = args.len()
+    if args[count-1] == "--json" { count -= 1 }
+    if count == 1 { return .Some("reconnect") }
+    if count != 2 { return .None }
+    match args[1] {
+        "reconnect" | "expired" | "incomplete" | "recovered" => .Some(args[1].clone()),
+        _ => .None,
+    }
+}
+
+priv fn handoff_json(scenario: str, steps: Vec<HandoffStep>) -> str {
+    let rows: Vec<std.json.Value> = []
+    for step in steps {
+        let row = std.json.object()
+        row.push("event", text_value(step.event))
+        row.push("state", text_value(step.state))
+        row.push("owner", text_value(step.owner))
+        row.push("evidence", text_value(step.evidence))
+        row.push("nextAction", text_value(step.next_action))
+        row.push("requestId", text_value(step.request_id))
+        row.push("revision", text_value(step.revision))
+        row.push("starts", number_value(step.starts))
+        rows.push(row.finish())
+    }
+    let result = std.json.object()
+    result.push("ok", .Bool(true))
+    result.push("demo", .Bool(true))
+    result.push("simulated", .Bool(true))
+    result.push("scenario", text_value(scenario))
+    result.push("steps", list_value(move rows))
+    result.finish().encode()
+}
+
+priv fn handoff_line(mut lines: Vec<str>, text: str) {
+    let line = ""
+    for word in text.split(" ") {
+        if word.is_empty() { continue }
+        if !line.is_empty() && std.text.char_count(line) + 1 + std.text.char_count(word) > 44 {
+            lines.push(move line)
+            line = "   "
+        }
+        if !line.is_empty() { line.push(" ") }
+        line.push(word)
+    }
+    lines.push(move line)
+}
+
+priv fn handoff_text(scenario: str, steps: Vec<HandoffStep>) -> str {
+    let lines: Vec<str> = ["SIMULATED HANDOFF · $scenario", "No work dispatched."]
+    for i in 0..steps.len() {
+        let step = steps[i]
+        lines.push("")
+        handoff_line(mut lines, "${i+1}. ${step.event}")
+        handoff_line(mut lines, "State · ${step.state}")
+        handoff_line(mut lines, "Owner · ${step.owner}")
+        handoff_line(mut lines, "Evidence · ${step.evidence}")
+        handoff_line(mut lines, "Next · ${step.next_action}")
+        handoff_line(mut lines, "Starts · ${step.starts} · ${step.request_id} · revision ${step.revision}")
+    }
+    std.text.join(lines, "\n")
+}
+
+priv fn handoff_cli(args: Vec<str>) -> u8 needs { std.sys.Stdio } {
+    let json = args.contains("--json")
+    let .Some(scenario) = handoff_scenario(args) else {
+        let usage = if json { r#"{"ok":false,"error":"usage"}"# }
+            else { "Usage: ./bridge_blood handoff --demo [reconnect|expired|incomplete|recovered] [--json]" }
+        std.sys.Stdio.write_out("$usage\n") ?? return 1
+        return 2
+    }
+    let steps = simulate_handoff(scenario)
+    let out = if json { handoff_json(scenario, steps) } else { handoff_text(scenario, steps) }
+    std.sys.Stdio.write_out("$out\n") ?? return 1
+    0
+}
+
+test "handoff CLI accepts only explicit simulation scenarios" {
+    assert handoff_scenario(["--demo"]) == .Some("reconnect")
+    assert handoff_scenario(["--demo", "--json"]) == .Some("reconnect")
+    assert handoff_scenario([]) is .None
+    assert handoff_scenario(["reconnect"]) is .None
+    assert handoff_scenario(["--json"]) is .None
+    assert handoff_scenario(["--demo", "other"]) is .None
+    assert handoff_scenario(["--demo", "--demo"]) is .None
+    assert handoff_scenario(["--demo", "--json", "--json"]) is .None
+    assert handoff_scenario(["--demo", "expired", "incomplete"]) is .None
+}
+
+test "handoff reports are simulated and show evidence at every step" {
+    for name in ["reconnect", "expired", "incomplete", "recovered"] {
+        assert handoff_scenario(["--demo", name.clone(), "--json"]) == .Some(name.clone())
+        let steps = simulate_handoff(name)
+        assert !steps.is_empty()
+        let text = handoff_text(name, steps)
+        assert text.starts_with("SIMULATED HANDOFF")
+        for line in text.lines() { assert std.text.char_count(line) <= 44 }
+        let result = std.json.Value.parse(handoff_json(name, steps))?
+        assert result.get("simulated")?.as_bool() == .Some(true)
+        assert result.get("scenario")?.as_str() == .Some(name.clone())
+        let rows = result.get("steps")?
+        assert rows.len() == steps.len()
+        for i in 0..steps.len() {
+            let row = rows.at(i)?
+            assert row.get("owner")?.as_str() == .Some(steps[i].owner.clone())
+            assert row.get("evidence")?.as_str() == .Some(steps[i].evidence.clone())
+            assert row.get("nextAction")?.as_str() == .Some(steps[i].next_action.clone())
+            assert row.get("requestId")?.as_str() == .Some(steps[i].request_id.clone())
+            assert row.get("starts")?.as_u64() == .Some(steps[i].starts)
+        }
+    }
+}
