@@ -85,7 +85,7 @@ In a live workspace, opening details may read a short terminal excerpt from one 
 
 Press **o** in details to switch to the highlighted task’s Rex session. A separate pin still controls paired agent queries. With several connected Rex apps, Bridge asks which client should switch. When known, the client that controls the Bridge pane’s size is highlighted first. That hint cannot establish which device you are using. Check the device label and short ID, choose with **↑ ↓** or **k j**, then press **Enter** to confirm. Press **b** or **Esc** to cancel and return to the same detail.
 
-With one verified client, **o** can switch directly. If the destination window has another pane focused, tap the intended pane yourself. For remote or uncertain routes, use the Rex session picker and verify the target. Select Bridge in that picker to return. Long navigation messages scroll with **j** and **k**. In demo mode **o** stays in Bridge.
+With one verified client, **o** can switch directly. Rex opens the session and window on the chosen client. Shared pane focus stays unchanged. Tap the intended pane if needed. For remote or uncertain routes, use the Rex session picker and verify the target. Select Bridge in that picker to return. Long navigation messages scroll with **j** and **k**. In demo mode **o** stays in Bridge.
 
 ## Keyboard
 

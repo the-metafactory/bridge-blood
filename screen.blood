@@ -303,12 +303,14 @@ priv fn client_screen(w: Workspace, width: u64, height: u64, color: bool) -> str
             lines.push(if current { decorate(text, 215, color) } else { move text })
         }
     }
-    let h = height - 4
+    let hint = height >= 12
+    let h = if hint { height - 5 } else { height - 4 }
     let max_start = if lines.len() > h { lines.len() - h } else { 0 }
     let start = if focus > h / 2 { std.num.min(max_start, focus - h / 2) } else { 0 }
     for i in 0..h {
         out.push(if start+i < lines.len() { lines[start+i].clone() } else { "" })
     }
+    if hint { out.push(fit_cell("Tap the intended pane if needed.", width)) }
     out.push(decorate(fit_cell("↑↓ or j/k · Enter open · b back", width), 115, color))
     std.text.join(out, "\n")
 }
