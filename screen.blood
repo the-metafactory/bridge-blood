@@ -192,8 +192,10 @@ priv fn inspect_screen(w: Workspace, width: u64, height: u64, color: bool) -> st
     }
     if !evidence && !w.demo && w.selected < w.rows.len() {
         for o in w.rows[w.selected].observations {
-            if o.source == "ranger" && !o.cached {
-                help.push(if o.ranger.list == "current" { "D drain / reopen   X stop" } else { "D drain / reopen   R resume" })
+            if o.source == "ranger" && !o.cached && !o.ranger.map.is_empty() {
+                help.push(if o.ranger.list == "current" { "D drain / reopen   X stop" }
+                    else if o.ranger.resumable && technical_reason(o.ranger.reason) { "D drain / reopen   R resume" }
+                    else { "D drain / reopen" })
                 break
             }
         }

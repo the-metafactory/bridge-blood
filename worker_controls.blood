@@ -2,6 +2,7 @@ namespace bridge_blood
 
 priv struct WorkerCheck {
     generation: u64 = 0, status: str = "", stamp: str = "", pid: u64 = 0,
+    hold: HoldEvidence = .Unknown,
     settled: bool = false, resumable: bool = false, outcome: str = "",
 }
 
@@ -22,15 +23,16 @@ priv fn worker_record(body: str, t: RangerTarget) -> WorkerCheck {
     if jtext(row,"phase") == "close" { return bad }
     let alerts = root.field("escalations") ?? return record
     if (alerts.next_elem() ?? return record).is_some() { return record }
-    record.resumable = !(root.bool_or("paused",true) ?? true) && !(row.bool_or("operatorHold",false) ?? true) &&
+    record.hold = hold_evidence(row)
+    record.resumable = !(root.bool_or("paused",true) ?? true) && record.hold != .Held &&
         jtext(row,"lane") == "implement"
     record
 }
 
 priv fn journal_worker(c: Control) -> WorkerCheck needs {std.sys.Process} {
     let t = c.target
-    let body = run_capture("${c.home}/.local/bin/ranger",["journal","--repo",t.repo.clone(),"--node",t.node.clone(),
-        "--config","${c.home}/.config/ranger/ranger.yaml"],5000000000)
+    let body = run_capture(ranger_bin(c.home),["journal","--repo",t.repo.clone(),"--node",t.node.clone(),
+        "--config",ranger_config(c.home)],5000000000)
     worker_record(body,t)
 }
 
@@ -58,15 +60,25 @@ priv fn worker_allowed(c:Control, record:WorkerCheck, body:str) -> bool {
         return t.list == "current" && (t.status == "running" || t.status == "claimed") &&
             t.pid > 0 && t.pid == record.pid
     }
-    if c.action != "resume" || t.list != "needsYou" || (t.status != "parked" && t.status != "failed") ||
+    c.action == "resume" && resume_allowed(t,record,body)
+}
+
+priv fn technical_reason(reason:str) -> bool {
+    let reasons:Vec<str> = ["host load","transient","probes failed","substrate capped"]
+    reasons.contains(reason)
+}
+
+priv fn resume_allowed(t:RangerTarget,record:WorkerCheck,body:str) -> bool {
+    if t.list != "needsYou" || (t.status != "parked" && t.status != "failed") ||
         !t.resumable || !record.resumable || t.detail.trim().is_empty() || t.detail.len() > 400 ||
-        (t.reason != "host load" && t.reason != "transient" && t.reason != "probes failed" && t.reason != "substrate capped") ||
+        !technical_reason(t.reason) ||
         queue_state(body,t,"") != "absent" { return false }
     let gates = std.json.Cursor.new(body).field("gates") ?? return false
     if gates.bool_or("paused",true) ?? true { return false }
     let reason = std.text.lower("${t.detail} ${record.outcome}")
-    !reason.contains("operator hold") && !reason.contains("do not resume") && !reason.contains("needs-eye") &&
-        !reason.contains("operator intervention") && !reason.contains("manual hold")
+    let holds:Vec<str> = ["operator hold","do not resume","needs-eye","operator intervention","manual hold"]
+    for hold in holds { if reason.contains(hold) { return false } }
+    true
 }
 
 priv fn prepare_worker(mut c:Control,body:str,gate:DrainPreview) -> str needs {std.sys.Process} {
@@ -81,15 +93,16 @@ priv fn prepare_worker(mut c:Control,body:str,gate:DrainPreview) -> str needs {s
         c.word = "stop"
         c.impact = "Stop this worker and its process group. Work in progress may be lost."
     } else {
+        c.hold_unknown = record.hold == .Unknown || c.target.hold == .Unknown
         c.word = "cleared"
-        c.impact = "Recorded blocker · ${c.target.reason} · ${c.target.detail} / Confirm only if you verified the blocker has cleared."
+        c.impact = "Recorded blocker · ${c.target.reason} · ${clean(c.target.detail)} / Confirm only if you verified the blocker has cleared."
     }
     ""
 }
 
 priv fn run_worker(c:Control,path:str) -> str needs {std.sys.Process} {
     let stop = c.action == "stop"
-    let cmd = std.sys.command("${c.home}/.local/bin/ranger")
+    let cmd = std.sys.command(ranger_bin(c.home))
     std.sys.arg(mut cmd,if stop { "stop-node" } else { "resume-node" })
     std.sys.arg(mut cmd,c.target.node)
     std.sys.arg(mut cmd,"--map")
@@ -131,7 +144,7 @@ priv fn verified_worker(c:Control,reply:str,after:WorkerCheck,body:str) -> bool 
 
 priv fn apply_worker(c:Control,body:str,path:str) -> str needs {std.sys.Process,std.sys.Clock,std.sys.Fs} {
     let before = journal_worker(c)
-    if !worker_allowed(c,before,body) || local_config(path) != c.config || std.sys.Clock.now() >= c.deadline {
+    if !worker_allowed(c,before,body) || (!c.hold_unknown && before.hold != .Clear) || local_config(path) != c.config || std.sys.Clock.now() >= c.deadline {
         return "Worker changed or approval expired. No request sent."
     }
     let reply = run_worker(c,path)

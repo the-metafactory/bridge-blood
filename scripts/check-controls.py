@@ -34,7 +34,7 @@ base = dict(repo=repo,root=root,nodeId=node,status=status)
 gate = flag("drained")
 if Path(sys.argv[0]).name == "dashboard":
     current = [dict(**base,pid=pid,startedAt=stamp,title="Test",stale=False)] if running and not stopped else []
-    reason = dict(detail="Timed out",**{"class":"transient"})
+    reason = dict(detail="Timed out\x1b[2J",**{"class":"transient"})
     notice = dict(**base,key=key,endedAt=stamp,title="Test",reason=reason,queued=None,
                   actions=dict(resume=True),operatorHold=flag("hold"))
     entries = [dict(key=key,repo=repo,nodeId=node,root=root,queuedAt=stamp)] if flag("queued") else []
@@ -51,6 +51,7 @@ if args[0] == "journal":
     assert args == ["journal","--repo",repo,"--node",node]
     worker = dict(**base,generation=generation,pid=pid,workerPgid=None,lane="implement",
                   startedAt=stamp,finishedAt=stamp,phase="work",outcome="Timed out")
+    if flag("journal-hold"): worker["operatorHold"] = True
     print(json.dumps(dict(workers=[worker],escalations=[],paused=False)))
     sys.exit()
 with open("calls","a") as f:
@@ -158,13 +159,19 @@ def exercise(home):
         frame("\r")
         frame("R","Resume refused")
         (home/"hold").unlink()
+        frame("b")
+        frame("r")
+        frame("\r")
+        (home/"journal-hold").touch()
+        frame("R","Resume refused")
+        (home/"journal-hold").unlink()
         for queued in (True,False):
             if queued: (home/"queue").touch()
             frame("b")
             frame("r")
             frame("\r")
-            frame("R","Timed out")
-            confirm("cleared","no operator hold")
+            assert "\x1b[2J" not in frame("R","Timed out")
+            confirm("cleared","hold status unknown")
             confirm("resume","resume queued" if queued else "generation 8 started")
             if queued:
                 (home/"queue").unlink()

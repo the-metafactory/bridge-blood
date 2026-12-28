@@ -4,6 +4,7 @@ namespace bridge_blood
 pub struct RangerTarget {
     pub list: str = "", pub repo: str = "", pub root: u64 = 0, pub map: str = "",
     pub node: str = "", pub status: str = "", pub stamp: str = "", pub pid: u64 = 0,
+    pub hold: HoldEvidence = .Unknown,
     pub reason: str = "", pub detail: str = "", pub resumable: bool = false,
 }
 
@@ -12,7 +13,17 @@ pub struct Control {
     pub action: str = "", pub word: str = "", pub typed: str = "",
     pub home: str = "", pub config: str = "", pub generation: u64 = 0,
     pub impact: str = "", pub deadline: u64 = 0, pub presented: bool = false,
+    pub hold_unknown: bool = true,
     pub back: str = "", pub result: str = "", pub paired: bool = false,
+}
+
+@derive(Copy, Eq)
+pub enum HoldEvidence { Unknown, Held, Clear }
+
+priv fn hold_evidence(row:std.json.Cursor) -> HoldEvidence {
+    if (row.get_field("operatorHold") ?? return .Held).is_none() { return .Unknown }
+    let .Some(held) = row.opt_bool("operatorHold") ?? return .Held else { return .Held }
+    if held { .Held } else { .Clear }
 }
 
 priv fn json_null(row: std.json.Cursor, name: str) -> bool {
@@ -43,8 +54,9 @@ priv fn ranger_target(row: std.json.Cursor, list: str) -> RangerTarget {
         t.reason = jtext(reason,"class")
         t.detail = jtext(reason,"detail")
         let actions = row.field("actions") ?? return t
+        t.hold = hold_evidence(row)
         t.resumable = (actions.bool_or("resume",false) ?? false) && json_null(row,"queued") &&
-            !(row.bool_or("operatorHold",false) ?? true)
+            t.hold != .Held
     }
     t
 }
@@ -80,6 +92,17 @@ priv fn gate_impact(body: str, t: RangerTarget) -> str {
     "${counts[0]} active · ${counts[1]} queued resumes · ${counts[2]} awaiting merge"
 }
 
+priv struct TargetCheck { body:str, gate:DrainPreview }
+
+priv fn observe_target(t:RangerTarget) -> Option<TargetCheck> needs {std.sys.Process,std.sys.Clock} {
+    let start = now_ms()
+    let body = ranger_document()
+    let gate = preview_drain(body,t.map,now_ms())
+    if (gate != .Open && gate != .Drained && gate != .Visual) ||
+        ranger_time(std.json.Cursor.new(body),now_ms()) < start || !fresh_target(body,t) { return .None }
+    .Some(TargetCheck { body,gate })
+}
+
 priv fn begin_control(mut w: Workspace, key: str, action: str, paired: bool) -> str
     needs {std.sys.Env,std.sys.Fs,std.sys.Process,std.sys.Clock} {
     if w.demo || (std.os.env("BRIDGE_DEMO") ?? "") == "1" { return "Controls are live only." }
@@ -96,28 +119,25 @@ priv fn begin_control(mut w: Workspace, key: str, action: str, paired: bool) -> 
     if targets.len() != 1 || targets[0].map.is_empty() { return "Select one verified local Ranger task." }
     let t = targets[0].clone()
     let home = std.os.env("HOME") ?? ""
-    let path = "$home/.config/ranger/ranger.yaml"
+    let path = ranger_config(home)
     if !home.starts_with("/") || clean(home) != home || (std.os.env("RANGER_CONFIG") ?? path) != path {
         return "Default local Ranger config required."
     }
     let config = local_config(path)
     if config.is_empty() { return "Cannot verify local Ranger configuration." }
-    let start = now_ms()
-    let body = ranger_document()
-    let gate = preview_drain(body,t.map,now_ms())
+    let .Some(check) = observe_target(t) else { return "Ranger target unavailable or changed. Refresh first." }
+    let gate = check.gate
     if gate == .Visual && action != "stop" { return "Only an exact worker stop is available for visual maps." }
-    if (gate != .Open && gate != .Drained && gate != .Visual) || ranger_time(std.json.Cursor.new(body),now_ms()) < start ||
-        !fresh_target(body,t) { return "Ranger target unavailable or changed. Refresh first." }
     let c = Control { target:t.clone(),home,config,action:action.clone(),paired,back:w.page.clone() }
     if action == "gate" || action == "drain" {
         if action == "drain" && gate == .Drained { return "Already drained. No changes made." }
         c.action = if gate == .Open { "drain" } else { "reopen" }
         c.word = c.action.clone()
-        let summary = gate_impact(body,t)
+        let summary = gate_impact(check.body,t)
         c.impact = if gate == .Open { "Block new claims for the entire map. Workers, queued resumes, sweeps and merges can continue. $summary" }
             else { "Reopen the map. New work can start immediately. $summary" }
     } else {
-        let reason = prepare_worker(mut c,body,gate)
+        let reason = prepare_worker(mut c,check.body,gate)
         if !reason.is_empty() { return reason }
     }
     c.deadline = std.sys.Clock.now() + 60000000000
@@ -157,18 +177,14 @@ priv fn control_screen(c: Control, width:u64, height:u64, color:bool) -> str {
 }
 
 priv fn commit_control(c: Control) -> str needs {std.sys.Clock,std.sys.Process,std.sys.Fs} {
-    let path = "${c.home}/.config/ranger/ranger.yaml"
-    let start = now_ms()
-    let body = ranger_document()
-    let gate = preview_drain(body,c.target.map,now_ms())
+    let path = ranger_config(c.home)
+    let .Some(check) = observe_target(c.target) else { return "Target changed. No request sent." }
     let required:DrainPreview = if c.action == "reopen" { .Drained } else { .Open }
-    let allowed = if c.action == "stop" { gate == .Open || gate == .Drained || gate == .Visual } else { gate == required }
-    if !allowed ||
-        ranger_time(std.json.Cursor.new(body),now_ms()) < start || !fresh_target(body,c.target) ||
+    if (c.action != "stop" && check.gate != required) ||
         local_config(path) != c.config || std.sys.Clock.now() >= c.deadline {
         return "Expired or changed target. No request sent."
     }
-    if c.action == "resume" || c.action == "stop" { return apply_worker(c,body,path) }
+    if c.action == "resume" || c.action == "stop" { return apply_worker(c,check.body,path) }
     let off = c.action == "reopen"
     let ok = send_drain(c.home,path,c.target.map,off)
     let after = current_gate(c.target.map)
@@ -194,7 +210,8 @@ priv fn control_input(mut w: Workspace, input:str) -> str needs {std.sys.Process
                 w.control.word = "resume"
                 w.control.typed = ""
                 w.control.presented = false
-                w.control.impact = "Confirm no operator hold. Ranger may start work immediately or queue it until the lane is free."
+                let evidence = if w.control.hold_unknown { "Ranger hold status unknown." } else { "Ranger reports no hold." }
+                w.control.impact = "$evidence Confirm no operator hold. Work may start immediately or queue."
                 return "draw"
             }
             let result = commit_control(w.control)
@@ -232,4 +249,12 @@ test "pause proposal rejects mismatched pin and never runs in demo" {
         assert begin_control(mut w,"pinned","drain",true).contains("live only")
         assert w.page == "list"
     }
+}
+
+test "a missing hold signal is unknown and only an explicit false is clear" {
+    assert hold_evidence(std.json.Cursor.new("{}")) == .Unknown
+    assert hold_evidence(std.json.Cursor.new(r#"{"operatorHold":false}"#)) == .Clear
+    assert hold_evidence(std.json.Cursor.new(r#"{"operatorHold":true}"#)) == .Held
+    assert hold_evidence(std.json.Cursor.new(r#"{"operatorHold":null}"#)) == .Held
+    assert hold_evidence(std.json.Cursor.new(r#"{"operatorHold":"no"}"#)) == .Held
 }
