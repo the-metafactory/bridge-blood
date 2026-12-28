@@ -88,7 +88,7 @@ pub fn serve_query(mut w: Workspace, listener: i32) -> bool
     }
     if line.len() >= 16384 { return false }
     if args[0] == "request-pause" && args.len() == 2 {
-        let reason = begin_control(mut w,args[1],"drain",true)
+        let reason = begin_control(mut w,args[1],.Drain,true)
         let obj = std.json.object()
         obj.push("ok",.Bool(reason.is_empty()))
         obj.push("sent",.Bool(false))

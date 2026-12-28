@@ -13,7 +13,7 @@ priv fn terminal_keys(mut w: Workspace, input: str) -> str needs {std.sys.Fs, st
         return control_input(mut w,input)
     }
     if w.page == "detail" && (input == "D" || input == "R" || input == "X") {
-        let action = if input == "D" { "gate" } else if input == "R" { "resume" } else { "stop" }
+        let action:ControlAction = if input == "D" { .Gate } else if input == "R" { .Resume } else { .Stop }
         let target = highlighted(w)
         let reason = begin_control(mut w, target, action, false)
         if !reason.is_empty() { w.notice = move reason }

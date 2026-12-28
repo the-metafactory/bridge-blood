@@ -8,9 +8,25 @@ pub struct RangerTarget {
     pub reason: str = "", pub detail: str = "", pub resumable: bool = false,
 }
 
+@derive(Copy, Eq)
+pub enum ControlAction { Gate, Drain, Reopen, Resume, Stop }
+
+@derive(Copy, Eq)
+pub enum ApprovalStep { Clearance, Confirm }
+
+priv fn action_name(action:ControlAction) -> str {
+    match action {
+        .Gate => "gate", .Drain => "drain", .Reopen => "reopen", .Resume => "resume", .Stop => "stop",
+    }
+}
+
+priv fn approval_word(c:Control) -> str {
+    if c.step == .Clearance { "cleared" } else { action_name(c.action) }
+}
+
 pub struct Control {
     pub target: RangerTarget = RangerTarget {},
-    pub action: str = "", pub word: str = "", pub typed: str = "",
+    pub action: ControlAction = .Gate, pub step: ApprovalStep = .Confirm, pub typed: str = "",
     pub home: str = "", pub config: str = "", pub generation: u64 = 0,
     pub impact: str = "", pub deadline: u64 = 0, pub presented: bool = false,
     pub hold_unknown: bool = true,
@@ -103,7 +119,7 @@ priv fn observe_target(t:RangerTarget) -> Option<TargetCheck> needs {std.sys.Pro
     .Some(TargetCheck { body,gate })
 }
 
-priv fn begin_control(mut w: Workspace, key: str, action: str, paired: bool) -> str
+priv fn begin_control(mut w: Workspace, key: str, action: ControlAction, paired: bool) -> str
     needs {std.sys.Env,std.sys.Fs,std.sys.Process,std.sys.Clock} {
     if w.demo || (std.os.env("BRIDGE_DEMO") ?? "") == "1" { return "Controls are live only." }
     if w.page != "detail" && w.page != "list" { return "Finish the current screen first." }
@@ -118,21 +134,17 @@ priv fn begin_control(mut w: Workspace, key: str, action: str, paired: bool) -> 
     }
     if targets.len() != 1 || targets[0].map.is_empty() { return "Select one verified local Ranger task." }
     let t = targets[0].clone()
-    let home = std.os.env("HOME") ?? ""
-    let path = ranger_config(home)
-    if !home.starts_with("/") || clean(home) != home || (std.os.env("RANGER_CONFIG") ?? path) != path {
-        return "Default local Ranger config required."
-    }
-    let config = local_config(path)
+    let home = default_ranger_home()
+    if home.is_empty() { return "Default local Ranger config required." }
+    let config = local_config(ranger_config(home))
     if config.is_empty() { return "Cannot verify local Ranger configuration." }
     let .Some(check) = observe_target(t) else { return "Ranger target unavailable or changed. Refresh first." }
     let gate = check.gate
-    if gate == .Visual && action != "stop" { return "Only an exact worker stop is available for visual maps." }
-    let c = Control { target:t.clone(),home,config,action:action.clone(),paired,back:w.page.clone() }
-    if action == "gate" || action == "drain" {
-        if action == "drain" && gate == .Drained { return "Already drained. No changes made." }
-        c.action = if gate == .Open { "drain" } else { "reopen" }
-        c.word = c.action.clone()
+    if gate == .Visual && action != .Stop { return "Only an exact worker stop is available for visual maps." }
+    let c = Control { target:t.clone(),home,config,action,paired,back:w.page.clone() }
+    if action == .Gate || action == .Drain {
+        if action == .Drain && gate == .Drained { return "Already drained. No changes made." }
+        c.action = if gate == .Open { .Drain } else { .Reopen }
         let summary = gate_impact(check.body,t)
         c.impact = if gate == .Open { "Block new claims for the entire map. Workers, queued resumes, sweeps and merges can continue. $summary" }
             else { "Reopen the map. New work can start immediately. $summary" }
@@ -149,7 +161,7 @@ priv fn begin_control(mut w: Workspace, key: str, action: str, paired: bool) -> 
 priv fn control_lines(c: Control, width: u64) -> Vec<str> {
     let rows:Vec<str> = []
     let origin = if c.paired { "Ivy proposal" } else { "Local Ranger" }
-    detail_wrap(mut rows,"$origin · ${c.action}",width)
+    detail_wrap(mut rows,"$origin · ${action_name(c.action)}",width)
     detail_wrap(mut rows,"Map ${c.target.map}",width)
     if c.paired { detail_wrap(mut rows,"Local Ranger · node #${c.target.node}",width) }
     if c.generation > 0 {
@@ -159,7 +171,7 @@ priv fn control_lines(c: Control, width: u64) -> Vec<str> {
     if !c.result.is_empty() { detail_wrap(mut rows,c.result,width); rows.push("b back"); return rows }
     detail_wrap(mut rows,c.impact,width)
     rows.push("")
-    detail_wrap(mut rows,"Type ${c.word} then Enter · 60s",width)
+    detail_wrap(mut rows,"Type ${approval_word(c)} then Enter · 60s",width)
     rows.push("Esc cancel")
     rows.push("> ${c.typed}")
     rows
@@ -177,15 +189,16 @@ priv fn control_screen(c: Control, width:u64, height:u64, color:bool) -> str {
 }
 
 priv fn commit_control(c: Control) -> str needs {std.sys.Clock,std.sys.Process,std.sys.Fs} {
+    if c.action == .Gate || c.step != .Confirm { return "Incomplete approval. No request sent." }
     let path = ranger_config(c.home)
     let .Some(check) = observe_target(c.target) else { return "Target changed. No request sent." }
-    let required:DrainPreview = if c.action == "reopen" { .Drained } else { .Open }
-    if (c.action != "stop" && check.gate != required) ||
+    let required:DrainPreview = if c.action == .Reopen { .Drained } else { .Open }
+    if (c.action != .Stop && check.gate != required) ||
         local_config(path) != c.config || std.sys.Clock.now() >= c.deadline {
         return "Expired or changed target. No request sent."
     }
-    if c.action == "resume" || c.action == "stop" { return apply_worker(c,check.body,path) }
-    let off = c.action == "reopen"
+    if c.action == .Resume || c.action == .Stop { return apply_worker(c,check.body,path) }
+    let off = c.action == .Reopen
     let ok = send_drain(c.home,path,c.target.map,off)
     let after = current_gate(c.target.map)
     if ok && local_config(path) == c.config && after == (if off { .Open } else { .Drained }) {
@@ -205,9 +218,9 @@ priv fn control_input(mut w: Workspace, input:str) -> str needs {std.sys.Process
     if !w.control.presented || !w.control.result.is_empty() { return "draw" }
     if expire_control(mut w.control,std.sys.Clock.now()) { return "draw" }
     if input == "\r" || input == "\n" {
-        if w.control.typed == w.control.word {
-            if w.control.word == "cleared" {
-                w.control.word = "resume"
+        if w.control.typed == approval_word(w.control) {
+            if w.control.step == .Clearance {
+                w.control.step = .Confirm
                 w.control.typed = ""
                 w.control.presented = false
                 let evidence = if w.control.hold_unknown { "Ranger hold status unknown." } else { "Ranger reports no hold." }
@@ -220,7 +233,7 @@ priv fn control_input(mut w: Workspace, input:str) -> str needs {std.sys.Process
         }
         w.control.typed = ""
     } else if input == "\x7f" { w.control.typed = "" }
-    else if input.len() == 1 && w.control.word.starts_with("${w.control.typed}$input") { w.control.typed.push(input) }
+    else if input.len() == 1 && approval_word(w.control).starts_with("${w.control.typed}$input") { w.control.typed.push(input) }
     else { w.control.typed = "" }
     "draw"
 }
@@ -234,7 +247,7 @@ priv fn expire_control(mut c:Control,now:u64) -> bool {
 }
 
 test "expired proposals discard typed approval and config, even between resume steps" {
-    let c = Control { action:"resume",word:"resume",config:"private",typed:"resume",deadline:42 }
+    let c = Control { action:.Resume,config:"private",typed:"resume",deadline:42 }
     assert !expire_control(mut c,41)
     assert expire_control(mut c,42)
     assert c.typed.is_empty() && c.config.is_empty() && !c.result.is_empty()
@@ -244,9 +257,9 @@ test "expired proposals discard typed approval and config, even between resume s
 test "pause proposal rejects mismatched pin and never runs in demo" {
     provide { std.sys.Host } {
         let w = Workspace { pin:"pinned" }
-        assert begin_control(mut w,"cursor","drain",true).contains("pin conflicts")
+        assert begin_control(mut w,"cursor",.Drain,true).contains("pin conflicts")
         w.demo = true
-        assert begin_control(mut w,"pinned","drain",true).contains("live only")
+        assert begin_control(mut w,"pinned",.Drain,true).contains("live only")
         assert w.page == "list"
     }
 }

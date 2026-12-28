@@ -51,6 +51,7 @@ if args[0] == "journal":
     assert args == ["journal","--repo",repo,"--node",node]
     worker = dict(**base,generation=generation,pid=pid,workerPgid=None,lane="implement",
                   startedAt=stamp,finishedAt=stamp,phase="work",outcome="Timed out")
+    if flag("journal-clear"): worker["operatorHold"] = False
     if flag("journal-hold"): worker["operatorHold"] = True
     print(json.dumps(dict(workers=[worker],escalations=[],paused=False)))
     sys.exit()
@@ -165,6 +166,11 @@ def exercise(home):
         (home/"journal-hold").touch()
         frame("R","Resume refused")
         (home/"journal-hold").unlink()
+        (home/"journal-clear").touch()
+        frame("R","Timed out")
+        confirm("cleared","Ranger reports no hold")
+        (home/"journal-clear").unlink()
+        confirm("resume","No request sent")
         for queued in (True,False):
             if queued: (home/"queue").touch()
             frame("b")
