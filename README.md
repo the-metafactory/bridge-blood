@@ -150,6 +150,16 @@ Ask paired Ivy “What projects should I consider next?” Ivy checks the curren
 
 Ask “Brief me” or “What should I work on next?” for a shorter answer. Ivy starts with genuine attention, then suggests how to unblock or finish existing work. A briefing may include one new idea backed by evidence. Ordinary status and attention queries never request suggestions.
 
+### Defer one suggestion
+
+In a live briefing on the Mini, say “not now” for a specific suggestion. Ivy saves that private preference only when your instruction and the objective are unambiguous. It lasts seven days (168 hours) across sessions on that account. Deferrals stay on the Mini without laptop sync. They affect suggestions only. Decisions and current work remain visible.
+
+Use `./bridge_blood deferrals` to list active preferences. The `--json` form returns a `deferrals` array. Each entry contains an `id` and two Unix millisecond timestamps, `deferredAtMs` and `untilMs`. The write command `./bridge_blood defer <objective-id>` takes one stable ID of 1–64 lowercase ASCII letters, digits and internal hyphens. For example, fictional issue `acme/planner#42` could use `gh-acme-planner-42`. If two objectives could share a key, clarify the intended target and choose distinct IDs before saving.
+
+The local file is `$XDG_STATE_HOME/bridge-blood/deferrals.json`, falling back to `~/.local/state/bridge-blood/deferrals.json`. Both commands reject `BRIDGE_DEMO=1`. Synthetic suggestions ignore live preferences.
+
+A suggestion can return early in a requested briefing when Ivy verifies that the same objective’s blocker cleared or its deadline changed after the deferral. Bridge sends no background notifications and never executes project setup.
+
 ### Try the synthetic examples
 
 ```sh
@@ -215,7 +225,7 @@ The live workspace cannot dispatch work. The following rules guide the simulatio
 - **Q69 · Setup approval.** When the operator selects an idea, assess its scope and existing resources. Propose the smallest useful setup and wait for explicit approval before creating anything.
 - **Q70 · When to suggest.** Offer ideas only on request or in an explicitly opened briefing. Exclude them from decision counts and automated reporting.
 - **Q71 · What comes first.** Prioritize unblocking or finishing existing work. Leave room in a briefing for at most one new idea, including exploratory themes, when supported by evidence.
-- **Q72 · “Not now.”** Leave the suggestion out of briefings for seven days. It can return sooner if a blocker for that same objective verifiably clears or its deadline changes. In either case, show it only at the next requested briefing. Ivy can honor known deferrals in the current conversation. Bridge stores no deferrals across sessions and sends no background notifications.
+- **Q72 · “Not now.”** Leave the suggestion out of briefings for seven days. It can return sooner if a blocker for that same objective verifiably clears or its deadline changes. In either case, show it only at the next requested briefing. The [local preference](#defer-one-suggestion) survives sessions on the Mini. Bridge sends no background notifications.
 - **Q73 · Setup changes.** Recheck resources when approval arrives. If a matching repository appeared after the proposal, show the change and propose reusing it. Wait for explicit approval of the revised setup. If the match is uncertain, pause for clarification.
 
 All placement rules preserve explicit host choices and existing ownership.
