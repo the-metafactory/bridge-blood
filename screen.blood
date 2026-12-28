@@ -87,7 +87,9 @@ priv fn filter_line(w: Workspace) -> str {
 
 priv fn info(w: Workspace, width: u64) -> Vec<str> {
     let lines: Vec<str> = []
-    if w.page == "sources" {
+    if w.page == "sleep" {
+        for line in sleep_lines(w) { add_wrapped(mut lines, line, width) }
+    } else if w.page == "sources" {
         lines.push("SOURCE COVERAGE")
         for d in w.data {
             add_wrapped(mut lines, "${d.host} / ${d.source} · ${d.coverage} · ${d.items.len()}", width)
@@ -139,15 +141,16 @@ priv fn evidence_age(o: Obs, now: i64) -> str {
     "${age / 86400}d"
 }
 
-priv fn ui_row(row: Work, selected: bool, pinned: bool, width: u64, color: bool, age_at: i64) -> str {
+priv fn ui_row(row: Work, selected: bool, pinned: bool, width: u64, color: bool, age_at: i64, mini: str) -> str {
     let o = row.item
     let mark = if selected { "›" } else { " " }
     let pin = if pinned { "*" } else { " " }
     let tag = display_tag(o)
-    let meta = if age_at > 0 { evidence_age(o, age_at) } else { o.host.clone() }
-    let host = if width >= 50 { fit_cell(meta, 10) } else { "" }
+    let meta = if age_at > 0 { evidence_age(o, age_at) } else if !mini.is_empty() && o.host == mini { "Mini" } else { o.host.clone() }
+    let host_cells: u64 = if width >= 50 { 10 } else if age_at == 0 { 7 } else { 0 }
+    let host = if host_cells > 0 { "${fit_cell(meta, host_cells-1)} " } else { "" }
     let name = if width >= 60 { "${o.project} / ${o.title}" } else { o.title.clone() }
-    let n = if width >= 50 { width - 23 } else { width - 13 }
+    let n = width - 13 - host_cells
     let line = "$mark$pin${fit_cell(tag, 10)} $host${fit_cell(name, n)}"
     let tone: u64 = if o.state == "decision" { 215 } else if o.state == "working" { 115 } else if o.state == "review" { 147 } else { 180 }
     if color && selected { return "\x1b[48;5;23m${line}\x1b[0m" }
@@ -163,7 +166,8 @@ priv fn screen(w: Workspace, columns: u64, height: u64, color: bool) -> str {
     let reviews: u64 = 0
     let finished: u64 = 0
     let age_at = w.now
-    for d in w.data { if d.host != w.data[0].host { age_at = 0 } }
+    let multiple = false
+    for d in w.data { if d.host != w.data[0].host { multiple = true; age_at = 0 } }
     let notices: u64 = 0
     let first = ""
     for row in w.rows {
@@ -178,7 +182,7 @@ priv fn screen(w: Workspace, columns: u64, height: u64, color: bool) -> str {
             if first.is_empty() { first = "Ranger notice · ownership unknown · ${row.item.title}" }
         }
     }
-    let mode = if w.demo { "DEMO" } else { "LOCAL" }
+    let mode = if w.demo { "DEMO" } else if multiple { "LIVE" } else { "LOCAL" }
     let plural = if decisions == 1 { "" } else { "s" }
     let counts = "$decisions decision$plural · $working working"
     let headline = if width < 42 { "$mode · $counts" } else { "BRIDGE / $mode  $counts" }
@@ -187,17 +191,33 @@ priv fn screen(w: Workspace, columns: u64, height: u64, color: bool) -> str {
     if reviews == 1 { extra.push("1 review") } else { extra.push("$reviews reviews") }
     if finished > 0 { extra.push(" · $finished finished") }
     let together = "$headline · $extra"
-    if std.text.char_count(together) <= width {
+    if w.page == "sleep" {
+        out.push(decorate(fit_cell("$mode / LAPTOP SLEEP · unfiltered", width), 115, color))
+    } else if std.text.char_count(together) <= width {
         out.push(decorate(fit_cell(together, width), 115, color))
     } else {
         out.push(decorate(fit_cell(headline, width), 115, color))
         if height >= 13 { out.push(fit_cell(extra, width)) }
     }
     let coverage: Vec<str> = []
-    for d in w.data { coverage.push("${d.source} ${d.coverage}") }
+    let mini = ""
+    if multiple {
+        for d in w.data {
+            if d.source != "rex" { continue }
+            if d.execution_role == "mini" { mini = d.host.clone() }
+            let host = if d.execution_role == "mini" { "Mini" } else { d.host.clone() }
+            let status = if width < 40 && d.coverage == "unavailable" { "no data" } else { d.coverage.clone() }
+            coverage.push("$host $status")
+        }
+        let rex = std.text.join(coverage, " ")
+        coverage = ["Rex $rex"]
+    }
+    for d in w.data {
+        if !multiple || d.source != "rex" { coverage.push("${d.source} ${d.coverage}") }
+    }
     out.push(fit_cell(std.text.join(coverage, " · "), width))
     let active = filter_line(w)
-    if !w.pin.is_empty() {
+    if !w.pin.is_empty() && w.page != "sleep" {
         let pin = "Pin unavailable · p release"
         for x in w.all {
             if x.key == w.pin { pin = "Pinned · p release · ${x.item.title}"; break }
@@ -246,7 +266,7 @@ priv fn screen(w: Workspace, columns: u64, height: u64, color: bool) -> str {
             let line = ""
             if start+i < w.rows.len() {
                 let row = w.rows[start+i]
-                line = ui_row(row, start+i == w.selected, !w.pin.is_empty() && w.pin == row.key, left, color, age_at)
+                line = ui_row(row, start+i == w.selected, !w.pin.is_empty() && w.pin == row.key, left, color, age_at, mini)
             } else {
                 let empty = if w.rows.is_empty() && i == 0 { "No visible work · s for coverage" } else { "" }
                 line = fit_cell(empty, left)
@@ -261,15 +281,21 @@ priv fn screen(w: Workspace, columns: u64, height: u64, color: bool) -> str {
             }
         }
     }
-    let status = if lost && w.page == "list" {
+    let status = if w.page == "sleep" {
+        if w.demo { if w.online { "Simulated · Laptop online" } else { "Simulated · Laptop offline" } }
+        else { "Read only · s for source coverage" }
+    } else if lost && w.page == "list" {
         if w.rows.is_empty() { "No rows · x clear or r refresh" } else { "↑↓ or j/k to choose · ${w.rows.len()} rows" }
     } else { w.notice.clone() }
     out.push(fit_cell(status, width))
     let footer = match w.page {
         "filters" => "↑↓ field  Space change  Enter save  b back",
         "search" => "Enter save   Ctrl-U clear   Esc cancel",
-        "list" if width >= 76 => "↑↓ Enter view  f filter  / search  x clear  p pin  s info  r refresh  q quit",
-        "list" => "f filter / search x clear p pin s info q quit",
+        "list" if width >= 76 => "↑↓ Enter view f filter / search x clear p pin s info c sleep r reload q quit",
+        "list" if width >= 45 => "f filter / find x clear s info c sleep q quit",
+        "list" => "f filter / find s info c sleep q",
+        "sleep" if w.demo => "b back ↑↓ scroll d laptop q quit",
+        "sleep" => "b back ↑↓ scroll r refresh q quit",
         _ => "b back (Esc)   ↑↓ scroll   q quit",
     }
     out.push(decorate(fit_cell(footer, width), 115, color))
@@ -347,4 +373,53 @@ test "missing highlight and pin remain separate, including a crowded minimum ter
     let out = screen(w, 120, 32, false)
     assert out.contains("Pinned · p release · Publish")
     assert out.contains("Lost highlight · Previous task")
+}
+
+test "sleep view keeps both hosts visible, tracks disconnects and returns to the same row" {
+    let w = workspace(true)
+    let selected = highlighted(w)
+    for cols in [36u64, 47u64, 80u64, 125u64] {
+        let list = screen(w, cols, 20, false)
+        assert list.contains("c sleep")
+        assert list.contains("Rex Mini ready Laptop partial")
+        if cols < 80 {
+            assert list.contains("Mini   Publish") && list.contains("Laptop Review")
+        } else {
+            assert list.contains("Mini      Atlas") && list.contains("Laptop    Orbit")
+        }
+        key(mut w, "c")
+        let out = screen(w, cols, 10, false)
+        assert out.lines().len() == 10
+        assert out.contains("LAPTOP SLEEP") && out.contains("Could stop · 1")
+        assert out.contains("b back") && out.contains("d laptop")
+        key(mut w, "j")
+        assert w.offset == 1
+        key(mut w, "d")
+        assert w.offset == 0
+        let offline = screen(w, cols, 20, false)
+        assert offline.contains("Laptop offline") && offline.contains("Could stop · 0")
+        key(mut w, "d")
+        assert screen(w, cols, 20, false).contains("Could stop · 1")
+        key(mut w, "b")
+        assert w.page == "list" && highlighted(w) == selected
+    }
+    key(mut w, "/")
+    key(mut w, "c")
+    assert w.page == "search" && w.filters.query == "c"
+    key(mut w, "zzzz")
+    key(mut w, "\r")
+    assert w.rows.is_empty()
+    key(mut w, "c")
+    let report = screen(w, 47, 20, false)
+    assert report.contains("Could stop · 1") && report.contains("Continues on Mini · 2")
+    assert !report.contains("0 working")
+}
+
+test "a narrow live header keeps each Rex coverage gap attributed" {
+    let w = Workspace { data: [
+        Reading { source: "rex", host: "local-host", execution_role: "mini", coverage: "unavailable" },
+        Reading { source: "rex", host: "Laptop", execution_role: "laptop", coverage: "unavailable" },
+    ] }
+    assert screen(w, 36, 10, false).contains("Rex Mini no data Laptop no data")
+    assert screen(w, 47, 20, false).contains("Rex Mini unavailable Laptop unavailable")
 }

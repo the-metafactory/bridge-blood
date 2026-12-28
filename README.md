@@ -18,6 +18,8 @@ blood build -o bridge_blood
 
 The demo uses synthetic Mini and Laptop observations. Try **Enter** to inspect the first decision, **b** to return, **j** to highlight a Laptop review and **d** to simulate a disconnect. Cached evidence stays visible without a live pane target. Press **d** again to reconnect.
 
+Press **c** to ask “Can I close the laptop?” In the demo, sleep could interrupt the keyboard audit. The search index and release notes run on the Mini. Press **d** on this page to disconnect. The audit moves to **Unknown**. Press **d** again to reconnect, then **b** to return to the list. Use **j/k** to scroll on a narrow display.
+
 ## Read live local metadata
 
 ```sh
@@ -31,7 +33,20 @@ A noninteractive invocation also prints one snapshot. Keep snapshots and query r
 - **Ranger** reads the dashboard at `http://127.0.0.1:7311/api/state` through the system curl. An unresolved notice can describe an older operator hold. Verify the latest ruling before acting.
 - **Soma** reads `$SOMA_HOME/memory/STATE/work.json`, defaulting to `~/.soma/memory/STATE/work.json`. An ended session alone proves no task outcome.
 
-Missing sources limit coverage. Counts describe observed rows, and multiple rows may refer to the same task. Only an explicit work identity links observations across sources. Live mode reads one machine. The two-host demo simulates connectivity.
+Missing sources limit coverage. Counts describe observed rows, and multiple rows may refer to the same task. Only an explicit work identity links observations across sources. By default, live mode reads one machine.
+
+## Check laptop sleep impact
+
+Run Bridge **on the Mini** for the two-host trial. Set `BRIDGE_LAPTOP_REX` to the laptop’s exact registered Rex label. Replace `registered-label` below. The setting declares the local machine to be the Mini and enables read-only Rex queries to that one laptop. A laptop connected only as a Rex viewer exposes no laptop workload. Bridge reports that gap on the sleep page. Ranger and Soma remain local. Omit the variable to disable remote queries.
+
+```sh
+BRIDGE_LAPTOP_REX=registered-label ./bridge_blood
+BRIDGE_LAPTOP_REX=registered-label ./bridge_blood sleep --once
+```
+
+Use the first command for the workspace or the second for a standalone JSON report. The same setting works with `./bridge_blood launch`. For Mini-only readings, set `BRIDGE_LOCAL_ROLE=mini` on the Mini. Without either setting the local role remains unconfirmed. Run `./bridge_blood sleep --once --demo` to try the report with simulated readings.
+
+**c** shows sleep impact across the inventory even when the list is filtered. The page refreshes about once a minute. Press **r** for a fresh reading or **s** for source coverage by host. **Could stop** lists active Laptop work. **Continues on Mini** lists active Mini work. These estimates require a Rex activity report less than five minutes old and a known execution host. A Mini job can still depend on a laptop device that Bridge cannot see. Check **Unknown** and coverage gaps before closing the laptop. A missing connection leaves the outcome open. Bridge leaves sleep settings unchanged and cannot restart work.
 
 ## Read the Command centre
 
@@ -61,6 +76,7 @@ If a refresh removes the highlighted row, Bridge shows its previous title and le
 | Enter | Inspect evidence and available location identifiers |
 | b or Esc | Return to the list or cancel filter changes |
 | p | Pin a row for the paired agent, or release the current pin |
+| c | Check laptop sleep impact across the inventory. Press b to return |
 | s / r | Show source coverage / refresh readings |
 | f | Edit source, project, agent, host and status filters |
 | ← → or h l | Cycle choices in the filter editor. Move vertically to change fields. Press Enter to apply |
@@ -100,6 +116,7 @@ Run these commands from the paired environment. Each returns JSON from the inter
 | `./bridge_blood status --brief` | Unfiltered workload including older finished turns, state and source counts, separate session metadata counts and attention |
 | `./bridge_blood status` | Current visible rows |
 | `./bridge_blood status --all` | Every non-idle row, including session metadata |
+| `./bridge_blood sleep` | Unfiltered sleep impact and coverage gaps from the running workspace |
 | `./bridge_blood selected` | The pin if set, otherwise the highlighted row |
 | `./bridge_blood inspect` | Evidence for the selected target. Supply an exact row key as one argument for another row |
 
@@ -115,6 +132,8 @@ For manual pairing, set the same fresh UUID v4 in `BRIDGE_INSTANCE` in two shell
 - For an additional terminal walkthrough, run `python3 scripts/check-terminal.py` after building. This opens temporary pseudoterminals and exercises both simulated and live local readings with temporary filter storage.
 
 For selection recovery and the older-turn toggle, run `python3 scripts/check-refresh.py` after building. This walkthrough uses synthetic Rex and Soma data. The dashboard reader may still read local Ranger metadata.
+
+Run `python3 scripts/check-remote.py` to test the two-host trial with a synthetic Rex executable. It uses no real remote connection.
 
 ## Future handoffs
 

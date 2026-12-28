@@ -49,8 +49,8 @@ priv fn interact(mut w: Workspace, pair: Pair, listener: i32) needs {
     let next_refresh: u64 = 0
     while true {
         if std.sys.Signals.try_recv(signals)? is .Some(_) { break }
-        if reload || (!w.demo && w.page == "list" && std.sys.Clock.now() >= next_refresh) {
-            if w.data.is_empty() { std.sys.Stdio.write_out("\x1b[HBRIDGE / Reading local metadata…")? }
+        if reload || (!w.demo && (w.page == "list" || w.page == "sleep") && std.sys.Clock.now() >= next_refresh) {
+            if w.data.is_empty() { std.sys.Stdio.write_out("\x1b[HBRIDGE / Reading metadata…")? }
             refresh(mut w, pair)
             next_refresh = std.sys.Clock.now() + 60000000000
             pending = true

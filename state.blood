@@ -163,13 +163,14 @@ pub fn key(mut w: Workspace, k: str) {
         }
         return
     }
-    if k == "\x1b" || k == "b" || k == "s" {
-        w.page = if k == "s" { "sources" } else { "list" }
+    if k == "\x1b" || k == "b" || k == "s" || k == "c" {
+        w.page = if k == "s" { "sources" } else if k == "c" { "sleep" } else { "list" }
         w.offset = 0
         return
     }
     if k == "d" && w.demo {
         w.online = !w.online
+        if w.page == "sleep" { w.offset = 0 }
         let data = demo(w.online)
         replace_data(mut w, data)
         w.notice = if w.online { "Laptop reconnected · observations reconciled" } else { "Laptop offline · cached rows only" }
