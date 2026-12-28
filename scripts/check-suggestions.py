@@ -43,7 +43,10 @@ def check(tmp):
     assert "Create ·" not in listing
     # Both new and exploratory leads share one slot outside unfinished work.
     brief, summary = preview(tmp, "suggest", "--brief")
-    assert brief == {**body, "briefing": True, "suggestions": rows[:2]}
+    assert brief["briefing"] is True and "briefing" not in body
+    assert all("scope" not in item for item in rows)
+    assert summary.count("Next · ") == 2 and "Next · " not in listing
+    expected_brief = []
     assert [s["kind"] for s in brief["suggestions"]] == ["continue", "new"]
     for record in (brief, *brief["suggestions"]):
         assert {"attention", "decision", "decisions", "decisionCount", "needsYou"}.isdisjoint(record)
@@ -76,6 +79,10 @@ def check(tmp):
         for value in (key, item["title"], item["reason"], *refs):
             assert value.strip() and value in listing and value in text, (key, value)
         assert plan["scope"].strip() and plan["scope"] in text
+        if kind in ("continue", "new"):
+            expected_brief.append({**item, "scope": plan["scope"]})
+            assert f'{key} · {kind} Next · {plan["scope"]}' in summary
+            assert all(ref in summary for ref in refs)
         assert plan["state"] == "awaitingApproval" and plan["requiresApproval"] is True
         assert "Awaiting approval." in text
         expected = dict(zip(("repo", "map", "rex"), flags))
@@ -83,6 +90,7 @@ def check(tmp):
         assert all(plan["create"][k] is v for k, v in expected.items())
         setup = [label for label, flag in zip(("repository", "map", "Rex session"), flags) if flag]
         assert "Create · " + (", ".join(setup) or "nothing") in text
+    assert brief == {**body, "briefing": True, "suggestions": expected_brief}
     assert preview(tmp, "suggest") == (body, listing)
 
     for args in (("suggest",), ("propose", "grove-preview"), ("suggest", "--live"),
