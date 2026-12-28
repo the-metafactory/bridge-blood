@@ -14,6 +14,7 @@ pub struct Pane {
 }
 
 pub struct Obs {
+    pub pending_questions: bool = false,
     pub foreground_pid: u64 = 0,
     pub foreground_name: str = "",
     pub id: str = "",

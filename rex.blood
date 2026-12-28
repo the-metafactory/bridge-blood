@@ -97,6 +97,32 @@ priv fn block_args(p:Pane,method:str)->Vec<str> {
     ["block","call","-s",p.session.clone(),"-b",p.block.clone(),method.clone(),"{}"]
 }
 
+priv fn question_candidate(o: Obs) -> bool {
+    turn_finished(o) && !o.cached && o.foreground_pid > 0 &&
+        (o.foreground_name == "claude" || o.foreground_name == "codex") && timestamp(o.updated_at) >= 0
+}
+
+priv fn question_status(o: Obs, pending: bool) -> Obs {
+    if !pending || !question_candidate(o) { return o.clone() }
+    Obs {state:"decision", pending_questions:true, detail:"Questions detected in finished turn", ..o.clone()}
+}
+
+// The configured Rex server action consumes terminal text on that host only.
+// A missing action, stale turn or failed call leaves the original report intact.
+priv fn question_args(o: Obs) -> Vec<str> {
+    let args = std.json.object()
+    args.push("host",text_value(o.pane.server))
+    args.push("window",text_value(o.pane.window))
+    args.push("pid",number_value(o.foreground_pid))
+    args.push("name",text_value(o.foreground_name))
+    args.push("at",text_value(o.updated_at))
+    let call = std.json.object()
+    call.push("action",text_value("bridge_detect"))
+    call.push("block_id",text_value(o.pane.block))
+    call.push("args",args.finish())
+    ["api","call","-s",o.pane.session.clone(),"client.action",call.finish().encode()]
+}
+
 priv struct Target { pane:Pane, title:str }
 
 priv fn collect_panes(mut reading: Reading, targets:Vec<Target>, start:u64)
@@ -112,16 +138,17 @@ priv fn collect_panes(mut reading: Reading, targets:Vec<Target>, start:u64)
         }
         let outputs = rex_batch(requests,start)
         let batch:Vec<Obs> = []
-        let titles:Vec<std.sys.Command> = []
+        let extra:Vec<std.sys.Command> = []
         for idx in first..end {
             let i = 2*(idx-first)
             let o = rex_observe(reading.host,targets[idx].pane,outputs[i],outputs[i+1])
             if o.title == "" && !outputs[i+1].is_empty() {
-                titles.push(rex_command(block_args(targets[idx].pane,"title"),""))
+                extra.push(rex_command(block_args(targets[idx].pane,"title"),""))
             }
+            if question_candidate(o) { extra.push(rex_command(question_args(o),"",true)) }
             batch.push(move o)
         }
-        let hints = rex_batch(titles,start)
+        let hints = rex_batch(extra,start)
         let next:u64 = 0
         for idx in 0..batch.len() {
             let item = batch[idx].clone()
@@ -134,6 +161,14 @@ priv fn collect_panes(mut reading: Reading, targets:Vec<Target>, start:u64)
                     item.title = pane_title(proc,hints[next],fallback)
                     next += 1
                 }
+            }
+            if question_candidate(item) {
+                let output = std.json.Cursor.new(hints[next])
+                let pending = if (output.opt_field("result") ?? .None) is .Some(result) {
+                    result.bool_or("pending",false) ?? false
+                } else { false }
+                item = question_status(item,pending)
+                next += 1
             }
             if item.state == "limited" { reading.coverage = "partial" }
             reading.items.push(move item)
@@ -182,6 +217,18 @@ for _,b in ipairs(list.blocks) do
                     for i,r in ipairs(s.records) do
                         row.records[i]={owner=owner(r.owner),state=r.state,updated_at=r.updated_at,
                             effective_app=r.effective_app,app=r.app,title=r.title}
+                    end
+                end
+            end
+            local fg=row.foreground
+            if fg.name=="claude" or fg.name=="codex" then
+                for _,r in ipairs(row.records or {}) do
+                    if r.state=="done" and r.owner and r.owner.name==fg.name and r.owner.pid==fg.pid then
+                        local reply=rex.call("client.action",{session_id=sid,block_id=b.block_id,
+                            action="bridge_detect",args={host=b.host_id,window=b.window_id,
+                            pid=fg.pid,name=fg.name,at=r.updated_at}})
+                        if reply and reply.result and reply.result.pending==true then row.pending_at=r.updated_at end
+                        break
                     end
                 end
             end
@@ -259,7 +306,8 @@ priv fn rex_blocks(mut result:Reading,remote:bool,mut targets:Vec<Target>,mut se
         if remote {
             let empty = std.json.Cursor.new(r#"{"records":[]}"#)
             let status = if b.bool_or("empty",false)? { empty } else { b }
-            let item = observe_fields(result.host,pane,status,b)
+            let base = observe_fields(result.host,pane,status,b)
+            let item = question_status(base,jtext(b,"pending_at") == base.updated_at)
             if item.title == "" {
                 let fallback = if title == "" { "Rex terminal" } else { clean(title) }
                 item.title = checked_title(b,b,fallback)
@@ -452,4 +500,33 @@ test "connected viewer evidence counts distinct sessions but grants no host iden
     assert connected_client(data,"viewer").contains("1 session")
     assert connected_client(data,"view") == ""
     assert connected_client(data.replace("connected","disconnected"),"viewer") == ""
+}
+
+test "positive question flags surface only verified completed Claude and Codex turns" {
+    let proc = r#"{"foreground":{"name":"claude","pid":41}}"#
+    let status = r#"{"records":[{"state":"done","owner":{"name":"claude","pid":41},"updated_at":"2026-01-01T00:00:00Z"}]}"#
+    let done = rex_observe("Fixture",Pane {},status,proc)
+    let asked = question_status(done,true)
+    assert asked.state == "decision" && asked.pending_questions && !turn_finished(asked)
+    let codex = Obs { foreground_name:"codex", ..done.clone() }
+    assert question_status(codex,true).pending_questions
+    for other in [Obs { foreground_name:"bash", ..done.clone() }, Obs { foreground_pid:0, ..done.clone() },
+        Obs { cached:true, ..done.clone() }, Obs { state:"working", ..done.clone() },
+        Obs { state:"decision", ..done.clone() }, Obs { updated_at:"", ..done.clone() }] {
+        assert !question_status(other,true).pending_questions
+    }
+    let w = Workspace { now:timestamp("2026-01-20T00:00:00Z") }
+    let active = Obs { source:"rex", id:"other", title:"Build", state:"working" }
+    replace_data(mut w, [Reading { items:[active.clone(), asked] }])
+    assert w.rows.len() == 2 && w.rows[0].item.pending_questions
+    let original = highlighted(w)
+    let brief = std.json.Value.parse(reply(w, ["status","--brief"]))?
+    let attention = brief.get("attention")?
+    assert attention.len() == 1 && attention.at(0)?.get("pendingQuestions")?.as_bool() == .Some(true)
+    assert attention.at(0)?.get("kind")?.as_str() == .Some("decision")
+    let inspected = reply(w, ["inspect"])
+    assert inspected.contains("pendingQuestions") && !inspected.contains("turnFinished")
+    replace_data(mut w, [Reading { items:[active, question_status(done,false)] }])
+    assert w.rows.len() == 1 && w.lost_key == original && highlighted(w).is_empty()
+    assert !reply(w, ["status","--all"]).contains("pendingQuestions")
 }

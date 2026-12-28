@@ -1,0 +1,32 @@
+# Detecting questions on a Rex host
+
+Bridge checks for closing questions during inventory refresh. A positive result marks the row **Needs input**, even if the agent reported a finished turn more than 72 hours ago. Use **Enter** for the available excerpt and **o** to verify the question before acting. Bridge never replies automatically.
+
+## Enable on a laptop or Mini
+
+Run these steps **on each Rex server** you want to check. The laptop needs its own installation even if the Mini can already connect to it. These instructions assume the default macOS or Linux Rex configuration directory. If the server uses a custom config, use the directory containing its active `init.lua`.
+
+1. From the Bridge checkout, copy [bridge_questions.lua](../rex/bridge_questions.lua) and [bridge_detect.lua](../rex/bridge_detect.lua) beside that server’s `init.lua`. Back up any existing files before replacing them. For a first installation with the default configuration, use the following commands.
+
+   ```sh
+   dir="${XDG_CONFIG_HOME:-$HOME/.config}/rex"
+   mkdir -p "$dir"
+   cp -i rex/bridge_questions.lua rex/bridge_detect.lua "$dir/"
+   ```
+
+2. Keep your existing bindings. Add the following line once to `init.lua`, creating it if needed.
+
+   ```lua
+   require("bridge_detect")
+   ```
+
+3. Run `rex config check` on that host. Confirm the report includes `bridge_detect` and resolves both modules without errors. Then run `rex config reload`. Reloading clears temporary [Bridge return routes](navigation.md). In the intended Bridge pane, press **⌘⇧B** or choose **Return to Bridge** to remember that window again.
+4. Refresh Bridge with **r**. To disable detection, remove the require line on the relevant server and check and reload again.
+
+## Evidence and limits
+
+The action checks the exact host, session, window, block, foreground Claude or Codex process, and timestamp of its completed report. It checks them again before returning a positive result. Rex formats the terminal on its own server. The classifier examines a UTF-8 suffix of at most 4,096 bytes. The action returns only a Boolean field named `pending`. No background terminal text is forwarded to Bridge, stored in the inventory, or included in paired replies.
+
+A question is a hint. Older text, examples and unusual formatting can mislead the detector. A missing action, stale owner, changed turn, oversized terminal or unsupported prompt leaves the original turn status in place. Each refresh recomputes the flag. Opening details is a separate, explicit read of a short terminal excerpt.
+
+Run `python3 scripts/check-questions.py` to exercise the classifier. Run `python3 scripts/check-question-refresh.py` to test the server action, both inventory paths, mismatched ownership and the missing-action fallback. These tests use disposable Rex servers and synthetic input.
