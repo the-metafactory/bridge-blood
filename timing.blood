@@ -47,20 +47,36 @@ priv fn assess_timing(times: ReportTimes) -> TimingAssessment {
     result
 }
 
+@derive(Copy)
+priv enum WorkMode { Unattended, InteractiveCoding, Other }
+
+@derive(Copy)
+priv enum MiniStatus { Eligible, TemporarilyUnavailable, Ineligible }
+
 priv struct HostChoice {
     new_work: bool,
-    unattended: bool,
-    mini_eligible: bool,
+    mode: WorkMode,
+    mini: MiniStatus,
     laptop_eligible: bool,
     requested: Option<str> = .None,
     assigned: Option<str> = .None,
 }
 
-// No preference leaves existing routing untouched and never chooses a fallback.
-priv fn preferred_host(job: HostChoice) -> Option<str> {
-    if job.new_work && job.unattended && job.mini_eligible && job.laptop_eligible &&
-        job.requested is .None && job.assigned is .None { return .Some("Mini") }
-    .None
+@derive(Copy)
+priv enum Placement { NoPreference, PreferMini, PreferMiniAttachRex, QueueMiniAskBeforeLaptop }
+
+// A laptop switch needs explicit approval. An approved request then carries
+// an explicit host, which this policy leaves untouched.
+priv fn placement(job: HostChoice) -> Placement {
+    if !job.new_work || !job.laptop_eligible || job.requested.is_some() || job.assigned.is_some() {
+        return .NoPreference
+    }
+    match (job.mode, job.mini) {
+        (.Unattended, .Eligible) => .PreferMini,
+        (.Unattended, .TemporarilyUnavailable) => .QueueMiniAskBeforeLaptop,
+        (.InteractiveCoding, .Eligible) => .PreferMiniAttachRex,
+        _ => .NoPreference,
+    }
 }
 
 test "timing requires actual start by the request deadline even after acceptance" {
@@ -105,13 +121,32 @@ test "timing evaluates finish against completion, independently of report arriva
     assert assess_timing(times).next == "review"
 }
 
-test "host preference only breaks ties for new unattended work" {
-    let job = HostChoice { new_work: true, unattended: true, mini_eligible: true, laptop_eligible: true }
-    assert preferred_host(job) == .Some("Mini")
-    assert preferred_host(HostChoice { requested: .Some("Laptop"), ..job.clone() }) is .None
-    assert preferred_host(HostChoice { assigned: .Some("Laptop"), ..job.clone() }) is .None
-    assert preferred_host(HostChoice { new_work: false, ..job.clone() }) is .None
-    assert preferred_host(HostChoice { unattended: false, ..job.clone() }) is .None
-    assert preferred_host(HostChoice { mini_eligible: false, ..job.clone() }) is .None
-    assert preferred_host(HostChoice { laptop_eligible: false, ..job }) is .None
+test "new unattended work prefers Mini, preserving explicit hosts and assignments" {
+    let job = HostChoice { new_work: true, mode: .Unattended, mini: .Eligible, laptop_eligible: true }
+    assert placement(job) is .PreferMini
+    assert placement(HostChoice { requested: .Some("Laptop"), ..job.clone() }) is .NoPreference
+    assert placement(HostChoice { assigned: .Some("Laptop"), ..job.clone() }) is .NoPreference
+    assert placement(HostChoice { new_work: false, ..job.clone() }) is .NoPreference
+    assert placement(HostChoice { mode: .Other, ..job.clone() }) is .NoPreference
+    assert placement(HostChoice { laptop_eligible: false, ..job }) is .NoPreference
+}
+
+test "unavailable Mini queues unattended work and requires approval for a laptop alternative" {
+    let job = HostChoice { new_work: true, mode: .Unattended, mini: .TemporarilyUnavailable, laptop_eligible: true }
+    assert placement(job) is .QueueMiniAskBeforeLaptop
+    assert placement(HostChoice { mini: .Ineligible, ..job.clone() }) is .NoPreference
+    assert placement(HostChoice { requested: .Some("Laptop"), ..job.clone() }) is .NoPreference
+    assert placement(HostChoice { assigned: .Some("Mini"), ..job.clone() }) is .NoPreference
+    assert placement(HostChoice { new_work: false, ..job.clone() }) is .NoPreference
+    assert placement(HostChoice { laptop_eligible: false, ..job }) is .NoPreference
+}
+
+test "interactive coding prefers Mini with Rex attachment only when both are eligible" {
+    let job = HostChoice { new_work: true, mode: .InteractiveCoding, mini: .Eligible, laptop_eligible: true }
+    assert placement(job) is .PreferMiniAttachRex
+    assert placement(HostChoice { requested: .Some("Laptop"), ..job.clone() }) is .NoPreference
+    assert placement(HostChoice { assigned: .Some("Mini"), ..job.clone() }) is .NoPreference
+    assert placement(HostChoice { mini: .TemporarilyUnavailable, ..job.clone() }) is .NoPreference
+    assert placement(HostChoice { laptop_eligible: false, ..job.clone() }) is .NoPreference
+    assert placement(HostChoice { new_work: false, ..job }) is .NoPreference
 }
