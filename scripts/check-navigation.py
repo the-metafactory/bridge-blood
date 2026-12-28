@@ -25,7 +25,7 @@ def exercise(tmp):
     src, dst = ident("session"), ident("session")
     here, away = ident("window"), ident("window")
     bridge, target = ident("block"), ident("block")
-    app = dict(client_id=client, connection_state="connected", info=dict(kind="app"), session_ids=[src])
+    app = dict(client_id=client, connection_state="connected", info=dict(kind="app",label="Slate",platform="ios"), session_ids=[src])
     action = dict(name="session.select", kind="client", args=dict(properties={
         field: dict(type="string") for field in ("session_id", "window_id")}))
     worker = dict(name="fixture", pid=409)
@@ -58,7 +58,15 @@ def exercise(tmp):
 assert sys.argv[1:4] == ["--autostart=false","--timeout","1s"]
 cmd = ' '.join(sys.argv[4:])
 print(cmd, file=open("calls","a"))
-print(json.dumps(json.load(open("fixture"))[cmd]))
+reply = json.load(open("fixture"))[cmd]
+if reply == "empty": sys.exit(0)
+if reply == "refuse": sys.exit("Error: Rex for iOS is not accepting actions. Turn on Remote Control in its Settings under General. private-marker")
+if cmd.startswith("session inspect ") and "clients" in reply:
+    import uuid
+    for c in reply["clients"]: c.pop("session_ids", None)
+    reply["clients"].append(dict(client_id="client:"+str(uuid.uuid4()),
+                                 connection_state="connected",info=dict(kind="cli")))
+print(json.dumps(reply))
 """)
     fake.chmod(0o700)
     env = dict(PATH=str(tmp), HOME=str(tmp), SOMA_HOME=str(tmp), XDG_STATE_HOME=str(tmp),
@@ -90,13 +98,10 @@ print(json.dumps(json.load(open("fixture"))[cmd]))
         for change in (
             {inspect: dict(session_id=dst, block=dict(block, window_id=here))},
             {proc_key: dict(foreground=dict(worker, pid=500))},
-            {f"session inspect {dst} --json": dict(session_id=dst, label="Atlas",
-                                                  windows=[dict(window, focused_block_id=ident("block"))])},
             {f"block inspect -s {src} -w {here} {bridge} --json":
                 dict(session_id=src, block=dict(home, owner=ident("client")))},
             {original: dict(foreground=dict(pid=1))},
             {f"client inspect {client} --json": dict(client=app, actions=[])},
-            {f"session inspect {bridge} --json": dict(source, clients=[app, dict(app, client_id=ident("client"))])},
             {},
         ):
             fixture.write_text(json.dumps(inventory | change))
@@ -110,6 +115,58 @@ print(json.dumps(json.load(open("fixture"))[cmd]))
                 assert "Requested Atlas" in frame
             elif original in change:
                 assert "Atlas / Build" in frame and "Bridge fixture" in frame
+        # Ownership chooses terminal size, not the destination for a keyboard request.
+        second, third = ident("client"), ident("client")
+        mac = dict(app, client_id=second, info=dict(kind="app", label="Desk", platform="macos"))
+        other = dict(mac, client_id=third, info=dict(kind="app", label="Studio", platform="macos"))
+        select_mac = focus.replace(client, second)
+        attached = f"session inspect {bridge} --json"
+        many = {
+            attached: dict(source, clients=[other, app, mac]),
+            f"client inspect {second} --json": dict(client=mac, actions=[action]),
+            f"client inspect {third} --json": dict(client=other, actions=[action]),
+            select_mac: "empty",
+        }
+
+        def prepare(changes):
+            fixture.write_text(json.dumps(inventory | changes))
+            log.write_text("")
+
+        def switches():
+            calls = log.read_text().splitlines()
+            assert all(c in inventory or c in many for c in calls)
+            return [c for c in calls if "session.select" in c]
+
+        prepare(many)
+        prompt = draw(b"o\r")
+        assert "CHOOSE REX CLIENT" in prompt and not switches()
+        assert "› Slate" in prompt
+        assert all(label in prompt for label in ("Slate", "Desk", "Studio"))
+        draw(b"b")
+        assert not switches()
+        draw(b"o")
+        draw(b"j")
+        assert not switches()
+        prepare(many | {attached: dict(source, clients=[app, mac, other])})
+        assert "Requested Atlas" in draw(b"\r") and switches() == [select_mac]
+        for change in ({attached: source}, {proc_key: dict(foreground=dict(worker, pid=890))},
+                       {attached: dict(source, clients=[app, dict(mac, client_id=ident("client")), other])},
+                       {attached: dict(source, clients=[app, dict(mac, info=dict(mac["info"],label="Different")), other])},
+                       {f"client inspect {second} --json": dict(client=dict(mac, session_ids=[]), actions=[action])}):
+            prepare(many)
+            draw(b"o")
+            draw(b"j")
+            prepare(many | change)
+            draw(b"\r")
+            assert not switches()
+        prepare(many | {focus: "refuse"})
+        assert "› Slate" in draw(b"o") and not switches()
+        refusal = draw(b"\r")
+        assert "Settings → General → Remote Control" in " ".join(refusal.split())
+        assert "private-marker" not in refusal and switches() == [focus]
+        prepare({f"session inspect {dst} --json": dict(session_id=dst, label="Atlas",
+                                                       windows=[dict(window, focused_block_id=ident("block"))])})
+        assert "tap" in draw(b"o").lower() and switches() == [focus]
         draw(b"q")
         assert proc.wait(timeout=4) == 0
     finally:

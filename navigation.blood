@@ -55,27 +55,72 @@ pub fn verified_pane(p: Pane, start: u64, remote: str, pid: u64, name: str) -> b
     (fg.u64_or("pid",0) ?? 0) == pid && jtext(fg,"name") == name
 }
 
-priv fn unique_app(body: str) -> str {
-    let clients = std.json.Cursor.new(body).field("clients") ?? return ""
-    let id = ""
-    loop {
-        let .Some(client) = clients.next_elem() ?? return "" else { break }
-        if jtext(client,"connection_state") != "connected" { return "" }
-        let info = client.field("info") ?? return ""
-        let kind = jtext(info,"kind")
-        if kind == "cli" { continue }
-        if kind != "app" || id != "" { return "" }
-        id = jtext(client,"client_id")
-        if !full_id(id,"client:") { return "" }
-    }
-    id
+pub struct NavChoice {
+    pub id: str,
+    pub label: str,
+    pub key: str,
+    pub origin: Pane,
+    pub target: Pane,
+    pub identity: str = "",
 }
 
-priv fn can_select(body: str, id: str, session: str) -> bool {
+priv fn same_pane(a: Pane, b: Pane) -> bool {
+    a.server == b.server && a.session == b.session && a.window == b.window && a.block == b.block
+}
+
+priv fn client_label(info: std.json.Cursor, id: str) -> str {
+    let name = fit_cell(jtext(info,"label"),14).trim().clone()
+    if name.is_empty() { name = "Rex" }
+    let platform = fit_cell(jtext(info,"platform"),6).trim().clone()
+    if platform.is_empty() { platform = "app" }
+    "$name · $platform · ${id[id.len()-8..]}"
+}
+
+priv fn attached_apps(body: str, key: str, origin: Pane, item: Obs) -> Vec<NavChoice> {
+    let clients = std.json.Cursor.new(body).field("clients") ?? return []
+    let apps: Vec<NavChoice> = []
+    loop {
+        let .Some(client) = clients.next_elem() ?? return [] else { break }
+        if jtext(client,"connection_state") != "connected" { return [] }
+        let info = client.field("info") ?? return []
+        let kind = jtext(info,"kind")
+        if kind == "cli" { continue }
+        let id = jtext(client,"client_id")
+        if kind != "app" || !full_id(id,"client:") { return [] }
+        let label = client_label(info,id)
+        for a in apps {
+            if a.id == id || a.label == label { return [] }
+        }
+        let identity = std.json.encode<Vec<str>>([jtext(info,"label"), jtext(info,"platform"),
+            "${item.foreground_pid}", item.foreground_name.clone()])
+        apps.push(NavChoice {id: move id, label: move label, key: key.clone(),
+            origin: origin.clone(), target: item.pane.clone(), identity:move identity})
+    }
+    apps
+}
+
+// A reconnect may change the set of clients or their IDs. Never reinterpret a
+// physical cursor position against the fresh list, even if labels still match.
+priv fn same_apps(before: Vec<NavChoice>, after: Vec<NavChoice>) -> bool {
+    if before.len() != after.len() || before.is_empty() { return false }
+    for a in before {
+        let found = for b in after {
+            if a.id == b.id && a.label == b.label && a.key == b.key && a.identity == b.identity &&
+                same_pane(a.origin,b.origin) && same_pane(a.target,b.target) { break true }
+        } else { false }
+        if !found { return false }
+    }
+    true
+}
+
+priv fn can_select(body: str, choice: NavChoice) -> bool {
+    let id = choice.id.clone()
+    let session = choice.origin.session.clone()
     let root = std.json.Cursor.new(body)
     let client = root.field("client") ?? return false
     if jtext(client,"client_id") != id || jtext(client,"connection_state") != "connected" ||
         jtext(client.field("info") ?? return false,"kind") != "app" { return false }
+    if client_label(client.field("info") ?? return false,id) != choice.label { return false }
     let sessions = client.field("session_ids") ?? return false
     loop {
         let .Some(s) = sessions.next_elem() ?? return false else { return false }
@@ -122,14 +167,27 @@ priv fn picker_hint(body: str, p: Pane) -> Option<Picker> {
 
 priv fn manual(path: str, back: str) -> str { "Rex picker · $path · Return via $back" }
 
-pub fn open_rex(w: Workspace) -> str needs {std.sys.Clock,std.sys.Process,std.sys.Env} {
+pub fn open_rex(mut w: Workspace) -> str needs {std.sys.Clock,std.sys.Process,std.sys.Env} {
+    w.nav_choices = []
+    w.nav_index = 0
+    navigate(mut w, false)
+}
+
+pub fn confirm_rex(mut w: Workspace) -> str needs {std.sys.Clock,std.sys.Process,std.sys.Env} {
+    let result = navigate(mut w, true)
+    w.nav_choices = []
+    w.nav_index = 0
+    result
+}
+
+priv fn navigate(mut w: Workspace, confirming: bool) -> str needs {std.sys.Clock,std.sys.Process,std.sys.Env} {
     if w.demo || (std.os.env("BRIDGE_DEMO") ?? "") == "1" { return "Demo · Rex stays here" }
     let .Some(p) = unique_pane(w) else { return "No unique live Rex pane · refresh with r" }
     let start = std.sys.Clock.now()
     let .Some(remote) = pane_route(p,start) else { return "Rex host unverified · refresh with r" }
     let body = rex_request(["session","inspect",p.session.clone(),"--json"],start,remote)
     let .Some(dest) = picker_hint(body,p) else { return "Rex window unavailable · refresh with r" }
-    let row = w.rows[w.selected]
+    let row = w.rows[w.selected].clone()
     let obs = row.observations.filter { o => o.source == "rex" }
     let host = if remote != "" { "Laptop" }
         else if (w.data.filter { r => r.source == "rex" && r.execution_role == "mini" }).is_empty() { "Local" }
@@ -147,36 +205,63 @@ pub fn open_rex(w: Workspace) -> str needs {std.sys.Clock,std.sys.Process,std.sy
     let back = fit_cell(jtext(origin,"label"),20).trim().clone()
     if back.is_empty() { back = "Bridge" }
     let fallback = manual(path,back)
-    if remote != "" || !dest.focused || !pane_ids(here) || anchor == p.block { return fallback }
+    if remote != "" || !pane_ids(here) || anchor == p.block { return fallback }
     let .Some(home) = picker_hint(source,here) else { return fallback }
-    let client = unique_app(source)
-    if !home.focused || client.is_empty() { return fallback }
+    let apps = attached_apps(source,row.key,here,obs[0])
+    if !home.focused || apps.is_empty() { return fallback }
     let owner = location(here,start,"")
     if !same_block(owner,here) { return fallback }
     let block = std.json.Cursor.new(owner).field("block") ?? return fallback
-    if jtext(block,"owner") != client { return fallback }
-    let chosen = std.os.env("REX_CLIENT") ?? ""
-    if chosen != "" && chosen != client { return fallback }
-    let info = rex_request(["client","inspect",client.clone(),"--json"],start)
-    if !can_select(info,client,here.session) { return fallback }
+    let size_owner = jtext(block,"owner")
     let proc = rex_request(block_args(here,"process"),start)
     let fg = std.json.Cursor.new(proc).field("foreground") ?? return fallback
     if (fg.u64_or("pid",0) ?? 0) != std.os.current_pid().to_u64() { return fallback }
+    let changed = "Rex clients changed · press o to choose again"
+    let choice = apps[0].clone()
+    if confirming {
+        if w.nav_index >= w.nav_choices.len() || !same_apps(w.nav_choices,apps) { return changed }
+        choice = w.nav_choices[w.nav_index].clone()
+    } else if apps.len() > 1 {
+        // The block owner determines terminal size, not who pressed o.
+        for i in 0..apps.len() { if apps[i].id == size_owner { w.nav_index = i } }
+        w.nav_choices = move apps
+        return "Choose a device for ${dest.session} / ${dest.window}"
+    } else {
+        let chosen = std.os.env("REX_CLIENT") ?? ""
+        if size_owner != choice.id || (chosen != "" && chosen != choice.id) { return fallback }
+    }
+    let info = rex_request(["client","inspect",choice.id.clone(),"--json"],start)
+    if !can_select(info,choice) { return "Client unavailable · $fallback" }
     let final_view = rex_request(["session","inspect",p.session.clone(),"--json"],start)
     let .Some(check) = picker_hint(final_view,p) else { return fallback }
-    if !check.focused || !verified_pane(p,start,remote,obs[0].foreground_pid,obs[0].foreground_name) {
+    if !verified_pane(p,start,remote,obs[0].foreground_pid,obs[0].foreground_name) {
         return "Rex pane changed · refresh with r"
     }
     let current = rex_request(["session","inspect",anchor.clone(),"--json"],start)
     let view = std.json.Cursor.new(current)
-    if unique_app(current) != client || jtext(view,"active_window_id") != here.window { return fallback }
+    if !same_apps(apps,attached_apps(current,row.key,here,obs[0])) || jtext(view,"active_window_id") != here.window {
+        return changed
+    }
     let .Some(still_here) = picker_hint(current,here) else { return fallback }
     if !still_here.focused { return fallback }
-    // Session selection targets this client only. Never change shared block focus.
-    let reply = rex_request(["-C",client,"do","session.select","session_id=${p.session}",
-        "window_id=${p.window}","--json"],start)
-    if reply.is_empty() { return fallback }
-    "Requested ${dest.session} · Return via Rex picker / $back"
+    if std.sys.Clock.now() > start + 5000000000 { return "Rex verification timed out · $fallback" }
+    // session.select can succeed with no output. Never retry an uncertain action.
+    let args: Vec<str> = ["-C",choice.id.clone(),"do","session.select","session_id=${p.session}",
+        "window_id=${p.window}","--json"]
+    let out = std.sys.Process.run_status(rex_command(args,"")) ?? return "Rex request failed · $fallback"
+    if out.timed_out { return "Rex timed out · check the device before retrying" }
+    if out.status != (std.sys.Exit.Code {code:0}) {
+        let err = std.text.lower(out.stderr)
+        if err.contains("remote control") && (err.contains("ios") || err.contains("under general")) {
+            return "Rex for iOS refused the switch. Check Settings → General → Remote Control. $fallback"
+        }
+        if err.contains("remote control") || err.contains("permission denied") || err.contains("forbidden") {
+            return "Rex refused · check Remote Control on the device · $fallback"
+        }
+        return "Rex switch failed · $fallback"
+    }
+    let tap = if check.focused { "" } else { " · Tap the intended pane" }
+    "Requested ${check.session} / ${check.window}$tap · Return via Rex picker / $back"
 }
 
 test "navigation requires one live full-ID observation on the current highlight" {
