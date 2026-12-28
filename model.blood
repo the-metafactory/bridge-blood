@@ -14,6 +14,8 @@ pub struct Pane {
 }
 
 pub struct Obs {
+    pub foreground_pid: u64 = 0,
+    pub foreground_name: str = "",
     pub id: str = "",
     pub host: str = "",
     pub source: str = "",
@@ -66,6 +68,8 @@ pub struct Context {
 }
 
 pub struct Workspace {
+    pub recent_key: str = "",
+    pub recent: Vec<str> = [],
     pub now: i64 = 0,
     pub demo: bool = false,
     pub online: bool = true,

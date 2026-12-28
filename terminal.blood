@@ -6,7 +6,7 @@ priv fn refresh(mut w: Workspace, pair: Pair) needs {std.sys.Clock, std.sys.Env,
     replace_data(mut w, data)
 }
 
-priv fn terminal_keys(mut w: Workspace, input: str) -> str needs {std.sys.Fs, std.sys.Env, std.os.Libc} {
+priv fn terminal_keys(mut w: Workspace, input: str) -> str needs {std.sys.Fs, std.sys.Env, std.os.Libc, std.sys.Clock, std.sys.Process} {
     let i: u64 = 0
     while i < input.len() {
         let start = i
@@ -17,7 +17,13 @@ priv fn terminal_keys(mut w: Workspace, input: str) -> str needs {std.sys.Fs, st
         let k = input[start..i].clone()
         if k == "\x03" || k == "\x04" || (k == "q" && w.page != "search") { return "quit" }
         if k == "r" && w.page != "filters" && w.page != "search" { return "refresh" }
+        if k == "o" && w.page == "detail" {
+            w.notice = open_rex(w)
+            continue
+        }
+        let entering = w.page == "list" && (k == "\r" || k == "\n")
         key(mut w, k)
+        if entering && w.page == "detail" && !w.demo { load_recent(mut w) }
         if w.dirty { save_settings(mut w) }
     }
     "draw"

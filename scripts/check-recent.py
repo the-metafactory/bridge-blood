@@ -1,0 +1,100 @@
+"""Use an isolated Blood entry point and fake Rex. No live dashboard or pane access."""
+
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+
+# Exercise the same input handler, rendering and reply functions as the TUI,
+# without invoking the live Ranger or Soma providers.
+PROBE = r'''
+namespace bridge_blood
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc } {
+        let w = workspace(false)
+        replace_data(mut w, rex_readings("Fixture", Pair {}, ""))
+        if w.rows.len() != 1 { return 1 }
+        let _ = terminal_keys(mut w, "\r")
+        let expected = (std.os.env("CASE") ?? "") == "agent"
+        if screen(w, 120, 40, false).contains("fixture-secret") != expected { return 2 }
+        for query in ["status", "selected", "inspect", "sleep"] {
+            let json = reply(w, [query.clone()])
+            if !valid_document(json) || json.contains("fixture-secret") { return 3 }
+        }
+        for flag in ["--all", "--brief"] {
+            if reply(w, ["status", flag.clone()]).contains("fixture-secret") { return 4 }
+        }
+        let _ = terminal_keys(mut w, "ebpb")
+        if w.page != "list" || !w.recent.is_empty() || !w.recent_key.is_empty() { return 5 }
+        0
+    }
+}
+'''
+
+FAKE = r'''
+import json, os, sys
+from pathlib import Path
+a = sys.argv[1:]
+assert a[:3] == ["--autostart=false", "--timeout", "1s"]
+a = a[3:]
+case = os.environ["CASE"]
+host = "11111111-1111-4111-8111-111111111111"
+sid, wid, bid = "session:"+host, "window:"+host, "block:"+host
+pane = dict(host_id=host, block_id=bid, window_id=wid,
+            creator_name="com.superlogical.terminal", placement="placed")
+owner = dict(name="bash" if case == "shell" else "codex", pid=11)
+if a == ["whoami", "--json"]:
+    out = dict(host_id=host, endpoint="unix:///fixture")
+elif a == ["ls", "--json"]:
+    out = dict(sessions=[dict(session_id=sid, label="Trial")])
+elif a == ["block", "ls", "-s", sid, "--json"]:
+    out = dict(blocks=[pane])
+elif a == ["block", "inspect", "-s", sid, "-w", wid, bid, "--json"]:
+    Path("inspected").touch()
+    out = dict(session_id=sid, block=pane)
+elif a[:6] == ["block", "call", "-s", sid, "-b", bid]:
+    if case == "changed" and Path("inspected").exists():
+        owner["pid"] = 12
+    out = {"program_status":dict(records=[dict(owner=owner,state="working",
+        title="Demo",updated_at="2026-01-01T00:00:00Z")]),
+        "process":dict(foreground=owner)}[a[6]]
+elif a[:4] == ["do", "-s", sid, "-e"]:
+    with open("captured", "a") as log:
+        log.write("called\n")
+    assert case == "agent" and Path("inspected").exists()
+    assert a[5:] == ["sid="+sid,"bid="+bid,"pid=11","name=codex","--json"]
+    assert 'read("format"' in a[4] and 'read("process")' in a[4]
+    out = dict(session=sid,block=bid,pid=11,text="fixture-secret")
+else:
+    raise RuntimeError("unexpected command")
+print(json.dumps(out))
+'''
+
+with tempfile.TemporaryDirectory(prefix="bridge-recent-") as scratch:
+    tmp = Path(scratch)
+    for source in ROOT.glob("*.blood"):
+        shutil.copyfile(source, tmp / source.name)
+    (tmp / "main.blood").write_text(PROBE)
+    binary = tmp / "probe"
+    subprocess.run(["blood", "build", "-o", binary],
+                   cwd=tmp, timeout=60, check=True)
+    rex = tmp / "rex"
+    rex.write_text("#!" + sys.executable + "\n" + FAKE)
+    rex.chmod(0o700)
+    for case in ("agent", "changed", "shell", "self"):
+        folder = tmp / case
+        folder.mkdir()
+        env = dict(PATH=scratch, HOME=scratch, CASE=case)
+        if case == "self":
+            env["REX_BLOCK"] = "block:11111111-1111-4111-8111-111111111111"
+        subprocess.run([binary], cwd=folder, env=env, timeout=10, check=True)
+        marker = folder / "captured"
+        assert marker.exists() == (case == "agent")
+        if marker.exists():
+            assert marker.read_text() == "called\n"
+print("PASS · verified agent only, local excerpt, no JSON exposure, back clears it")

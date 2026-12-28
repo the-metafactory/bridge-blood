@@ -17,6 +17,7 @@ pub fn filtering(f: Filters) -> bool {
 
 pub fn replace_data(mut w: Workspace, data: Vec<Reading>) {
     let wanted = highlighted(w)
+    clear_recent(mut w)
     w.data = data.clone()
     w.all = reconcile(data, w.now).filter { r => r.item.state != "idle" }
     update_rows(mut w, wanted, true)
@@ -68,7 +69,7 @@ priv fn update_rows(mut w: Workspace, wanted: str, refresh: bool) {
             break
         }
     }
-    if !w.lost_key.is_empty() && w.page == "detail" { w.page = "list" }
+    if !w.lost_key.is_empty() && (w.page == "detail" || w.page == "evidence") { w.page = "list" }
     if w.page == "list" { w.offset = 0 }
     w.notice = row_notice(w)
 }
@@ -163,7 +164,22 @@ pub fn key(mut w: Workspace, k: str) {
         }
         return
     }
+    if k == "p" && (w.page == "list" || w.page == "detail") {
+        w.pin = if w.pin.is_empty() { highlighted(w) } else { "" }
+        return
+    }
+    if k == "e" && w.page == "detail" {
+        w.page = "evidence"
+        w.offset = 0
+        return
+    }
+    if (k == "\x1b" || k == "b") && w.page == "evidence" {
+        w.page = "detail"
+        w.offset = 0
+        return
+    }
     if k == "\x1b" || k == "b" || k == "s" || k == "c" {
+        clear_recent(mut w)
         w.page = if k == "s" { "sources" } else if k == "c" { "sleep" } else { "list" }
         w.offset = 0
         return
@@ -202,10 +218,6 @@ pub fn key(mut w: Workspace, k: str) {
         update_rows(mut w, wanted, false)
         return
     }
-    if k == "p" {
-        w.pin = if w.pin.is_empty() { highlighted(w) } else { "" }
-        return
-    }
     if w.rows.is_empty() { return }
     if w.selected >= w.rows.len() {
         if up || down {
@@ -218,7 +230,11 @@ pub fn key(mut w: Workspace, k: str) {
     }
     if up && w.selected > 0 { w.selected -= 1 }
     if down && w.selected + 1 < w.rows.len() { w.selected += 1 }
-    if enter { w.page = "detail" }
+    if enter {
+        clear_recent(mut w)
+        w.page = "detail"
+        w.offset = 0
+    }
 }
 
 test "navigation filter cancel and pin" {

@@ -27,6 +27,8 @@ priv fn observe_fields(host:str,p:Pane,status:std.json.Cursor,proc:std.json.Curs
     let name = jtext(fg,"name")
     let pid = fg.u64_or("pid",0) ?? 0
     if pid == 0 || name == "" { return item }
+    item.foreground_pid = pid
+    item.foreground_name = name.clone()
     let parts = jtext(fg,"cwd").split("/")
     if parts.len() > 0 && !parts[parts.len()-1].is_empty() { item.project = clean(parts[parts.len()-1]) }
     item.agent = clean(name)

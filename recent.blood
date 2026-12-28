@@ -1,0 +1,156 @@
+namespace bridge_blood
+
+test "recent detail is local to the highlight and back or refresh clears its text" {
+    let w = workspace(true)
+    key(mut w, "\r")
+    assert w.page == "detail"
+    assert std.text.join(recent_lines(w, w.rows[0], 80), " ").contains("Simulated conversation")
+    key(mut w, "p")
+    assert w.pin == highlighted(w)
+    key(mut w, "e")
+    assert w.page == "evidence"
+    key(mut w, "b")
+    assert w.page == "detail"
+    w.recent_key = highlighted(w)
+    w.recent = ["excerpt-marker"]
+    for command in ["status", "inspect", "selected", "sleep"] {
+        assert !reply(w, [command.clone()]).contains("excerpt-marker")
+    }
+    replace_data(mut w, demo(false))
+    assert w.recent.is_empty() && w.recent_key.is_empty()
+    w.recent = ["excerpt-marker"]
+    key(mut w, "b")
+    assert w.page == "list" && w.recent.is_empty()
+}
+
+test "recent terminal output is bounded, cleaned, and never leaks into other details" {
+    let w = workspace(true)
+    w.demo = false
+    key(mut w, "\r")
+    let raw = "discarded\n"
+    for i in 0..20 { raw.push("line $i\n") }
+    for _ in 0..210 { raw.push("語") }
+    raw.push("\n\x1b[2J\x07marker")
+    w.recent_key = highlighted(w)
+    w.recent = recent_text(raw)
+    assert w.recent.len() == 12 && w.recent[10].len() <= 320
+    let text = std.text.join(recent_lines(w, w.rows[0], 80), " ")
+    assert text.contains("marker") && !text.contains("\x1b") && !text.contains("discarded")
+    assert !std.text.join(recent_lines(w, w.rows[1], 80), " ").contains("marker")
+    key(mut w, "s")
+    assert w.recent.is_empty()
+}
+
+priv fn clear_recent(mut w: Workspace) {
+    w.recent_key = ""
+    w.recent = []
+}
+
+priv fn recent_text(raw: str) -> Vec<str> {
+    if raw.len() > 4096 { return [] }
+    let lines: Vec<str> = []
+    for line in raw.lines() {
+        let text = clean(line)
+        if text.is_empty() { continue }
+        if text.len() > 320 { let part = text[0..text.floor_char_boundary(317)].clone(); lines.push("$part…") }
+        else { lines.push(move text) }
+    }
+    if lines.len() > 12 { return lines.slice(lines.len() - 12, lines.len()) }
+    lines
+}
+
+// The format method offers a prefix or a full plain-text result. Keep the
+// result inside the scoped script and return only its UTF-8-safe suffix.
+// Never fetch a blob or retry a failed/oversized capture.
+priv fn recent_args(p: Pane, pid: u64, name: str) -> Vec<str> {
+    let script = r#"
+local sid,bid=rex.args.sid,rex.args.bid
+if rex.session_id~=sid then return {} end
+local function read(method,args)
+    return rex.call("block.method",{session_id=sid,block_id=bid,method=method,args=args})
+end
+local function same_agent()
+    local proc=read("process")
+    local fg=proc and proc.foreground
+    return fg and fg.pid==rex.args.pid and fg.name==rex.args.name
+        and (fg.name=="codex" or fg.name=="claude")
+end
+if not same_agent() then return {} end
+local data=read("format",{format="text",trim=true})
+if not data or data.id or type(data.content)~="string" or not same_agent() then return {} end
+local text=data.content:sub(-4096)
+while #text>0 and text:byte(1)>=128 and text:byte(1)<192 do text=text:sub(2) end
+return {session=sid,block=bid,pid=rex.args.pid,text=text}
+"#
+    ["do", "-s", p.session.clone(), "-e", move script, "sid=${p.session}", "bid=${p.block}",
+        "pid=$pid", "name=$name", "--json"]
+}
+
+priv fn load_recent(mut w: Workspace) needs {std.sys.Process, std.sys.Env, std.sys.Clock} {
+    clear_recent(mut w)
+    if w.page != "detail" { return }
+    let .Some(p) = unique_pane(w) else { return }
+    if p.block == (std.os.env("REX_BLOCK") ?? "") { return }
+    let pid: u64 = 0
+    let name = ""
+    for o in w.rows[w.selected].observations {
+        if o.source == "rex" {
+            pid = o.foreground_pid
+            name = o.foreground_name.clone()
+        }
+    }
+    if pid == 0 || (name != "codex" && name != "claude") { return }
+    let start = std.sys.Clock.now()
+    let .Some(remote) = pane_route(p, start) else { return }
+    if !verified_pane(p, start, remote, pid, name) { return }
+    let response = rex_request(recent_args(p, pid, name), start, remote)
+    let obj = std.json.Cursor.new(response)
+    if jtext(obj, "session") != p.session || jtext(obj, "block") != p.block ||
+        (obj.u64_or("pid", 0) ?? 0) != pid { return }
+    w.recent_key = highlighted(w)
+    w.recent = recent_text(jtext(obj, "text"))
+}
+
+pub fn recent_lines(w: Workspace, row: Work, width: u64) -> Vec<str> {
+    let lines: Vec<str> = []
+    if w.page != "detail" || row.key != highlighted(w) || row.item.cached { return lines }
+    if w.demo {
+        let pane = for o in row.observations {
+            if o.source == "rex" && !o.cached && !o.pane.block.is_empty() { break o.pane.block.clone() }
+        } else { "" }
+        let answer = match pane {
+            "release" => "I can publish once you approve.",
+            "index" => "I reduced the batch size for this attempt.",
+            "notes" => "I am checking the last two layouts.",
+            "glossary" => "I saved the approved wording.",
+            "draft" => "I made two layouts for you to compare.",
+            "audit" => "I am tracing the shortcut conflicts.",
+            "photos" => "I will wait for the photographer’s reply.",
+            _ => { return lines },
+        }
+        lines.push("Simulated conversation")
+        let question = if pane == "release" { "Is the guide ready to publish?" } else { "How is this going?" }
+        detail_wrap(mut lines, "You · $question", width)
+        detail_wrap(mut lines, "Agent · $answer", width)
+    } else {
+        lines.push("Terminal excerpt")
+        if w.recent_key == row.key && !w.recent.is_empty() {
+            for text in w.recent { detail_wrap(mut lines, "│ $text", width) }
+        } else { detail_wrap(mut lines, "No verified excerpt available.", width) }
+    }
+    lines
+}
+
+test "closed and disconnected demo panes do not fabricate conversations" {
+    let w = workspace(true)
+    key(mut w, "j")
+    key(mut w, "j")
+    key(mut w, "\r")
+    assert recent_lines(w, w.rows[w.selected], 60).is_empty()
+    key(mut w, "b")
+    key(mut w, "k")
+    key(mut w, "\r")
+    assert !recent_lines(w, w.rows[w.selected], 60).is_empty()
+    key(mut w, "d")
+    assert recent_lines(w, w.rows[w.selected], 60).is_empty()
+}
