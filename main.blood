@@ -27,7 +27,7 @@ pub fn main() -> u8 {
         }
         for arg in args {
             if arg != "--once" && arg != "--demo" && arg != "start" && arg != "demo" {
-                std.sys.Stdio.eprintln("Usage: bridge [start|demo|--demo] [--once] | drain --preview <map-key> | launch | defer <objective-id> | deferrals [--json] | suggest --demo [--brief] [--json] | propose --demo <id> [--json] | handoff --demo [reconnect|expired|incomplete|recovered] [--json] | sleep [--once] [--demo] | status [--brief|--all] | selected | inspect [key] [--json]")
+                std.sys.Stdio.eprintln("Usage: bridge [start|demo|--demo] [--once] | drain (--preview|--apply|--off) <map-key> | launch | defer <objective-id> | deferrals [--json] | suggest --demo [--brief] [--json] | propose --demo <id> [--json] | handoff --demo [reconnect|expired|incomplete|recovered] [--json] | sleep [--once] [--demo] | status [--brief|--all] | selected | inspect [key] [--json]")
                 return if arg == "--help" { 0 } else { 2 }
             }
         }

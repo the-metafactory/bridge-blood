@@ -35,11 +35,23 @@ A noninteractive invocation also prints one snapshot. Keep snapshots and query r
 
 Missing sources limit coverage. Counts describe observed rows, and multiple rows may refer to the same task. Only an explicit work identity links observations across sources. By default, live mode reads one machine.
 
-## Preview a Ranger drain
+## Drain or reopen one local Ranger map
 
-Run `./bridge_blood drain --preview 'owner/repo#42'` with the exact map key from the local Ranger dashboard. The command reads the current drain gate and sends no commands. A drain on a headless map would block new claims there. Existing workers, queued resumes, sweeps and merges could continue.
+Use the exact headless map key shown by the local Ranger dashboard. Replace the example key below. Preview is read-only.
 
-A visual drain would affect the entire lane, so Bridge refuses a single-map preview for visual work. It also refuses missing, duplicate, inactive or unverified maps. Exit status 0 means the preview found an open or already drained headless map. Status 1 means it could not provide that preview. Status 2 means invalid usage or demo mode.
+```sh
+./bridge_blood drain --preview 'owner/repo#42'
+./bridge_blood drain --apply 'owner/repo#42'
+./bridge_blood drain --off 'owner/repo#42'
+```
+
+For **--apply**, type `drain` within 60 seconds to block new claims. Running workers, queued resumes, sweeps and merges can continue. For **--off**, type `undrain` to reopen the gate. New work can start immediately. Press Enter to cancel. Bridge skips a change if the gate already matches. Visual maps share one lane, so Bridge refuses to drain them individually.
+
+Run these commands yourself in an interactive terminal. The dashboard on port 7311 must serve the same local Ranger installation as `~/.local/bin/ranger` and `~/.config/ranger/ranger.yaml`. An alternate `RANGER_CONFIG` is refused. Bridge rechecks the config and map gate after confirmation and sends one command. It checks the previous and requested states in Ranger’s receipt and reads the dashboard again. Those checks cannot prevent another operator from changing the gate concurrently.
+
+Exit status 0 means a verified change, a matching gate or a valid preview. Status 2 means invalid usage, demo mode or a missing terminal for confirmation. Status 1 includes cancellation, unavailable evidence and uncertain outcomes. **An unconfirmed request may have taken effect.** Check the gate before acting again. Bridge never retries a change automatically.
+
+Run `python3 scripts/check-drain.py` for an isolated terminal walkthrough. Add `--ranger ../ranger` to exercise the real Ranger CLI from a checkout with Bun dependencies against a temporary SQLite journal. Both versions substitute a test dashboard.
 
 ## Check laptop sleep impact
 
