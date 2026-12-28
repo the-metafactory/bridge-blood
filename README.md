@@ -33,7 +33,11 @@ A noninteractive invocation also prints one snapshot. Keep snapshots and query r
 
 Missing sources limit coverage. Counts describe observed rows, and multiple rows may refer to the same task. Only an explicit work identity links observations across sources. Live mode reads one machine. The two-host demo simulates connectivity.
 
-## Experimental display differences
+## Read the Command centre
+
+The header counts visible rows. **Working** means a source reports active work. **Finished** means a Rex turn ended. Check the evidence before treating an ended turn as a completed task or a request for review.
+
+The default list hides finished Rex turns whose evidence is at least 72 hours old. Fresh activity or an explicit request from the session brings it back on refresh. Otherwise use **t** or search to find an older turn. The toggle hint gives the matching count. A missing or invalid timestamp leaves the row visible. A search or filter reveals matching older turns and Soma metadata. **x** returns to the compact view.
 
 The single-host list shows evidence age where space permits. With multiple hosts the same column shows the host name. Search and the status filter recognize the displayed labels.
 
@@ -43,7 +47,11 @@ The single-host list shows evidence age where space permits. With multiple hosts
 | Merge wait | Ranger reports a pending merge with unknown ownership. | `limited` |
 | Notice | Ranger lists an unresolved card whose owner is unconfirmed. | `limited` |
 
-The JSON workload counts keep the underlying states. A higher review count in JSON can include turns marked **Finished** in the terminal.
+The JSON workload counts keep the underlying states. A Rex summary with `turnFinished: true` contributes to `review` in JSON. For a review count comparable to the header, count visible `review` rows without that flag.
+
+### When a row disappears
+
+If a refresh removes the highlighted row, Bridge shows its previous title and leaves the cursor unset. The same key can restore the highlight if it returns. Press **↓** or **j** to select near the old position, or **↑** or **k** to move up. A pin remains independent of the cursor. Moving the cursor never replaces a missing pin. Press **p** to release it.
 
 ## Keyboard
 
@@ -58,7 +66,8 @@ The JSON workload counts keep the underlying states. A higher review count in JS
 | ← → or h l | Cycle choices in the filter editor. Move vertically to change fields. Press Enter to apply |
 | / | Search metadata. Enter keeps the search, Ctrl-U clears the text, Esc cancels |
 | m | Show or hide unlinked Soma session metadata. A new search or filter reveals matching metadata |
-| x | Clear search and filters, then collapse metadata |
+| t | Show or hide finished Rex turns at least 72 hours old |
+| x | Clear search and filters, then hide older finished turns and Soma metadata |
 | d | Simulate Laptop disconnect or reconnect in the demo |
 | q | Quit outside text entry |
 
@@ -88,7 +97,7 @@ Run these commands from the paired environment. Each returns JSON from the inter
 
 | Command | Scope |
 | --- | --- |
-| `./bridge_blood status --brief` | Unfiltered workload, state and source counts, separate session metadata counts and attention |
+| `./bridge_blood status --brief` | Unfiltered workload including older finished turns, state and source counts, separate session metadata counts and attention |
 | `./bridge_blood status` | Current visible rows |
 | `./bridge_blood status --all` | Every non-idle row, including session metadata |
 | `./bridge_blood selected` | The pin if set, otherwise the highlighted row |
@@ -104,6 +113,12 @@ For manual pairing, set the same fresh UUID v4 in `BRIDGE_INSTANCE` in two shell
 - The same-user query socket and optional launch receipt use a private `/tmp/bridge-blood-<uuid>/` directory. Demo and live use distinct sockets.
 - Bridge reads metadata and never sends input to workers, reads transcripts or dispatches retries. The paired agent retains its own permissions. Target and timeout policies are standalone tested rules.
 - For an additional terminal walkthrough, run `python3 scripts/check-terminal.py` after building. This opens temporary pseudoterminals and exercises both simulated and live local readings with temporary filter storage.
+
+For selection recovery and the older-turn toggle, run `python3 scripts/check-refresh.py` after building. This walkthrough uses synthetic Rex and Soma data. The dashboard reader may still read local Ranger metadata.
+
+## Future handoffs
+
+P3 will require a verified assignment before directing work to a named agent. If more than one target fits, Ivy will ask which one to use. The current workspace has no handoff command.
 
 ## Optional demo parity check
 
