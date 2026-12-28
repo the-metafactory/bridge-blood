@@ -1,6 +1,6 @@
 # Bridge in Blood
 
-A native terminal workspace for seeing which agent sessions need a decision, what is ready for review and where the evidence came from. This is an experimental sibling of [the-metafactory/bridge at 65a0705](https://github.com/the-metafactory/bridge/tree/65a0705). The executable runs without Bun or Node.
+A native terminal workspace for seeing which agent sessions need a decision, what is ready for review and where the evidence came from. This is an experimental sibling of [the-metafactory/bridge](https://github.com/the-metafactory/bridge), based on local revision `65a0705`. The executable runs without Bun or Node.
 
 ## Try a simulated workspace
 
@@ -32,6 +32,18 @@ A noninteractive invocation also prints one snapshot. Keep snapshots and query r
 - **Soma** reads `$SOMA_HOME/memory/STATE/work.json`, defaulting to `~/.soma/memory/STATE/work.json`. An ended session alone proves no task outcome.
 
 Missing sources limit coverage. Counts describe observed rows, and multiple rows may refer to the same task. Only an explicit work identity links observations across sources. Live mode reads one machine. The two-host demo simulates connectivity.
+
+## Experimental display differences
+
+The single-host list shows evidence age where space permits. With multiple hosts the same column shows the host name. Search and the status filter recognize the displayed labels.
+
+| Display | Meaning | JSON state |
+| --- | --- | --- |
+| Finished | Rex reported a finished turn. The header counts these separately from reviews. | `review` |
+| Merge wait | Ranger reports a pending merge with unknown ownership. | `limited` |
+| Notice | Ranger lists an unresolved card whose owner is unconfirmed. | `limited` |
+
+The JSON workload counts keep the underlying states. A higher review count in JSON can include turns marked **Finished** in the terminal.
 
 ## Keyboard
 

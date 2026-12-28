@@ -53,7 +53,7 @@ pub fn clean(s: str) -> str {
 }
 
 priv fn facet(row: Work, field: str) -> Vec<str> {
-    if field == "status" { return [if row.item.cached { "Cached" } else { label(row.item.state) }] }
+    if field == "status" { return [display_tag(row.item)] }
     let result: Vec<str> = []
     for o in row.observations {
         result.push(match field {
@@ -70,7 +70,7 @@ pub fn matches(row: Work, filters: Filters) -> bool {
         if !f.is_empty() && !facet(row, field).contains(f) { return false }
     }
     let q = std.text.lower(clean(filters.query))
-    if q.is_empty() || std.text.lower(label(row.item.state)).contains(q) || (row.item.cached && "cached".contains(q)) { return true }
+    if q.is_empty() || std.text.lower(label(row.item.state)).contains(q) || std.text.lower(display_tag(row.item)).contains(q) { return true }
     for o in row.observations {
         let values: Vec<str> = [o.title.clone(), o.project.clone(), o.source.clone(), o.agent.clone(),
             o.host.clone(), o.detail.clone(), label(o.state), o.updated_at.clone(), o.attempt_id.clone(),
@@ -104,4 +104,22 @@ pub fn context_counts(rows: Vec<Work>) -> Context {
 test "clean and search" {
     assert clean(" a\n\t b ") == "a b"
     assert matches(reconcile(demo(true), 0)[0], Filters { query: "TWELVE" })
+}
+
+test "status facets and search follow visible tags without rewriting wire states" {
+    let w = workspace(false)
+    replace_data(mut w, [Reading { items: [
+        Obs { source: "rex", state: "review", detail: "Turn finished" },
+        Obs { source: "ranger", state: "limited", detail: "awaiting-merge · ownership unknown" },
+        Obs { source: "ranger", id: "parked", state: "limited", notice_status: "parked" },
+    ] }])
+    for tag in ["Finished", "Merge wait", "Notice"] {
+        let rows = w.all.filter { row => matches(row, Filters { status: tag.clone() }) }
+        assert rows.len() == 1
+        assert matches(rows[0], Filters { query: std.text.lower(tag) })
+        let original = if tag == "Finished" { "review" } else { "limited" }
+        assert !matches(rows[0], Filters { status: label(original) })
+        let inspected = std.json.Value.parse(reply(w, ["inspect", rows[0].key.clone()]))?
+        assert inspected.get("item")?.get("state")?.as_str() == .Some(original)
+    }
 }
