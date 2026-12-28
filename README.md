@@ -131,8 +131,20 @@ For selection recovery and the older-turn toggle, run `python3 scripts/check-ref
 - **Q59 · Starting interactive coding.** When both machines are eligible, Bridge will default to the Mini and attach the operator through Rex.
 - **Q60 · Coding while the Mini is offline.** Ivy will offer the local laptop if it is eligible and wait for operator approval before starting the interactive session there.
 - **Q61 · Testing a laptop-only device.** If an authorized unattended test requires a device available only on the laptop, Bridge will start it automatically on the eligible laptop and warn that sleep can interrupt the test.
+- **Q62 · “Can I close the laptop?”** Ivy will lead with what could stop, what will continue and what remains unknown. Bridge will leave sleep settings unchanged.
+- **Q63 · Resuming after sleep.** A disconnect alone leaves the outcome unknown. If fresh evidence after wake confirms that the device test stopped without a result, Ivy will report the interruption and ask before starting a new attempt, even with the same device, revision and valid permissions.
 
 All placement rules preserve explicit host choices and existing ownership.
+
+### Synthetic walkthrough
+
+The laptop runs a USB camera test. Its Rex client also displays a build and a documentation preview running on the Mini.
+
+| Moment | What Ivy would report |
+| --- | --- |
+| Before sleep | Sleep could interrupt the camera test. The build and preview will continue on the Mini. I can’t tell whether the test will finish before sleep. |
+| Disconnected | The Mini still reports both jobs running. The laptop last reported the test in progress. Its current state is unknown. |
+| Reconnected | The laptop confirms the test stopped without a result. Both Mini jobs are still running. Shall I start a fresh camera test? |
 
 ## Optional demo parity check
 
