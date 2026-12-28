@@ -202,7 +202,15 @@ pub fn live(pair:Pair) -> Vec<Reading> needs {std.sys.Fs,std.sys.Env,std.sys.Pro
     let host = if name == "" { "Local" } else { name.split(".")[0].clone() }
     let dashboard = run_capture("/usr/bin/curl",["-q","--noproxy","*","--max-time","0.5","--max-filesize","4194304","--silent","--fail","--write-out","%{http_code}","http://127.0.0.1:7311/api/state"],1000000000)
     let ranger = if !dashboard.ends_with("200") || dashboard.len() > 4194307 { unavailable(host,"ranger") } else { ranger_snapshot(host,dashboard[0..dashboard.len()-3],now_ms()) }
-    [read_rex(host,pair), move ranger, read_soma(host)]
+    let label = std.os.env("BRIDGE_LAPTOP_REX") ?? ""
+    let mini = label != "" || (std.os.env("BRIDGE_LOCAL_ROLE") ?? "") == "mini"
+    let rex = rex_readings(host,pair,label)
+    let local = rex[0].clone()
+    let soma = read_soma(host)
+    if mini { local.execution_role = "mini"; ranger.execution_role = "mini"; soma.execution_role = "mini" }
+    let result:Vec<Reading> = [move local, move ranger, move soma]
+    if rex.len() == 2 { result.push(rex[1].clone()) }
+    result
 }
 
 test "Ranger versioned merge requires matching subject and session" {

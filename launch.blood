@@ -44,7 +44,7 @@ pub fn read_pair() -> Pair needs {std.os.Libc,std.sys.Fs,std.sys.Env,std.sys.Clo
 }
 
 priv struct LaunchPlan {
-    cwd:str, instance:str, label:str, agent:str, program:str, guide:str, simulated:bool
+    cwd:str, instance:str, label:str, agent:str, program:str, guide:str, simulated:bool, laptop:str = "", local_role:str = ""
 }
 
 priv fn command_args(plan:LaunchPlan,session:str,anchor:str) -> Vec<str> {
@@ -56,7 +56,11 @@ priv fn command_args(plan:LaunchPlan,session:str,anchor:str) -> Vec<str> {
         "BRIDGE_INSTANCE=${plan.instance}","BRIDGE_DEMO=$mode"]
     for flag in flags { args.push(flag.clone()) }
     if left {
-        if !plan.simulated { args.push("BRIDGE_EXPECT_PAIR=1") }
+        if !plan.simulated {
+            args.push("BRIDGE_EXPECT_PAIR=1")
+            args.push("BRIDGE_LAPTOP_REX=${plan.laptop}")
+            args.push("BRIDGE_LOCAL_ROLE=${plan.local_role}")
+        }
         args.push("${plan.cwd}/bridge_blood")
         args.push(if plan.simulated { "demo" } else { "start" })
     } else {
@@ -88,7 +92,7 @@ priv fn created_id(c:std.json.Cursor,first:bool) -> str {
     block.as_str() ?? ""
 }
 
-pub fn launch(args:Vec<str>) -> u8 needs {std.sys.Stdio,std.sys.Process,std.sys.Fs,std.sys.Clock,std.os.Libc} {
+pub fn launch(args:Vec<str>) -> u8 needs {std.sys.Stdio,std.sys.Process,std.sys.Fs,std.sys.Clock,std.sys.Env,std.os.Libc} {
     let demo_mode = false
     let dry = false
     let agent = ""
@@ -108,6 +112,12 @@ pub fn launch(args:Vec<str>) -> u8 needs {std.sys.Stdio,std.sys.Process,std.sys.
         }
     }
     if agent == "" { agent = "codex" }
+    let laptop = std.os.env("BRIDGE_LAPTOP_REX") ?? ""
+    if !demo_mode && laptop != "" && !valid_rex_label(laptop) {
+        std.sys.Stdio.eprintln("BRIDGE_LAPTOP_REX must name one registered Rex host label.")
+        return 2
+    }
+    let role = if (std.os.env("BRIDGE_LOCAL_ROLE") ?? "") == "mini" { "mini" } else { "" }
     let cwd = run_capture("/bin/pwd",["-P"],1000000000).trim()
     let instance = run_capture("/usr/bin/uuidgen",[],1000000000).trim()
     let program = if dry {agent.clone()} else {run_capture("/usr/bin/which",[agent.clone()],1000000000).trim()}
@@ -118,7 +128,7 @@ pub fn launch(args:Vec<str>) -> u8 needs {std.sys.Stdio,std.sys.Process,std.sys.
         return 1
     }
     let plan = LaunchPlan {cwd:move cwd,instance:instance.clone(),label:"bridge-${instance[0..8]}",agent:agent.clone(),
-        program:move program,guide:move guide,simulated:demo_mode}
+        program:move program,guide:move guide,simulated:demo_mode,laptop:move laptop,local_role:move role}
     let create = command_args(plan,"","")
     if dry {
         let split = command_args(plan,"<session>","<anchor>")
