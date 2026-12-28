@@ -34,6 +34,16 @@ local function pending_questions(text)
     local count = lines[last]:match("^new task%? /clear to save ([%d.]+)[km]? tokens$")
     if count and (count:match("^%d+$") or count:match("^%d+%.%d+$")) then last = last-1 end
   end
+  -- Restoration entries count as chrome only directly above the complete
+  -- idle-compaction notice at the Claude prompt. Stop at any other output.
+  local idle = '∷ compacted while idle, before the prompt cache expired · turn off with "idlecompaction": false in settings.json'
+  if last > 0 and last == prompt-2 and input:match("^❯") and lines[last] == idle then
+    last = last-1
+    while last > 0 and (lines[last]:match("^⎿ referenced file .+$")
+        or lines[last]:match("^⎿ skills restored %(.+%)$")) do
+      last = last-1
+    end
+  end
   local fence = false
   for i=1,last do
     local s = lines[i]
@@ -80,7 +90,9 @@ local function pending_questions(text)
       end
       if (heading or numbered) and direct then
         wrapped, explain = true, false
-      elseif explain and not numbered and indent[i] > indent[i-1] and s:match("^[a-z]") and not s:match("^answer") then
+      elseif explain and not numbered and indent[i] > indent[i-1] and s:match("^[a-z]")
+          and not (s:match("^answer") or s:match("^yes%f[%A]") or s:match("^no%f[%A]")
+            or s:match("^updated%f[%A]") or s:match("^done%f[%A]")) then
         explain = false
       elseif numbered or not wrapped then
         found, wrapped = false, false
@@ -88,7 +100,7 @@ local function pending_questions(text)
       if wrapped and s:find("?",1,true) then
         local answer = s:match("%? *(.*)$")
         if answer:match("^yes%f[%A]") or answer:match("^no%f[%A]") or answer:match("^answer") then return false end
-        found, wrapped, explain = true, false, #answer > 0 and #s >= 48
+        found, wrapped, explain = true, false, #answer > 0 and #s >= 48 and not answer:match("[.?!]$")
       end
     end
   end

@@ -13,7 +13,18 @@ DIRECT = "Shall I file an issue for the failed check with this evidence, so that
 BAR = "─" * 194
 HINT = " " * 152 + "new task? /clear to save 119.2k tokens"
 PROMPT = f"{BAR}\n❯\u00a0yes, file it\n{BAR}\n  ○ status\n  ⏵⏵ auto mode on"
+UPDATE = "Q30: Should I update those items? I recommend yes. This keeps the notes current."
+RESTORED = "\n".join([f"  ⎿ \u00a0Referenced file some/path{i}" for i in range(4)] +
+                     ["  ⎿ \u00a0Skills restored (planning)"])
+COMPACTED = ('∷ Compacted while idle, before the prompt cache expired ·\u00a0turn off with '
+             '"idleCompaction": false in settings.json')
+IDLE = f"{RESTORED}\n\n{COMPACTED}\n\n"
+UPDATE_PROMPT = PROMPT.replace("file it", "update them")
 YES = [
+    f"⏺ {UPDATE}\n{IDLE}{UPDATE_PROMPT}",
+    f"⏺ Done.\n  {UPDATE}\n{COMPACTED}\n{BAR}\n❯\n{BAR}",
+    f"⏺ {DIRECT}\n{IDLE}{PROMPT}",
+
     f"⏺ Should I ship? Waiting would help.\nQuestions for you\n{ASK}\n{PROMPT}",
     f"⏺ Should I ship? Waiting would help.\n{ASK}\n{PROMPT}",
     f"⏺ Should I worry? No.\n{DIRECT}\n{PROMPT}",
@@ -40,6 +51,22 @@ YES = [
     f"⏺ Example:\n```md\n{ASK}\n```\n⏺ Questions for you\n{ASK}\n❯",
 ]
 NO = [
+    f"⏺ {UPDATE.rstrip('.')}\n  No, do not update them.\n{IDLE}{UPDATE_PROMPT}",
+    f"⏺ {UPDATE.rstrip('.')}\n  Updated.\n{IDLE}{UPDATE_PROMPT}",
+
+    f"⏺ Done.\n{IDLE}{BAR}\n❯\u00a0{UPDATE}\n{BAR}",
+    f"⏺ {UPDATE}\n❯ yes, update them\n{IDLE}{UPDATE_PROMPT}",
+    f"⏺ {UPDATE}\n❯ yes, update them\n⏺ Updated.\n{IDLE}{UPDATE_PROMPT}",
+    f"⏺ {UPDATE}\n  Yes, update them.\n{IDLE}{UPDATE_PROMPT}",
+    f"⏺ {UPDATE}\n  Updated.\n{IDLE}{UPDATE_PROMPT}",
+    f"⏺ {UPDATE}\n{RESTORED}\nAnswer: yes.\n{COMPACTED}\n{UPDATE_PROMPT}",
+    f"⏺ {UPDATE}\n{RESTORED}\n  ⎿ Updated notes\n{COMPACTED}\n{UPDATE_PROMPT}",
+    f"⏺ {UPDATE}\n{COMPACTED}\nDone.\n{UPDATE_PROMPT}",
+    f"⏺ {UPDATE}\n{COMPACTED} — updated.\n{UPDATE_PROMPT}",
+    f"⏺ {UPDATE}\n{RESTORED}\n{UPDATE_PROMPT}",
+    f"⏺ {UPDATE}\n{IDLE}❯",
+    f"⏺ {UPDATE}\n{IDLE}{BAR}\n›\n{BAR}",
+
     f"⏺ Nothing new here.\n{HINT}\n{PROMPT}",
     f"⏺ {DIRECT}\nnew task? /clear to save 12k tokens next\n{PROMPT}",
     f"⏺ {DIRECT}\n{HINT}\n❯",
