@@ -161,9 +161,41 @@ pub fn simulate_suggestions() -> Vec<ProjectSuggestion> {
     recommend(sample_leads())
 }
 
+@derive(Copy)
+priv enum ChangeKind { BlockerCleared, DeadlineChanged, Other }
+
+priv struct ObjectiveChange {
+    id: str,
+    at_ms: u64,
+    kind: ChangeKind,
+    verified: bool,
+}
+
+// The caller supplies the latest dismissal per objective and independent
+// evidence of changes. This simulation neither stores data nor schedules alerts.
+priv struct Snoozes {
+    now_ms: u64,
+    not_now: Map<str, u64> = Map.new<str, u64>(),
+    changes: Vec<ObjectiveChange> = [],
+}
+
+priv fn snoozed(policy: Snoozes, id: str) -> bool {
+    let .Some(since) = policy.not_now.get_cloned(id) else { return false }
+    if policy.now_ms >= since && policy.now_ms - since >= 604800000 { return false }
+    for change in policy.changes {
+        if change.id != id || !change.verified || change.at_ms <= since || change.at_ms > policy.now_ms { continue }
+        if change.kind is .BlockerCleared | .DeadlineChanged { return false }
+    }
+    true
+}
+
 priv fn brief_leads(trigger: str, leads: Vec<Lead>) -> Vec<ProjectSuggestion> {
+    brief_at(trigger, leads, Snoozes { now_ms: 0 })
+}
+
+priv fn brief_at(trigger: str, leads: Vec<Lead>, policy: Snoozes) -> Vec<ProjectSuggestion> {
     if trigger != "request" && trigger != "briefing" { return [] }
-    let rows = recommend(leads)
+    let rows = recommend(leads.filter { lead => !snoozed(policy, lead.id) })
     let brief: Vec<ProjectSuggestion> = []
     // The ranked list puts existing objectives first. Reserve the last
     // place only if a new idea actually exists, including exploratory leads.
@@ -181,6 +213,29 @@ priv fn brief_leads(trigger: str, leads: Vec<Lead>) -> Vec<ProjectSuggestion> {
 
 pub fn suggestion_brief(trigger: str) -> Vec<ProjectSuggestion> {
     brief_leads(trigger, sample_leads())
+}
+
+priv struct SetupRecheck {
+    outcome: str,
+    reason: str,
+    reuse: str = "",
+    requires_approval: bool = true,
+}
+
+// The caller supplies fresh exact matches for the proposed repository.
+// Unknown lookup results are distinct from a confirmed empty set.
+priv fn recheck_repo(proposal: ProjectSuggestion, matches: Option<Vec<str>>) -> SetupRecheck {
+    let unchanged = SetupRecheck { outcome: "unchanged", reason: "No change to the proposal." }
+    if !proposal.repo { return unchanged }
+    let .Some(ids) = matches else {
+        return SetupRecheck { outcome: "hold", reason: "Repository availability is unknown." }
+    }
+    if ids.is_empty() { return unchanged }
+    if ids.len() != 1 || ids[0].trim().is_empty() {
+        return SetupRecheck { outcome: "hold", reason: "Confirm the matching repository." }
+    }
+    SetupRecheck { outcome: "revise", reuse: ids[0].clone(),
+        reason: "A matching repository now exists. Propose reuse and ask for revised approval." }
 }
 
 test "suggestions prefer linked projects, scope new work and keep themes exploratory" {
@@ -278,4 +333,53 @@ test "suggestion briefing caps existing work and ignores incomplete or speculati
         Lead { id: "", ..issue.clone() }, Lead { id: "0", reference: "", ..issue.clone() }, issue,
     ])
     assert rows.len() == 3 && rows[0].id == "a" && rows[1].id == "b" && rows[2].id == "c"
+}
+
+test "snooze hides an objective before ranking for exactly seven days and leaves browsing intact" {
+    let policy = Snoozes { now_ms: 100 }
+    policy.not_now.insert("grove-preview", 100)
+    let leads = sample_leads()
+    let first = brief_at("request", leads, policy)
+    assert first.len() == 2 && first[1].id == "orbit-notes"
+    policy.now_ms = 604800099
+    assert brief_at("briefing", leads, policy) == first
+    assert simulate_suggestions()[1].id == "grove-preview"
+    policy.now_ms += 1
+    assert brief_at("briefing", leads, policy)[1].id == "grove-preview"
+    assert brief_at("timer", leads, policy).is_empty()
+}
+
+test "snooze releases only on subsequent verified blocker clearance or a deadline change for that objective" {
+    let policy = Snoozes { now_ms: 200 }
+    policy.not_now.insert("atlas-accessibility", 100)
+    let leads = sample_leads()
+    let clear = ObjectiveChange { id: "atlas-accessibility", at_ms: 150, verified: true, kind: .BlockerCleared }
+    policy.changes = [
+        ObjectiveChange { id: "atlas", ..clear.clone() },
+        ObjectiveChange { verified: false, ..clear.clone() },
+        ObjectiveChange { kind: .Other, ..clear.clone() },
+        ObjectiveChange { at_ms: 100, ..clear.clone() },
+        ObjectiveChange { at_ms: 201, ..clear.clone() },
+    ]
+    assert brief_at("request", leads, policy).len() == 1
+    policy.changes.push(clear.clone())
+    assert brief_at("briefing", leads, policy)[0].id == "atlas-accessibility"
+    policy.changes = [ObjectiveChange { kind: .DeadlineChanged, ..clear }]
+    assert brief_at("briefing", leads, policy)[0].id == "atlas-accessibility"
+    assert brief_at("refresh", leads, policy).is_empty()
+    policy.not_now.insert("atlas-accessibility", 175)
+    assert brief_at("request", leads, policy).len() == 1
+}
+
+test "delayed setup proposes reuse with revised approval and never selects an uncertain match" {
+    let proposal = simulate_suggestions()[1].clone()
+    let revision = recheck_repo(proposal, .Some(["grove/repository-42"]))
+    assert revision.outcome == "revise" && revision.reuse == "grove/repository-42"
+    assert revision.reason.contains("now exists") && revision.requires_approval
+    assert recheck_repo(proposal, .None).outcome == "hold"
+    assert recheck_repo(proposal, .Some([" "])).outcome == "hold"
+    assert recheck_repo(proposal, .Some(["a", "b"])).outcome == "hold"
+    let unchanged = recheck_repo(proposal, .Some([]))
+    assert unchanged.outcome == "unchanged" && unchanged.reuse.is_empty()
+    assert recheck_repo(simulate_suggestions()[0], .Some(["unrelated"])).reuse.is_empty()
 }
