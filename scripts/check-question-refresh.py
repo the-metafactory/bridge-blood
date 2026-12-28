@@ -36,6 +36,18 @@ int main(int argc, char **argv) {
         puts("⏺ Completed.\nQuestions for you\n"
              "- Q28: Should I start fixture-secret?\n- Q29: Should I do more?\n"
              "────────────────────\n❯ Suggested text\n────────────────────");
+    } else if (!strcmp(argv[1], "compacted") || !strcmp(argv[1], "restored-only")) {
+        if (!strcmp(argv[1], "compacted"))
+            puts("⏺ Q30: Should I update those items? I recommend yes. The dates changed.");
+        else
+            puts("⏺ The schedule is current.");
+        puts("⎿  Referenced file fixture-secret/plan.md\n"
+             "⎿  Referenced file fixture-secret/notes.md\n"
+             "⎿  Referenced file fixture-secret/examples.md\n"
+             "⎿  Referenced file fixture-secret/changes.md\n"
+             "⎿  Skills restored (fixture)\n\n"
+             "∷ Compacted while idle, before the prompt cache expired · turn off with \"idleCompaction\": false in settings.json\n\n"
+             "────────────────────\n❯ yes, update them\n────────────────────\n? for shortcuts");
     } else {
         puts("⏺ Teammate report: fixture-secret checks passed…");
         if (!strcmp(argv[1], "standalone"))
@@ -59,7 +71,7 @@ if "-S" in a:
 assert not any('format' in arg or 'capture' in arg for arg in a)
 res = subprocess.run([os.environ["TEST_REX"], "-S", os.environ["TEST_SOCKET"], *a],
                      capture_output=True, timeout=5)
-if any(marker in res.stdout + res.stderr for marker in (b"fixture-secret", b"119.2k tokens")):
+if any(marker in res.stdout + res.stderr for marker in (b"fixture-secret", b"119.2k tokens", b"yes, update them", b"idleCompaction", b"Should I update those items")):
     open("leak","w").close()
     sys.exit(1)
 sys.stdout.buffer.write(res.stdout)
@@ -98,7 +110,8 @@ def exercise(tmp):
         assert sock.is_socket()
         env["TEST_HOST"] = json.loads(run("whoami", "--json"))["host_id"]
         cases = {}
-        for case in ("numbered", "standalone", "chrome"):
+        positives = ("numbered", "standalone", "compacted")
+        for case in (*positives, "chrome", "restored-only"):
             created = json.loads(run("new", case, "--shell=none", "--json", "--", agent, case))
             session = created["session_id"]
             cases[session] = case
@@ -116,7 +129,7 @@ def exercise(tmp):
                              {"window": "other"}, {"host": "foreign"}):
                 action = dict(action="bridge_detect", block_id=block, args=expected_args | mismatch)
                 response = json.loads(run("api", "call", "-s", session, "client.action", json.dumps(action)))
-                assert response == {"client_actions": [], "result": {"pending": case != "chrome" and not mismatch}}, (case, mismatch)
+                assert response == {"client_actions": [], "result": {"pending": case in positives and not mismatch}}, (case, mismatch)
         for expected in (True, False):
             if not expected:
                 config.write_text("")
@@ -130,10 +143,10 @@ def exercise(tmp):
                 assert {row["sessionId"] for row in view["rows"]} == set(cases)
                 for item in view["rows"]:
                     case = cases[item["sessionId"]]
-                    pending = expected and case != "chrome"
+                    pending = expected and case in positives
                     assert item["state"] == ("decision" if pending else "review"), case
                     assert item.get("pendingQuestions", False) == pending, case
-                assert len(view["attention"]) == (2 if expected else 0)
+                assert len(view["attention"]) == (len(positives) if expected else 0)
     finally:
         server.terminate()
         server.wait(timeout=5)
@@ -141,4 +154,4 @@ def exercise(tmp):
 
 with tempfile.TemporaryDirectory(prefix="bridge-questions-", dir="/tmp") as scratch:
     exercise(Path(scratch))
-    print("PASS · numbered and standalone questions, prompt hint excluded, both routes, no text leaks, fallback")
+    print("PASS · numbered, standalone and compacted questions, prompt hints excluded, both routes, no text leaks, fallback")
