@@ -23,10 +23,16 @@ Run these steps **on each Rex server** you want to check. The laptop needs its o
 3. Run `rex config check` on that host. Confirm the report includes `bridge_detect` and resolves both modules without errors. Then run `rex config reload`. Reloading clears temporary [Bridge return routes](navigation.md). In the intended Bridge pane, press **⌘⇧B** or choose **Return to Bridge** to remember that window again.
 4. Refresh Bridge with **r**. To disable detection, remove the require line on the relevant server and check and reload again.
 
+## What counts as a question
+
+Bridge recognizes structured closing questions and direct standalone requests such as “Should I publish the guide?” An earlier teammate report ending in an ellipsis does not prevent a fresh closing question from being recognized. Claude’s “new task? /clear to save 119.2k tokens” hint above the prompt is interface text. The detector skips that hint and checks the agent’s preceding words. The hint alone leaves the turn under **Turn ended**.
+
+If `bridge_detect` is already installed and only the question rules changed, back up and replace just `bridge_questions.lua` on each affected server. Check and reload the configuration as in step 3, then refresh Bridge. The laptop and Mini load their rules independently.
+
 ## Evidence and limits
 
 The action checks the exact host, session, window, block, foreground Claude or Codex process, and timestamp of its completed report. It checks them again before returning a positive result. Rex formats the terminal on its own server. The classifier examines a UTF-8 suffix of at most 4,096 bytes. The action returns only a Boolean field named `pending`. No background terminal text is forwarded to Bridge, stored in the inventory, or included in paired replies.
 
 A question is a hint. Older text, examples and unusual formatting can mislead the detector. A missing action, stale owner, changed turn, oversized terminal or unsupported prompt leaves the original turn status in place. Each refresh recomputes the flag. Opening details is a separate, explicit read of a short terminal excerpt.
 
-Run `python3 scripts/check-questions.py` to exercise the classifier. Run `python3 scripts/check-question-refresh.py` to test the server action, both inventory paths, mismatched ownership and the missing-action fallback. These tests use disposable Rex servers and synthetic input.
+Run `python3 scripts/check-questions.py` to exercise the classifier. Run `python3 scripts/check-question-refresh.py` to test numbered questions, a standalone request above the Claude hint and a hint without a request. It checks local and simulated remote inventories, ownership mismatches, the missing-action fallback and exclusion of terminal text from replies. These tests use disposable Rex servers and synthetic input.

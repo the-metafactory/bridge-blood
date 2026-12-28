@@ -28,10 +28,23 @@ pub fn main() -> u8 {
 AGENT = r'''
 #include <stdio.h>
 #include <unistd.h>
-int main(void) {
-    puts("\033]7501;state=done:app=claude\033\\⏺ Completed.\nQuestions for you\n"
-         "- Q28: Should I start fixture-secret?\n- Q29: Should I do more?\n"
-         "────────────────────\n❯ Suggested text\n────────────────────");
+#include <string.h>
+int main(int argc, char **argv) {
+    if (argc != 2) return 1;
+    fputs("\033]7501;state=done:app=claude\033\\", stdout);
+    if (!strcmp(argv[1], "numbered")) {
+        puts("⏺ Completed.\nQuestions for you\n"
+             "- Q28: Should I start fixture-secret?\n- Q29: Should I do more?\n"
+             "────────────────────\n❯ Suggested text\n────────────────────");
+    } else {
+        puts("⏺ Teammate report: fixture-secret checks passed…");
+        if (!strcmp(argv[1], "standalone"))
+            puts("⏺ Should I publish fixture-secret?");
+        else
+            puts("⏺ The draft is ready.");
+        puts("new task? /clear to save 119.2k tokens\n"
+             "────────────────────\n❯\n────────────────────\n? for shortcuts");
+    }
     fflush(stdout);
     sleep(45);
 }
@@ -46,7 +59,7 @@ if "-S" in a:
 assert not any('format' in arg or 'capture' in arg for arg in a)
 res = subprocess.run([os.environ["TEST_REX"], "-S", os.environ["TEST_SOCKET"], *a],
                      capture_output=True, timeout=5)
-if b"fixture-secret" in res.stdout + res.stderr:
+if any(marker in res.stdout + res.stderr for marker in (b"fixture-secret", b"119.2k tokens")):
     open("leak","w").close()
     sys.exit(1)
 sys.stdout.buffer.write(res.stdout)
@@ -84,23 +97,26 @@ def exercise(tmp):
             time.sleep(.02)
         assert sock.is_socket()
         env["TEST_HOST"] = json.loads(run("whoami", "--json"))["host_id"]
-        created = json.loads(run("new", "Synthetic", "--shell=none", "--json", "--", agent))
-        session = created["session_id"]
-        window = created["initial_windows"][0]
-        block = window["block_ids"][0]
-        for _ in range(40):
-            records = json.loads(run("block", "call", "-s", session, "-b", block, "program_status", "{}"))
-            if records.get("records"):
-                break
-            time.sleep(.02)
-        record = records["records"][0]
-        expected_args = dict(host=env["TEST_HOST"], window=window["window_id"],
-                             name="claude", pid=record["owner"]["pid"], at=record["updated_at"])
-        for mismatch in ({}, {"pid": 1}, {"name": "codex"}, {"at": "stale"},
-                         {"window": "other"}, {"host": "foreign"}):
-            action = dict(action="bridge_detect", block_id=block, args=expected_args | mismatch)
-            response = json.loads(run("api", "call", "-s", session, "client.action", json.dumps(action)))
-            assert response == {"client_actions": [], "result": {"pending": not mismatch}}
+        cases = {}
+        for case in ("numbered", "standalone", "chrome"):
+            created = json.loads(run("new", case, "--shell=none", "--json", "--", agent, case))
+            session = created["session_id"]
+            cases[session] = case
+            window = created["initial_windows"][0]
+            block = window["block_ids"][0]
+            for _ in range(40):
+                records = json.loads(run("block", "call", "-s", session, "-b", block, "program_status", "{}"))
+                if records.get("records"):
+                    break
+                time.sleep(.02)
+            record = records["records"][0]
+            expected_args = dict(host=env["TEST_HOST"], window=window["window_id"],
+                                 name="claude", pid=record["owner"]["pid"], at=record["updated_at"])
+            for mismatch in ({}, {"pid": 1}, {"name": "codex"}, {"at": "stale"},
+                             {"window": "other"}, {"host": "foreign"}):
+                action = dict(action="bridge_detect", block_id=block, args=expected_args | mismatch)
+                response = json.loads(run("api", "call", "-s", session, "client.action", json.dumps(action)))
+                assert response == {"client_actions": [], "result": {"pending": case != "chrome" and not mismatch}}, (case, mismatch)
         for expected in (True, False):
             if not expected:
                 config.write_text("")
@@ -110,11 +126,14 @@ def exercise(tmp):
             assert len(output.splitlines()) == 2
             for line in output.splitlines():
                 view = json.loads(line)
-                assert len(view["rows"]) == 1
-                item = view["rows"][0]
-                assert item["state"] == ("decision" if expected else "review")
-                assert item.get("pendingQuestions", False) == expected
-                assert bool(view["attention"]) == expected
+                assert len(view["rows"]) == len(cases)
+                assert {row["sessionId"] for row in view["rows"]} == set(cases)
+                for item in view["rows"]:
+                    case = cases[item["sessionId"]]
+                    pending = expected and case != "chrome"
+                    assert item["state"] == ("decision" if pending else "review"), case
+                    assert item.get("pendingQuestions", False) == pending, case
+                assert len(view["attention"]) == (2 if expected else 0)
     finally:
         server.terminate()
         server.wait(timeout=5)
@@ -122,4 +141,4 @@ def exercise(tmp):
 
 with tempfile.TemporaryDirectory(prefix="bridge-questions-", dir="/tmp") as scratch:
     exercise(Path(scratch))
-    print("PASS · local and remote flags, no terminal text in replies, missing action fallback")
+    print("PASS · numbered and standalone questions, prompt hint excluded, both routes, no text leaks, fallback")
