@@ -78,14 +78,20 @@ priv fn valid_key(s: str) -> bool {
 
 priv fn has(c: std.json.Cursor, k: str) -> bool { (c.get_field(k) ?? .None).is_some() }
 
+pub fn ranger_time(root: std.json.Cursor, now: i64) -> i64 {
+    let at = utc(jtext(root, "generatedAt"))
+    if at < 0 || at > now || now - at >= 300000 { return -1 }
+    let err = root.field("refreshError") ?? return -1
+    if !((err.kind() ?? .Bool) is .Null) { return -1 }
+    at
+}
+
 pub fn ranger_snapshot(host: str, body: str, now: i64) -> Reading {
     let bad = unavailable(host, "ranger")
     if !valid_document(body) { return bad }
     let root = std.json.Cursor.new(body)
-    let at = utc(jtext(root, "generatedAt"))
-    if at < 0 || at > now || now - at >= 300000 { return bad }
-    let err = root.field("refreshError") ?? return bad
-    if !((err.kind() ?? .Bool) is .Null) { return bad }
+    let at = ranger_time(root, now)
+    if at < 0 { return bad }
     let v1 = (root.u64_or("liveWorkVersion", 0) ?? 0) == 1
     let legacy = (root.opt_field("liveWorkVersion") ?? .None).is_none()
     let reading = Reading { source:"ranger", host:host.clone(), coverage:if v1 {"ready"} else {"partial"},
@@ -197,11 +203,16 @@ priv fn read_soma(host: str) -> Reading needs {std.sys.Fs,std.sys.Env,std.sys.Cl
     soma_snapshot(host,body,now_ms())
 }
 
+pub fn ranger_document() -> str needs {std.sys.Process} {
+    let dashboard = run_capture("/usr/bin/curl",["-q","--noproxy","*","--max-time","0.5","--max-filesize","4194304","--silent","--fail","--write-out","%{http_code}","http://127.0.0.1:7311/api/state"],1000000000)
+    if !dashboard.ends_with("200") || dashboard.len() > 4194307 { return "" }
+    dashboard[0..dashboard.len()-3].clone()
+}
+
 pub fn live(pair:Pair) -> Vec<Reading> needs {std.sys.Fs,std.sys.Env,std.sys.Process,std.sys.Clock} {
     let name = run_capture("/bin/hostname",[],1000000000).trim()
     let host = if name == "" { "Local" } else { name.split(".")[0].clone() }
-    let dashboard = run_capture("/usr/bin/curl",["-q","--noproxy","*","--max-time","0.5","--max-filesize","4194304","--silent","--fail","--write-out","%{http_code}","http://127.0.0.1:7311/api/state"],1000000000)
-    let ranger = if !dashboard.ends_with("200") || dashboard.len() > 4194307 { unavailable(host,"ranger") } else { ranger_snapshot(host,dashboard[0..dashboard.len()-3],now_ms()) }
+    let ranger = ranger_snapshot(host,ranger_document(),now_ms())
     let label = std.os.env("BRIDGE_LAPTOP_REX") ?? ""
     let mini = label != "" || (std.os.env("BRIDGE_LOCAL_ROLE") ?? "") == "mini"
     let rex = rex_readings(host,pair,label)

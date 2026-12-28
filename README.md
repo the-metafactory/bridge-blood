@@ -35,6 +35,12 @@ A noninteractive invocation also prints one snapshot. Keep snapshots and query r
 
 Missing sources limit coverage. Counts describe observed rows, and multiple rows may refer to the same task. Only an explicit work identity links observations across sources. By default, live mode reads one machine.
 
+## Preview a Ranger drain
+
+Run `./bridge_blood drain --preview 'owner/repo#42'` with the exact map key from the local Ranger dashboard. The command reads the current drain gate and sends no commands. A drain on a headless map would block new claims there. Existing workers, queued resumes, sweeps and merges could continue.
+
+A visual drain would affect the entire lane, so Bridge refuses a single-map preview for visual work. It also refuses missing, duplicate, inactive or unverified maps. Exit status 0 means the preview found an open or already drained headless map. Status 1 means it could not provide that preview. Status 2 means invalid usage or demo mode.
+
 ## Check laptop sleep impact
 
 Run Bridge **on the Mini** for the two-host trial. Set `BRIDGE_LAPTOP_REX` to the laptop’s exact registered Rex label. Replace `registered-label` below. The setting declares the local machine to be the Mini and enables read-only Rex queries to that one laptop. A laptop connected only as a Rex viewer exposes no laptop workload. Bridge reports that gap on the sleep page. Ranger and Soma remain local. Omit the variable to disable remote queries.
