@@ -118,13 +118,15 @@ For selection recovery and the older-turn toggle, run `python3 scripts/check-ref
 
 ## Future handoffs
 
-**P3 design only.** The current workspace has no handoff command.
+**P3 design only.** Policy tests run in isolation. The current workspace cannot dispatch work.
 
 - **Q51 · Choosing the reviewer.** Ivy will verify that the named agent is assigned to the work. If the request is ambiguous, Ivy will ask which agent to use before dispatch.
-- **Q52 · Waiting for a session.** If the laptop is online but the reviewer’s session is absent, Bridge will queue the request. The default deadline is 24 hours unless the operator specifies another. Ivy will ask before starting any session that could incur model costs. Before dispatch, Bridge will recheck the deadline, assignment, session availability and authorization. Expired requests will stay unsent.
+- **Q52 · Waiting for a session.** If the laptop is online but the reviewer’s session is absent, Bridge will queue the request. Ivy will ask before starting any session that could incur model costs. Before dispatch, Bridge will recheck the deadline, assignment, session availability and authorization. Expired requests will stay unsent.
 - **Q53 · Losing contact after acceptance.** The reviewer will retain ownership. The Mini will track the gap and check the reviewer’s progress and any result when the laptop reconnects. Ivy will ask the operator before reassigning the review.
 - **Q54 · Keeping the requested revision.** A review requested for revision A will stay pinned to A. If the branch advances, Ivy will flag the change and follow the latest revision only when the operator explicitly asks.
 - **Q55 · Verifying the report.** Before marking the review verified, Ivy will check that the report identifies the requested revision, covers the requested scope and links to supporting evidence. If any check fails, Ivy will flag the gaps and leave the review unverified.
+- **Q56 · Starting on time.** By default, work must start within 24 hours. Acceptance alone does not satisfy that deadline. If work starts on time and the report arrives later, Ivy will show its arrival time and verify it using the same checks. An explicit finish-by deadline applies separately.
+- **Q57 · Choosing a host.** When both machines are eligible for a new unattended job and the operator has not named a host, Bridge will prefer the Mini so the laptop can sleep.
 
 ## Optional demo parity check
 
