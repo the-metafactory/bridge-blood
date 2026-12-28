@@ -41,23 +41,149 @@ priv fn add_wrapped(mut lines: Vec<str>, text: str, width: u64) {
     lines.push(s[start..pos].clone())
 }
 
-priv fn describe(mut lines: Vec<str>, row: Work, width: u64, detail: bool) {
+// Prefer word boundaries. IDs and other unbroken runs can exceed one terminal line.
+priv fn detail_wrap(mut lines: Vec<str>, raw: str, width: u64) {
+    let s = clean(raw)
+    let start: u64 = 0
+    let pos: u64 = 0
+    let cells: u64 = 0
+    let space: u64 = 0
+    while pos < s.len() {
+        let d = std.text.decode_char(s, pos)
+        if d.c == 32 { space = pos }
+        let cost = cell_size(d.c)
+        if cells + cost > width {
+            let end = if space > start { space } else { pos }
+            lines.push(s[start..end].clone())
+            if space > start { pos = space + 1 }
+            start = pos
+            cells = 0
+            continue
+        }
+        cells += cost
+        pos += d.len
+    }
+    if start < s.len() { lines.push(s[start..s.len()].clone()) }
+}
+
+priv fn needs_operator(o: Obs) -> str {
+    if o.cached { return "Unknown while offline." }
+    if is_notice(o) { return "Unconfirmed. Check the latest ruling." }
+    if turn_finished(o) { return "No request reported. Check the outcome." }
+    match o.state {
+        "decision" if o.detail.starts_with("Program reported an error") => "Check the error. No specific request reported.",
+        "decision" => "Yes. A decision or input was requested.",
+        "review" => "Review is pending. Assignee unconfirmed.",
+        "working" | "waiting" | "archived" => "No request reported.",
+        _ => "Unknown from the available evidence.",
+    }
+}
+
+priv fn detail_lines(w: Workspace, row: Work, width: u64) -> Vec<str> {
+    let lines: Vec<str> = []
     let o = row.item
-    if detail {
-        if o.cached {
-            lines.push("Offline · no live target")
-        } else {
-            let found = false
-            for e in row.observations {
-                if !e.cached && !e.pane.block.is_empty() {
-                    found = true
-                    add_wrapped(mut lines, "Rex location · ${e.host}", width)
-                    add_wrapped(mut lines, "${e.pane.session} / ${e.pane.window} / ${e.pane.block}", width)
-                }
+    let title = if o.title.is_empty() { "Untitled work" } else { o.title.clone() }
+    detail_wrap(mut lines, title, width)
+    let tag = if o.state == "decision" && !o.cached { "Decision" } else { display_tag(o) }
+    let location: Vec<str> = [tag.clone()]
+    for name in [o.project.clone(), o.agent.clone(), o.host.clone()] {
+        if !name.is_empty() { location.push(name.clone()) }
+    }
+    detail_wrap(mut lines, std.text.join(location, " · "), width)
+    lines.push("")
+    lines.push("What’s happening")
+    let activity = if o.cached { "Offline · no live target. Last report only." }
+        else if o.state == "dormant" { "No recent activity confirmed." }
+        else if o.detail.is_empty() || o.detail == title || o.detail == tag { "No further progress details reported." }
+        else { o.detail.clone() }
+    detail_wrap(mut lines, activity, width)
+    if !o.notice_reason.is_empty() && o.notice_reason != activity && o.notice_reason != title {
+        detail_wrap(mut lines, "Ranger · ${o.notice_reason}", width)
+    }
+    lines.push("")
+    lines.push("Needs you")
+    detail_wrap(mut lines, needs_operator(o), width)
+    lines.push("")
+    lines.push("Recent conversation")
+    let recent = recent_lines(w, row, width)
+    if recent.is_empty() { lines.push("No verified excerpt available.") }
+    for line in recent { lines.push(line.clone()) }
+    lines
+}
+
+priv fn evidence_lines(row: Work, width: u64) -> Vec<str> {
+    let lines: Vec<str> = []
+    let seen: Vec<str> = []
+    for o in row.observations {
+        let header = "${o.source} · ${o.host} · ${display_tag(o)}"
+        if !lines.is_empty() { lines.push("") }
+        detail_wrap(mut lines, header, width)
+        for value in [o.detail.clone(), o.notice_reason.clone(), o.updated_at.clone()] {
+            if !value.is_empty() && !seen.contains(value) {
+                seen.push(value.clone())
+                detail_wrap(mut lines, value, width)
             }
-            if !found { lines.push("No live pane · evidence retained") }
+        }
+        if o.cached { lines.push("Offline · no live target") }
+        else if !o.pane.block.is_empty() {
+            lines.push("Rex location")
+            for value in [o.pane.server.clone(), o.pane.session.clone(), o.pane.window.clone(), o.pane.block.clone()] {
+                if !value.is_empty() { detail_wrap(mut lines, value, width) }
+            }
+        } else {
+            lines.push("No live pane")
+            if !o.id.is_empty() { detail_wrap(mut lines, "Source ID · ${o.id}", width) }
+        }
+        if !o.work_id.is_empty() && !seen.contains(o.work_id) {
+            seen.push(o.work_id.clone())
+            detail_wrap(mut lines, "Work · ${o.work_id}", width)
+        }
+        if !o.attempt_id.is_empty() { detail_wrap(mut lines, "Attempt · ${o.attempt_id}", width) }
+        if !o.session_id.is_empty() && o.session_id != o.pane.session {
+            detail_wrap(mut lines, "Session · ${o.session_id}", width)
         }
     }
+    if lines.is_empty() { lines.push("No source observations") }
+    lines
+}
+
+priv fn inspect_screen(w: Workspace, width: u64, height: u64, color: bool) -> str {
+    let evidence = w.page == "evidence"
+    let mode = if w.demo { "DEMO" } else { "LIVE" }
+    let page = if evidence { "EVIDENCE" } else { "DETAIL" }
+    let heading = "$page · $mode"
+    let lines: Vec<str> = []
+    if w.selected < w.rows.len() {
+        let row = w.rows[w.selected]
+        if !w.pin.is_empty() { heading.push(if w.pin == row.key { " · Pinned" } else { " · Other pin" }) }
+        lines = if evidence { evidence_lines(row, width) } else { detail_lines(w, row, width) }
+    } else { lines.push("Selection unavailable") }
+    let help: Vec<str> = []
+    if evidence { help.push("b back to detail · j/k scroll") }
+    else if width >= 45 { help.push("o open Rex p pin e evidence b back j/k scroll") }
+    else { help.push("o open Rex  p pin  e evidence"); help.push("b back  j/k scroll") }
+    let notes: Vec<str> = []
+    if w.notice != row_notice(w) { detail_wrap(mut notes, w.notice, width) }
+    let n = std.num.min(notes.len(), 3)
+    let h = height - 1 - help.len() - n
+    let start = if lines.len() > h { std.num.min(w.offset, lines.len()-h) } else { 0 }
+    if lines.len() > h { heading.push(" · ${start+1}/${lines.len()}") }
+    let out: Vec<str> = [decorate(fit_cell(heading, width), 115, color)]
+    for i in 0..h {
+        if start+i >= lines.len() { out.push(""); continue }
+        let line = lines[start+i]
+        let text = fit_cell(line, width)
+        if line == "Needs you" || line == "What’s happening" || line == "Recent conversation" || line == "Rex location" {
+            out.push(decorate(text, 147, color))
+        } else { out.push(move text) }
+    }
+    for i in 0..n { out.push(decorate(fit_cell(notes[i], width), 215, color)) }
+    for line in help { out.push(decorate(fit_cell(line, width), 115, color)) }
+    std.text.join(out, "\n")
+}
+
+priv fn preview(mut lines: Vec<str>, row: Work, width: u64) {
+    let o = row.item
     add_wrapped(mut lines, o.title, width)
     let block = o.pane.block
     let location = if !o.cached && block.starts_with("block:") && block.len() > 6 {
@@ -68,11 +194,6 @@ priv fn describe(mut lines: Vec<str>, row: Work, width: u64, detail: bool) {
     add_wrapped(mut lines, o.detail, width)
     if !o.notice_reason.is_empty() { add_wrapped(mut lines, "Ranger reason · ${o.notice_reason}", width) }
     if !o.updated_at.is_empty() { add_wrapped(mut lines, "Evidence ${o.updated_at}", width) }
-    if detail {
-        for e in row.observations {
-            add_wrapped(mut lines, "${e.source} / ${e.host} · ${e.detail}", width)
-        }
-    }
 }
 
 priv fn filter_line(w: Workspace) -> str {
@@ -95,7 +216,7 @@ priv fn info(w: Workspace, width: u64) -> Vec<str> {
             add_wrapped(mut lines, "${d.host} / ${d.source} · ${d.coverage} · ${d.items.len()}", width)
             add_wrapped(mut lines, d.message, width)
         }
-        lines.push("Enter shows metadata only.")
+        lines.push("Enter may show a terminal excerpt.")
         lines.push("No worker commands are sent.")
     } else if w.page == "filters" {
         lines.push("FILTERS · ${w.rows.len()} matches")
@@ -107,8 +228,6 @@ priv fn info(w: Workspace, width: u64) -> Vec<str> {
             let mark = if i == w.cursor { "›" } else { " " }
             lines.push("$mark ${names[i]}   $desc")
         }
-    } else if w.selected < w.rows.len() {
-        describe(mut lines, w.rows[w.selected], width, true)
     }
     lines
 }
@@ -160,6 +279,7 @@ priv fn ui_row(row: Work, selected: bool, pinned: bool, width: u64, color: bool,
 priv fn screen(w: Workspace, columns: u64, height: u64, color: bool) -> str {
     if columns < 36 || height < 10 { return fit_cell("Bridge · enlarge terminal", if columns > 0 { columns - 1 } else { 0 }) }
     let width = columns - 1
+    if w.page == "detail" || w.page == "evidence" { return inspect_screen(w, width, height, color) }
     let out: Vec<str> = []
     let decisions: u64 = 0
     let working: u64 = 0
@@ -252,7 +372,7 @@ priv fn screen(w: Workspace, columns: u64, height: u64, color: bool) -> str {
         let left = if wide { width * 6 / 10 } else { width }
         let right = if wide { width - left - 3 } else { width }
         let side: Vec<str> = []
-        if w.selected < w.rows.len() { describe(mut side, w.rows[w.selected], right, false) }
+        if w.selected < w.rows.len() { preview(mut side, w.rows[w.selected], right) }
         side.push("")
         side.push("IVY / RULE-BASED BRIEF")
         if first.is_empty() { first = "No confirmed decisions in observed work." }
@@ -422,4 +542,44 @@ test "a narrow live header keeps each Rex coverage gap attributed" {
     ] }
     assert screen(w, 36, 10, false).contains("Rex Mini no data Laptop no data")
     assert screen(w, 47, 20, false).contains("Rex Mini unavailable Laptop unavailable")
+}
+
+test "detail keeps identifiers behind evidence and wraps long words at terminal widths" {
+    let w = workspace(true)
+    w.page = "detail"
+    let id = "block:11111111-1111-4111-8111-111111111111"
+    w.rows[0].item.pane.block = id.clone()
+    w.rows[0].observations[0].pane.block = id.clone()
+    for cols in [36u64, 47u64, 80u64, 128u64] {
+        let view = screen(w, cols, 24, false)
+        assert view.lines().len() == 24
+        assert view.contains("Publish the field guide")
+        assert view.contains("What’s happening") && view.contains("Needs you")
+        assert view.contains("Recent conversation") && view.contains("o open Rex")
+        assert view.contains("p pin") && view.contains("e evidence") && view.contains("b back")
+        assert !view.contains("111111") && !view.contains("Rex location")
+        w.page = "evidence"
+        let evidence = screen(w, cols, 24, false)
+        assert evidence.contains("Rex location") && evidence.contains("111111")
+        assert !evidence.contains("Recent conversation")
+        w.page = "detail"
+        assert screen(w, cols, 10, false).lines().len() == 10
+    }
+    let lines: Vec<str> = []
+    detail_wrap(mut lines, "A short phrase with words", 12)
+    assert lines[0] == "A short" && lines[1] == "phrase with"
+    lines.clear()
+    detail_wrap(mut lines, id, 12)
+    assert std.text.join(lines, "") == id
+}
+
+test "detail does not infer operator decisions from notices, offline work or ended turns" {
+    let row = Obs { state: "limited", source: "ranger", notice_status: "waiting" }
+    assert needs_operator(row).starts_with("Unconfirmed")
+    let cached = Obs { cached: true, state: "decision" }
+    assert needs_operator(cached).starts_with("Unknown")
+    let finished = Obs { source: "rex", state: "review", detail: "Turn finished" }
+    assert needs_operator(finished).starts_with("No request")
+    let error = Obs { state: "decision", detail: "Program reported an error" }
+    assert needs_operator(error).contains("No specific request")
 }

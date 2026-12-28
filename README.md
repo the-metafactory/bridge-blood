@@ -16,7 +16,7 @@ blood build -o bridge_blood
 ./bridge_blood --demo
 ```
 
-The demo uses synthetic Mini and Laptop observations. Try **Enter** to inspect the first decision, **b** to return, **j** to highlight a Laptop review and **d** to simulate a disconnect. Cached evidence stays visible without a live pane target. Press **d** again to reconnect.
+The demo uses synthetic Mini and Laptop observations. Try **Enter** to inspect the first decision, **e** for evidence, **b** twice to return to the list, **j** to highlight a Laptop review and **d** to simulate a disconnect. Cached evidence stays visible without a live pane target. Press **d** again to reconnect.
 
 Press **c** to ask “Can I close the laptop?” In the demo, sleep could interrupt the keyboard audit. The search index and release notes run on the Mini. Press **d** on this page to disconnect. The audit moves to **Unknown**. Press **d** again to reconnect, then **b** to return to the list. Use **j/k** to scroll on a narrow display.
 
@@ -77,14 +77,24 @@ The JSON workload counts keep the underlying states. A Rex summary with `turnFin
 
 If a refresh removes the highlighted row, Bridge shows its previous title and leaves the cursor unset. The same key can restore the highlight if it returns. Press **↓** or **j** to select near the old position, or **↑** or **k** to move up. A pin remains independent of the cursor. Moving the cursor never replaces a missing pin. Press **p** to release it.
 
+### Inspect a task and return to Rex
+
+Press **Enter** on a highlighted row for the task, status, project, agent and host. Read what is happening, whether there is a request for you and the recent conversation when available. **e** separates source evidence and technical location IDs from the summary. **b** goes back one level.
+
+In a live workspace, opening details may read a short terminal excerpt from one verified foreground Codex or Claude pane, locally or on the configured Laptop Rex server. Bridge displays up to 12 nonempty lines, each limited to 320 bytes. It removes terminal control characters. Text can still contain sensitive or misleading material. A terminal excerpt cannot reliably identify who said each line. Bridge keeps it in the terminal view only, excludes it from paired JSON and clears it when leaving details or refreshing. Demo conversations are simulated.
+
+Press **o** in details to switch to the highlighted task’s Rex session. A separate pin still controls paired agent queries. Automatic switching requires a verified local target and one attached client with permission to select the session. For remote or uncertain routes, use the Rex session picker and verify the target. Return through the picker by selecting Bridge. In demo mode **o** stays in Bridge.
+
 ## Keyboard
 
 | Keys | Action |
 | --- | --- |
 | ↑ ↓ or k j | Move the selection or scroll through details |
-| Enter | Inspect evidence and available location identifiers |
-| b or Esc | Return to the list or cancel filter changes |
-| p | Pin a row for the paired agent, or release the current pin |
+| Enter | Open the highlighted task and its available recent conversation |
+| e | Show source evidence and location IDs from details |
+| o | Open the highlighted task’s Rex session from details |
+| b or Esc | Return from evidence to details, go back to the list or cancel filter changes |
+| p | Pin a row from the list or details, or release the current pin |
 | c | Check laptop sleep impact across the inventory. Press b to return |
 | s / r | Show source coverage / refresh readings |
 | f | Edit source, project, agent, host and status filters |
@@ -137,7 +147,7 @@ For manual pairing, set the same fresh UUID v4 in `BRIDGE_INSTANCE` in two shell
 
 - Interactive filters and search text persist in `$XDG_STATE_HOME/bridge-blood/` or `~/.local/state/bridge-blood/`. Demo and live settings use separate files. Pins last only for the session.
 - The same-user query socket and optional launch receipt use a private `/tmp/bridge-blood-<uuid>/` directory. Demo and live use distinct sockets.
-- Bridge reads metadata and never sends input to workers, reads transcripts or dispatches retries. The paired agent retains its own permissions. Target and timeout policies are standalone tested rules.
+- The list and paired queries use metadata. Opening details can display a [short terminal excerpt](#inspect-a-task-and-return-to-rex). Bridge never sends input to workers or dispatches retries. The paired agent retains its own permissions. Target and timeout policies are standalone tested rules.
 - For an additional terminal walkthrough, run `python3 scripts/check-terminal.py` after building. This opens temporary pseudoterminals and exercises both simulated and live local readings with temporary filter storage.
 
 For selection recovery and the older-turn toggle, run `python3 scripts/check-refresh.py` after building. This walkthrough uses synthetic Rex and Soma data. The dashboard reader may still read local Ranger metadata.

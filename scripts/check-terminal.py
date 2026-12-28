@@ -26,7 +26,7 @@ def walkthrough(cols,rows,mode,state):
         end=time.monotonic()+24
         while time.monotonic()<end and select.select([master],[],[],max(0,end-time.monotonic()))[0]:
             data+=os.read(master,65536)
-            if fragment in data and (key==b"q" or data.endswith(b"\x1b[J")): return
+            if fragment in data and (key==b"q" or data.endswith(b"\x1b[J")): return data
         raise AssertionError((mode,cols,key,fragment,len(data),proc.poll()))
     try:
         check(None,b'1 decision' if mode=='demo' else b'of ')
@@ -43,7 +43,16 @@ def walkthrough(cols,rows,mode,state):
             check(b'm',b'm hide')
             check(b'm',b'm show')
         if mode=='demo':
-            check(b'\r',b'Rex location')
+            detail = check(b'\r', b'Recent conversation')
+            assert b'Rex location' not in detail and b'Simulated conversation' in detail
+            assert b'Needs you' in detail and b'Publish the field' in detail
+            assert b'o open Rex' in detail and b'e evidence' in detail
+            check(b'p', b'Pinned')
+            check(b'o', b'Rex stays here')
+            evidence = check(b'e', b'Rex location')
+            assert b'EVIDENCE' in evidence and b'Recent conversation' not in evidence
+            check(b'b', b'Recent conversation')
+            assert b'Pinned' not in check(b'p', b'DETAIL')
             check(b'\x1b',b'Publish the field')
             check(b'j',b'Review navigation')
             check(b'd',b'Laptop offline')
@@ -51,7 +60,9 @@ def walkthrough(cols,rows,mode,state):
             check(b'd',b'Laptop reconnected')
             check(b'b',b'Review navigation')
             check(b'j',b'Inspect cache')
-            check(b'\r',b'No live pane')
+            check(b'\r',b'DETAIL')
+            check(b'e', b'No live pane')
+            check(b'b', b'DETAIL')
         check(b's',b'SOURCE COVERAGE')
         check(b'b',b'of ' if mode=='start' else b'Inspect cache')
         check(b'f',b'FILTERS')
