@@ -1,0 +1,184 @@
+namespace bridge_blood
+
+@derive(std.Json)
+priv struct Deferral {
+    id: str,
+    at: i64,
+}
+
+priv fn objective_id(id: str) -> bool {
+    if id.is_empty() || id.len() > 64 || id.starts_with("-") || id.ends_with("-") { return false }
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        if !(c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 45) { return false }
+    }
+    true
+}
+
+// Follow neither the private directory nor the file when checking for absence.
+priv fn absent_state(path: str) -> bool needs { std.os.Libc } {
+    let st = std.sys.zero_stat()
+    std.os.lstat_code(path, mut st) == std.os.ENOENT
+}
+
+priv fn active_deferrals(root: str, now: i64) -> Option<Vec<Deferral>> needs { std.sys.Fs, std.os.Libc } {
+    if root.is_empty() || now <= 0 { return .None }
+    let dir = "$root/bridge-blood"
+    let path = "$dir/deferrals.json"
+    if absent_state(dir) { return .Some([]) }
+    if !private_dir(dir) { return .None }
+    if absent_state(path) { return .Some([]) }
+    if !private_file(path, 65536) { return .None }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 65536) ?? return .None
+    let body = bytes.to_str() ?? return .None
+    let rows = std.json.decode<Vec<Deferral>>(body) ?? return .None
+    let seen = Set.new<str>()
+    for row in rows {
+        if !objective_id(row.id) || row.at <= 0 || row.at > std.i64.MAX - 604800000 || seen.contains(row.id) {
+            return .None
+        }
+        let _ = seen.insert(row.id.clone())
+    }
+    .Some(rows.filter { row => now < row.at + 604800000 })
+}
+
+priv fn save_deferral(root: str, id: str, now: i64) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if !objective_id(id) || root.is_empty() || now <= 0 || now > std.i64.MAX - 604800000 { return false }
+    std.sys.Fs.make_dir_all(root) ?? return false
+    let dir = "$root/bridge-blood"
+    if !ensure_private_dir(dir) { return false }
+    // Lock the directory because atomic replacement changes the file inode.
+    let lock = std.os.open(dir, std.os.O_RDONLY, 0) ?? return false
+    defer { std.os.close(move lock) ?? () }
+    std.os.flock(lock, .ExclusiveNonBlocking) ?? return false
+    let .Some(active) = active_deferrals(root, now) else { return false }
+    let rows = active.filter { row => row.id != id }
+    rows.push(Deferral { id: id.clone(), at: now })
+    let path = "$dir/deferrals.json"
+    let text = std.json.encode(rows)
+    if text.len() > 65536 { return false }
+    std.os.save_atomic(path, text) ?? return false
+    private_file(path, 65536)
+}
+
+priv fn deferral_list(rows: Vec<Deferral>, json: bool) -> str {
+    let lines: Vec<str> = []
+    let entries: Vec<std.json.Value> = []
+    for row in rows {
+        let until = row.at + 604800000
+        if json {
+            let entry = std.json.object()
+            entry.push("id", text_value(row.id))
+            entry.push("deferredAtMs", std.json.Value.from_i64(row.at))
+            entry.push("untilMs", std.json.Value.from_i64(until))
+            entries.push(entry.finish())
+        } else { lines.push("${row.id} · until $until Unix ms") }
+    }
+    if !json {
+        return if lines.is_empty() { "No active deferrals." } else { std.text.join(lines, "\n") }
+    }
+    let obj = std.json.object()
+    obj.push("ok", .Bool(true))
+    obj.push("deferrals", list_value(move entries))
+    obj.finish().encode()
+}
+
+priv fn deferrals_cli(args: Vec<str>) -> u8
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio, std.os.Libc } {
+    let json = args.contains("--json")
+    let write = args[0] == "defer"
+    let valid = if write { args.len() == 2 && objective_id(args[1]) }
+        else { args.len() == 1 || (args.len() == 2 && json) }
+    if !valid || (std.os.env("BRIDGE_DEMO") ?? "") == "1" {
+        let msg = if json { r#"{"ok":false,"error":"usage"}"# }
+            else { "Live only. Usage: ./bridge_blood defer <objective-id> | deferrals [--json]" }
+        std.sys.Stdio.write_out("$msg\n") ?? return 1
+        return 2
+    }
+    let root = settings_root()
+    let now = now_ms()
+    if write {
+        if save_deferral(root, args[1], now) {
+            std.sys.Stdio.write_out("Deferred ${args[1]} for 7 days.\n") ?? return 1
+            return 0
+        }
+    } else if active_deferrals(root, now) is .Some(rows) {
+        std.sys.Stdio.write_out("${deferral_list(rows, json)}\n") ?? return 1
+        return 0
+    }
+    let error = if json { r#"{"ok":false,"error":"deferrals-unavailable"}"# }
+        else { "Private deferrals unavailable." }
+    std.sys.Stdio.write_out("$error\n") ?? return 1
+    1
+}
+
+test "objective ids cannot encode paths, flags or prose" {
+    assert objective_id("atlas-42")
+    for id in ["", " ", "A", "-abc", "a-", "a b", "a/b", "..", "../a", "🌑", "a\nb",
+        "01234567890123456789012345678901234567890123456789012345678901234"] {
+        assert !objective_id(id)
+    }
+}
+
+test "deferrals last exactly a week from the latest explicit request per objective" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("bridge-deferrals")?
+        defer { tmp.close_quiet() }
+        let root = tmp.path()
+        let dir = "$root/bridge-blood"
+        let path = "$dir/deferrals.json"
+        assert active_deferrals(root, 1) is .Some(empty) && empty.is_empty()
+        assert !(std.sys.Fs.exists(dir)?)
+        assert !save_deferral(root, "../bad", 1)
+        assert save_deferral(root, "a", 100)
+        assert save_deferral(root, "b", 150)
+        assert save_deferral(root, "a", 200)
+        assert private_dir(dir) && private_file(path, 65536)
+        let .Some(rows) = active_deferrals(root, 604800150) else { assert false; return }
+        assert rows.len() == 1 && rows[0].id == "a" && rows[0].at == 200
+        let .Some(last) = active_deferrals(root, 604800199) else { assert false; return }
+        assert last.len() == 1
+        let listed = deferral_list(last, true)
+        assert listed == r#"{"ok":true,"deferrals":[{"id":"a","deferredAtMs":200,"untilMs":604800200}]}"#
+        let .Some(done) = active_deferrals(root, 604800200) else { assert false; return }
+        assert done.is_empty()
+        assert save_deferral(root, "c", 604800200)
+        let lock = std.os.open(dir, std.os.O_RDONLY, 0)?
+        defer { std.os.close(move lock) ?? () }
+        std.os.flock(lock, .ExclusiveNonBlocking)?
+        assert !save_deferral(root, "d", 604800201)
+        assert std.sys.Fs.read_text(path)? == r#"[{"id":"c","at":604800200}]"#
+    }
+}
+
+test "deferrals reject malformed or exposed storage without replacing it" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("bridge-deferrals")?
+        defer { tmp.close_quiet() }
+        let root = tmp.path()
+        let dir = "$root/bridge-blood"
+        let path = "$dir/deferrals.json"
+        assert ensure_private_dir(dir)
+        std.os.save_atomic(path, "bad")?
+        assert active_deferrals(root, 1) is .None && !save_deferral(root, "a", 1)
+        assert std.sys.Fs.read_text(path)? == "bad"
+        std.os.save_atomic(path, "[]")?
+        let fd = std.os.open(path, std.os.O_RDONLY, 0)?
+        defer { std.os.close(move fd) ?? () }
+        std.os.fchmod(fd.borrow().raw_fd(), 420)?
+        assert active_deferrals(root, 1) is .None && !save_deferral(root, "a", 1)
+        assert std.sys.Fs.read_text(path)? == "[]"
+    }
+}
+
+test "deferrals reject a dangling symlink" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("bridge-deferrals")?
+        defer { tmp.close_quiet() }
+        let root = tmp.path()
+        let dir = "$root/bridge-blood"
+        assert ensure_private_dir(dir)
+        std.os.symlink("$root/absent", "$dir/deferrals.json")?
+        assert active_deferrals(root, 1) is .None && !save_deferral(root, "a", 1)
+    }
+}
