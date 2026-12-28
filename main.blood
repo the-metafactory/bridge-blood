@@ -1,0 +1,27 @@
+namespace bridge_blood
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc } {
+        let args = std.os.args()
+        if !args.is_empty() && args[0] == "launch" { return launch(args.slice(1, args.len())) }
+        if !args.is_empty() && (args[0] == "status" || args[0] == "inspect" || args[0] == "selected") {
+            return query_channel(args)
+        }
+        for arg in args {
+            if arg != "--once" && arg != "--demo" && arg != "start" && arg != "demo" {
+                std.sys.Stdio.eprintln("Usage: bridge [start|demo|--demo] [--once] | launch | status [--brief|--all] | selected | inspect [key] [--json]")
+                return if arg == "--help" { 0 } else { 2 }
+            }
+        }
+        let simulated = args.contains("--demo") || args.contains("demo")
+        let once = args.contains("--once") || !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(1)
+        let ok = try {
+            run_workspace(simulated, once)?
+            true
+        } catch {
+            std.sys.IoError { .. } => false,
+        }
+        if !ok { std.sys.Stdio.eprintln("Bridge could not start the terminal or paired channel."); return 1 }
+        0
+    }
+}

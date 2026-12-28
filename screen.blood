@@ -1,0 +1,287 @@
+namespace bridge_blood
+
+priv fn cell_size(c: u32) -> u64 {
+    if c < 0x1100 || (c >= 0x2000 && c < 0x2600) { return 1 }
+    if c < 0x1160 || (c >= 0x2600 && c < 0xa500) || (c >= 0xac00 && c <= 0xd7ff) || c >= 0xf900 { return 2 }
+    1
+}
+
+priv fn fit_cell(raw: str, width: u64) -> str {
+    let s = clean(raw)
+    let pos: u64 = 0
+    let cells: u64 = 0
+    while pos < s.len() {
+        let d = std.text.decode_char(s, pos)
+        let cost = cell_size(d.c)
+        if cells + cost > width { break }
+        cells += cost
+        pos += d.len
+    }
+    let out = s[0..pos].clone()
+    while cells < width { out.push(" "); cells += 1 }
+    out
+}
+
+priv fn add_wrapped(mut lines: Vec<str>, text: str, width: u64) {
+    let s = clean(text)
+    let pos: u64 = 0
+    let start: u64 = 0
+    let cells: u64 = 0
+    while pos < s.len() {
+        let d = std.text.decode_char(s, pos)
+        let cost = cell_size(d.c)
+        if cells + cost > width {
+            lines.push(s[start..pos].clone())
+            start = pos
+            cells = 0
+        }
+        cells += cost
+        pos += d.len
+    }
+    lines.push(s[start..pos].clone())
+}
+
+priv fn describe(mut lines: Vec<str>, row: Work, width: u64, detail: bool) {
+    let o = row.item
+    if detail {
+        if o.cached {
+            lines.push("Offline · no live target")
+        } else {
+            let found = false
+            for e in row.observations {
+                if !e.cached && !e.pane.block.is_empty() {
+                    found = true
+                    add_wrapped(mut lines, "Rex location · ${e.host}", width)
+                    add_wrapped(mut lines, "${e.pane.session} / ${e.pane.window} / ${e.pane.block}", width)
+                }
+            }
+            if !found { lines.push("No live pane · evidence retained") }
+        }
+    }
+    add_wrapped(mut lines, o.title, width)
+    let block = o.pane.block
+    let location = if !o.cached && block.starts_with("block:") && block.len() > 6 {
+        let suffix = block[block.floor_char_boundary(block.len()-6)..block.len()].clone()
+        "$suffix · "
+    } else { "" }
+    add_wrapped(mut lines, "${location}${o.project} / ${o.host} / ${o.agent}", width)
+    add_wrapped(mut lines, o.detail, width)
+    if !o.notice_reason.is_empty() { add_wrapped(mut lines, "Ranger reason · ${o.notice_reason}", width) }
+    if !o.updated_at.is_empty() { add_wrapped(mut lines, "Evidence ${o.updated_at}", width) }
+    if detail {
+        for e in row.observations {
+            add_wrapped(mut lines, "${e.source} / ${e.host} · ${e.detail}", width)
+        }
+    }
+}
+
+priv fn filter_line(w: Workspace) -> str {
+    let parts: Vec<str> = []
+    for field in fields() {
+        let value = filter_value(w.filters, field)
+        if !value.is_empty() { parts.push("$field=$value") }
+    }
+    if !w.filters.query.is_empty() { parts.push("/${w.filters.query}") }
+    std.text.join(parts, " · ")
+}
+
+priv fn info(w: Workspace, width: u64) -> Vec<str> {
+    let lines: Vec<str> = []
+    if w.page == "sources" {
+        lines.push("SOURCE COVERAGE")
+        for d in w.data {
+            add_wrapped(mut lines, "${d.host} / ${d.source} · ${d.coverage} · ${d.items.len()}", width)
+            add_wrapped(mut lines, d.message, width)
+        }
+        lines.push("Enter shows metadata only.")
+        lines.push("No worker commands are sent.")
+    } else if w.page == "filters" {
+        lines.push("FILTERS · ${w.rows.len()} matches")
+        let names = ["Source", "Project", "Agent", "Host", "Status"]
+        let fs = fields()
+        for i in 0..fs.len() {
+            let value = filter_value(w.filters, fs[i])
+            let desc = if value.is_empty() { "All" } else { value.clone() }
+            let mark = if i == w.cursor { "›" } else { " " }
+            lines.push("$mark ${names[i]}   $desc")
+        }
+    } else if w.selected < w.rows.len() {
+        describe(mut lines, w.rows[w.selected], width, true)
+    }
+    lines
+}
+
+priv fn decorate(s: str, shade: u64, color: bool) -> str {
+    if color { "\x1b[38;5;${shade}m${s}\x1b[0m" } else { s.clone() }
+}
+
+priv fn turn_finished(o: Obs) -> bool {
+    o.source == "rex" && o.state == "review" && o.detail.starts_with("Turn finished")
+}
+
+priv fn display_tag(o: Obs) -> str {
+    if o.cached { return "Cached" }
+    if is_notice(o) { return "Notice" }
+    if turn_finished(o) { return "Finished" }
+    if o.source == "ranger" && o.state == "limited" && o.detail == "awaiting-merge · ownership unknown" {
+        return "Merge wait"
+    }
+    label(o.state)
+}
+
+priv fn evidence_age(o: Obs, now: i64) -> str {
+    let at = timestamp(o.updated_at)
+    if at < 0 || at > now { return "—" }
+    let age = (now - at) / 1000
+    if age < 60 { return "<1m" }
+    if age < 3600 { return "${age / 60}m" }
+    if age < 86400 { return "${age / 3600}h" }
+    "${age / 86400}d"
+}
+
+priv fn ui_row(row: Work, selected: bool, pinned: bool, width: u64, color: bool, age_at: i64) -> str {
+    let o = row.item
+    let mark = if selected { "›" } else { " " }
+    let pin = if pinned { "*" } else { " " }
+    let tag = display_tag(o)
+    let meta = if age_at > 0 { evidence_age(o, age_at) } else { o.host.clone() }
+    let host = if width >= 50 { fit_cell(meta, 10) } else { "" }
+    let name = if width >= 60 { "${o.project} / ${o.title}" } else { o.title.clone() }
+    let n = if width >= 50 { width - 23 } else { width - 13 }
+    let line = "$mark$pin${fit_cell(tag, 10)} $host${fit_cell(name, n)}"
+    let tone: u64 = if o.state == "decision" { 215 } else if o.state == "working" { 115 } else if o.state == "review" { 147 } else { 180 }
+    if color && selected { return "\x1b[48;5;23m${line}\x1b[0m" }
+    decorate(line, tone, color)
+}
+
+priv fn screen(w: Workspace, columns: u64, height: u64, color: bool) -> str {
+    if columns < 36 || height < 10 { return fit_cell("Bridge · enlarge terminal", if columns > 0 { columns - 1 } else { 0 }) }
+    let width = columns - 1
+    let out: Vec<str> = []
+    let decisions: u64 = 0
+    let reviews: u64 = 0
+    let finished: u64 = 0
+    let age_at = w.now
+    for d in w.data { if d.host != w.data[0].host { age_at = 0 } }
+    let notices: u64 = 0
+    let first = ""
+    for row in w.rows {
+        if row.item.state == "decision" {
+            decisions += 1
+            if decisions == 1 { first = "First decision · ${row.item.title}" }
+        } else if turn_finished(row.item) { finished += 1 }
+        else if row.item.state == "review" { reviews += 1 }
+        else if !row.item.notice_status.is_empty() && !row.item.cached {
+            notices += 1
+            if first.is_empty() { first = "Ranger notice · ownership unknown · ${row.item.title}" }
+        }
+    }
+    let mode = if w.demo { "DEMO" } else { "LOCAL" }
+    let plural = if decisions == 1 { "" } else { "s" }
+    let headline = "BRIDGE / $mode  $decisions decision$plural"
+    if notices > 0 { headline.push(" · $notices notices") }
+    if reviews == 1 { headline.push(" · 1 review") } else { headline.push(" · $reviews reviews") }
+    if finished > 0 { headline.push(" · $finished finished") }
+    out.push(decorate(fit_cell(headline, width), 115, color))
+    let coverage: Vec<str> = []
+    for d in w.data { coverage.push("${d.source} ${d.coverage}") }
+    out.push(fit_cell(std.text.join(coverage, " · "), width))
+    let active = filter_line(w)
+    if !w.pin.is_empty() {
+        let title = "unavailable"
+        for x in w.all { if x.key == w.pin { title = x.item.title.clone() } }
+        out.push(fit_cell("Pinned · $title", width))
+    }
+    let listing = w.page == "list" || w.page == "search"
+    if listing && w.context.total > 0 {
+        let action = if w.expanded { "hide" } else { "show" }
+        out.push(fit_cell("Soma sessions ${w.context.total} · m $action", width))
+        if height >= 13 { out.push(fit_cell("${w.context.ended} ended · ${w.context.unknown} unknown", width)) }
+    }
+    if w.page == "search" { out.push(fit_cell("Search /${w.filters.query}", width)) }
+    else if !active.is_empty() && listing { out.push(fit_cell("Filters · $active", width)) }
+    let h = height - out.len() - 2
+    if !listing {
+        let lines = info(w, width)
+        let max_start = if lines.len() > h { lines.len() - h } else { 0 }
+        let start = if w.offset < max_start { w.offset } else { max_start }
+        for i in 0..h {
+            if start + i < lines.len() { out.push(fit_cell(lines[start+i], width)) }
+            else { out.push("") }
+        }
+    } else {
+        let wide = width >= 99
+        let left = if wide { width * 6 / 10 } else { width }
+        let right = if wide { width - left - 3 } else { width }
+        let side: Vec<str> = []
+        if w.selected < w.rows.len() { describe(mut side, w.rows[w.selected], right, false) }
+        side.push("")
+        side.push("IVY / RULE-BASED BRIEF")
+        if first.is_empty() { first = "No confirmed decisions in observed work." }
+        add_wrapped(mut side, first, right)
+        let count = if wide || h < 4 { h } else { h - 2 }
+        let max_start = if w.rows.len() > count { w.rows.len() - count } else { 0 }
+        let start = if w.selected > count / 2 { w.selected - count / 2 } else { 0 }
+        if start > max_start { start = max_start }
+        for i in 0..count {
+            let line = ""
+            if start+i < w.rows.len() {
+                let row = w.rows[start+i]
+                line = ui_row(row, start+i == w.selected, !w.pin.is_empty() && w.pin == row.key, left, color, age_at)
+            } else {
+                let empty = if w.rows.is_empty() && i == 0 { "No visible work · s for coverage" } else { "" }
+                line = fit_cell(empty, left)
+            }
+            if wide && i < side.len() { line.push(" │ ${fit_cell(side[i], right)}") }
+            out.push(line.clone())
+        }
+        if count < h {
+            for i in 0..2 {
+                if i+1 < side.len() { out.push(fit_cell(side[i+1], width)) }
+                else { out.push("") }
+            }
+        }
+    }
+    out.push(fit_cell(w.notice, width))
+    let footer = match w.page {
+        "filters" => "↑↓ field  Space change  Enter save  b back",
+        "search" => "Enter save   Ctrl-U clear   Esc cancel",
+        "list" if width >= 76 => "↑↓ Enter view  f filter  / search  x clear  p pin  s info  r refresh  q quit",
+        "list" => "f filter / search x clear p pin s info q quit",
+        _ => "b back (Esc)   ↑↓ scroll   q quit",
+    }
+    out.push(decorate(fit_cell(footer, width), 115, color))
+    std.text.join(out, "\n")
+}
+
+test "screen keeps small displays safe" {
+    assert screen(Workspace {}, 30, 8, false).contains("enlarge")
+    assert screen(Workspace {}, 47, 20, false).lines().len() == 20
+    assert screen(Workspace {}, 120, 25, false).contains("IVY")
+}
+
+test "display labels keep session evidence distinct from requests" {
+    let turn = Obs { source: "rex", state: "review", detail: "Turn finished · 2/2 current reports" }
+    assert display_tag(turn) == "Finished"
+    let row = Work { item: move turn }
+    let w = Workspace { rows: [move row] }
+    let out = screen(w, 120, 20, false)
+    assert out.contains("0 reviews") && out.contains("1 finished")
+    let merge = Obs { source: "ranger", state: "limited", detail: "awaiting-merge · ownership unknown" }
+    assert display_tag(merge) == "Merge wait"
+    merge.notice_status = "awaiting-merge"
+    assert display_tag(merge) == "Notice"
+    merge.cached = true
+    assert display_tag(merge) == "Cached"
+}
+
+test "narrow screens constrain text, sanitize control sequences and tolerate a vanished selection" {
+    let w = workspace(true)
+    w.selected = std.u64.MAX
+    w.notice = "demo\x1b[2J\nunsafe"
+    let out = screen(w, 47, 20, false)
+    assert !out.contains("\x1b")
+    assert out.lines().len() == 20
+    assert fit_cell("中文語", 4) == "中文"
+    assert screen(w, 80, 24, false).contains("q quit")
+}

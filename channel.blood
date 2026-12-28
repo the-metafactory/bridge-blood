@@ -1,0 +1,123 @@
+namespace bridge_blood
+
+pub fn channel_dir(instance: str) -> str {
+    if instance.len() != 36 { return "" }
+    let uuid = std.Uuid.parse(instance) catch { std.Malformed { .. } => { return "" } }
+    if uuid.version() != 4 || uuid.text() != std.text.lower(instance) { return "" }
+    if !"89abAB".contains(instance[19..20]) { return "" }
+    "/tmp/bridge-blood-$instance"
+}
+
+pub fn socket_path(dir: str, simulated: bool) -> str {
+    if simulated { "$dir/demo.sock" } else { "$dir/live.sock" }
+}
+
+pub fn remove_channel(dir: str) needs { std.sys.Fs, std.os.Libc } {
+    if !private_dir(dir) { return }
+    for name in ["pair.json", "live.sock", "demo.sock"] {
+        std.sys.Fs.remove("$dir/$name") ?? ()
+    }
+    std.os.rmdir(dir) ?? ()
+}
+
+priv fn same_user(fd: std.os.Fd) -> bool needs { std.sys.Unix } {
+    let .Some(uid) = std.os.current_euid() else { return false }
+    let peer = std.sys.Unix.peer(fd) catch { std.sys.IoError { .. } => { return false } }
+    peer.uid() == uid
+}
+
+priv fn receive_line(fd: std.os.Fd, limit: u64, timeout: u64) -> str
+    needs {std.sys.Clock, std.sys.Poll, std.sys.Fs} fails {std.sys.IoError} {
+    let poll = std.sys.Poll.open()?
+    defer { std.sys.Poll.close(mut poll) ?? () }
+    std.sys.Poll.register(mut poll, fd.borrow().raw_fd(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
+    let end = std.sys.Clock.now() + timeout
+    let data = std.bytes.Bytes.new()
+    let events: Vec<std.sys.PollEvent> = []
+    while true {
+        let now = std.sys.Clock.now()
+        if now >= end { return "" }
+        if std.sys.Poll.wait(mut poll, mut events, .Some(end-now))? == 0 { continue }
+        if std.sys.Fs.read_some(fd, mut data)? == 0 || data.len() > limit { return "" }
+        if data.view_of()[data.len()-1] == 10 { return (data.to_str() ?? "").trim() }
+    }
+    ""
+}
+
+priv fn transmit(fd: std.os.Fd, payload: [u8])
+    needs {std.sys.Clock, std.sys.Poll, std.os.Libc} fails {std.sys.IoError} {
+    if payload.len() > 8388608 { return }
+    let poll = std.sys.Poll.open()?
+    defer { std.sys.Poll.close(mut poll) ?? () }
+    std.sys.Poll.register(mut poll, fd.borrow().raw_fd(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Writable))?
+    std.os.set_nonblocking(fd) catch { std.os.Errno { .. } => { return } }
+    let events: Vec<std.sys.PollEvent> = []
+    let end = std.sys.Clock.now() + 1000000000
+    let sent: u64 = 0
+    while sent < payload.len() {
+        let now = std.sys.Clock.now()
+        if now >= end { return }
+        if std.sys.Poll.wait(mut poll, mut events, .Some(end-now))? == 0 { continue }
+        let n = std.os.send(fd, payload[sent..payload.len()]) catch {
+            std.os.Errno { code } => {
+                if code == std.os.EAGAIN { continue }
+                return
+            },
+        }
+        if n == 0 { return }
+        sent += n
+    }
+}
+
+pub fn serve_query(w: Workspace, listener: i32)
+    needs {std.sys.Unix, std.sys.Clock, std.sys.Poll, std.sys.Fs, std.os.Libc} {
+    let socket = std.os.from_raw(listener)
+    defer { let _ = std.os.into_raw(move socket) }
+    let fd = std.os.unix_accept(socket) catch { std.os.Errno { .. } => { return } }
+    defer { std.sys.Fs.close_quiet(move fd) }
+    if !same_user(fd) { return }
+    let line = receive_line(fd, 16384, 250000000) ?? ""
+    if line.is_empty() { return }
+    let args = std.json.decode<Vec<str>>(line) ?? []
+    if args.is_empty() || args.len() > 8 { return }
+    let answer = reply(w, args)
+    transmit(fd, "$answer\n") ?? ()
+}
+
+priv fn fetch_workspace(args: Vec<str>, instance: str)
+    -> str needs {std.sys.Env, std.sys.Unix, std.sys.Clock, std.sys.Poll, std.sys.Fs, std.os.Libc}
+    fails {std.sys.IoError} {
+    let dir = channel_dir(instance)
+    if dir.is_empty() || !private_dir(dir) { return "" }
+    let simulated = args.contains("--demo") || (std.os.env("BRIDGE_DEMO") ?? "") == "1"
+    let fd = std.sys.Unix.connect(socket_path(dir, simulated))?
+    defer { std.sys.Fs.close_quiet(move fd) }
+    if !same_user(fd) { return "" }
+    let line = std.json.encode(args)
+    if line.len() >= 16384 { return "" }
+    std.os.send_all(fd, "$line\n") catch { std.os.Errno { .. } => { return "" } }
+    receive_line(fd, 8388608, 5000000000)?
+}
+
+pub fn query_channel(args: Vec<str>) -> u8
+    needs {std.sys.Env, std.sys.Unix, std.sys.Clock, std.sys.Poll, std.sys.Fs, std.os.Libc, std.sys.Stdio} {
+    let instance = std.os.env("BRIDGE_INSTANCE") ?? ""
+    let result = if instance.is_empty() {
+        r#"{"ok":false,"error":"missing-BRIDGE_INSTANCE"}"#
+    } else {
+        fetch_workspace(args, instance) ?? ""
+    }
+    if result.is_empty() { result = r#"{"ok":false,"error":"channel-unavailable"}"# }
+    std.sys.Stdio.write_out("$result\n") ?? ()
+    let obj = std.json.Cursor.new(result)
+    if obj.bool_or("ok", false) ?? false { 0 }
+    else if (obj.str_or("error", "") ?? "") == "usage" { 2 } else { 1 }
+}
+
+test "channel paths accept only v4 identifiers, isolate modes" {
+    assert channel_dir("../../another-user").is_empty()
+    assert channel_dir("00000000-0000-0000-0000-000000000000").is_empty()
+    let dir = channel_dir("12345678-1234-4123-A123-123456789ABC")
+    assert !dir.is_empty()
+    assert socket_path(dir, true) != socket_path(dir, false)
+}

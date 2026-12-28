@@ -1,0 +1,107 @@
+namespace bridge_blood
+
+priv fn refresh(mut w: Workspace, pair: Pair) needs {std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process} {
+    let data = if w.demo { demo(w.online) } else { live(pair) }
+    w.now = now_ms()
+    replace_data(mut w, data)
+}
+
+priv fn terminal_keys(mut w: Workspace, input: str) -> str needs {std.sys.Fs, std.sys.Env, std.os.Libc} {
+    let i: u64 = 0
+    while i < input.len() {
+        let start = i
+        i += std.text.decode_char(input, i).len
+        if input.byte(start) == 27 && i + 1 < input.len() && input.byte(i) == 91 && input.byte(i+1) >= 65 && input.byte(i+1) <= 68 {
+            i += 2
+        }
+        let k = input[start..i].clone()
+        if k == "\x03" || k == "\x04" || (k == "q" && w.page != "search") { return "quit" }
+        if k == "r" && w.page != "filters" && w.page != "search" { return "refresh" }
+        key(mut w, k)
+        if w.dirty { save_settings(mut w) }
+    }
+    "draw"
+}
+
+priv fn interact(mut w: Workspace, pair: Pair, listener: i32) needs {
+    std.sys.Stdio, std.sys.Tty, std.sys.Poll, std.sys.Signals, std.sys.Clock, std.sys.Fs,
+    std.sys.Process, std.sys.Env, std.sys.Unix, std.os.Libc
+} fails { std.sys.IoError } {
+    let signals = std.sys.Signals.open([.Int, .Term, .Hup, .Quit])?
+    defer { std.sys.Signals.close(move signals) ?? () }
+    let stdin = std.os.from_raw(0)
+    defer { let _ = std.os.into_raw(move stdin) }
+    let mode = std.sys.Tty.raw_mode(stdin)?
+    defer { std.sys.Tty.restore(stdin, mode) ?? () }
+    let poll = std.sys.Poll.open()?
+    defer { std.sys.Poll.close(mut poll) ?? () }
+    std.sys.Poll.register(mut poll, 0, std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
+    if listener >= 0 {
+        std.sys.Poll.register(mut poll, listener, std.sys.Token { raw: 2 }, std.sys.Interest.of(.Readable))?
+    }
+    std.sys.Stdio.write_out("\x1b[?1049h\x1b[?25l")?
+    defer { std.sys.Stdio.write_out("\x1b[0m\x1b[?25h\x1b[?1049l") ?? () }
+    let color = (std.os.env("NO_COLOR") ?? "").is_empty()
+    let previous: u64 = 0
+    let events: Vec<std.sys.PollEvent> = []
+    let pending = true
+    let reload = true
+    let next_refresh: u64 = 0
+    while true {
+        if std.sys.Signals.try_recv(signals)? is .Some(_) { break }
+        if reload || (!w.demo && w.page == "list" && std.sys.Clock.now() >= next_refresh) {
+            if w.data.is_empty() { std.sys.Stdio.write_out("\x1b[HBRIDGE / Reading local metadata…")? }
+            refresh(mut w, pair)
+            next_refresh = std.sys.Clock.now() + 60000000000
+            pending = true
+            reload = false
+        }
+        let size = std.sys.Tty.winsize(stdin)?
+        let dims = size.cols.to_u64() * 65536 + size.rows.to_u64()
+        if pending || dims != previous {
+            let frame = screen(w, size.cols.to_u64(), size.rows.to_u64(), color).replace("\n", "\x1b[K\r\n")
+            std.sys.Stdio.write_out("\x1b[H${frame}\x1b[K\x1b[J")?
+            previous = dims
+            pending = false
+        }
+        events.clear()
+        let _ = std.sys.Poll.wait(mut poll, mut events, .Some(200000000))?
+        for event in events {
+            if event.token.raw == 2 { serve_query(w, listener); continue }
+            let input = std.bytes.Bytes.new()
+            if std.sys.Stdio.read_in(mut input)? == 0 { return }
+            let action = terminal_keys(mut w, input.to_str() ?? "")
+            if action == "quit" { return }
+            reload = action == "refresh"
+            pending = true
+        }
+    }
+}
+
+priv fn run_workspace(simulated: bool, once: bool) needs {
+    std.sys.Stdio, std.sys.Tty, std.sys.Poll, std.sys.Signals, std.sys.Clock, std.sys.Fs,
+    std.sys.Process, std.sys.Env, std.sys.Unix, std.os.Libc
+} fails { std.sys.IoError } {
+    let w = workspace(simulated)
+    if once {
+        refresh(mut w, Pair {})
+        let h = if w.rows.len() < 18 { 28 } else { w.rows.len()+10 }
+        std.sys.Stdio.write_out("${screen(w, 120, h, false)}\n")?
+        return
+    }
+    load_settings(mut w)
+    let instance = std.os.env("BRIDGE_INSTANCE") ?? ""
+    if instance.is_empty() {
+        interact(mut w, Pair {}, -1)?
+    } else {
+        let dir = channel_dir(instance)
+        if dir.is_empty() { fail std.sys.io_of(std.os.EINVAL, "instance") }
+        std.sys.Fs.create_dir_mode(dir, 448)?
+        defer { remove_channel(dir) }
+        let socket = socket_path(dir, simulated)
+        let listener = std.sys.Unix.listen_with_mode(socket, 4, 384)?
+        defer { std.sys.Fs.close_quiet(move listener) }
+        let pair = if !simulated && (std.os.env("BRIDGE_EXPECT_PAIR") ?? "") == "1" { read_pair() } else { Pair {} }
+        interact(mut w, pair, listener.borrow().raw_fd())?
+    }
+}
