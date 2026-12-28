@@ -72,7 +72,7 @@ priv fn question_start(s: str, heading: bool) -> bool {
     while i < s.len() && s.byte(i) >= 48 && s.byte(i) <= 57 { i += 1 }
     if i > start && i < s.len() && (s.byte(i) == 58 || s.byte(i) == 46 || s.byte(i) == 41) { return true }
     if !heading { return false }
-    for prefix in ["should i ","should we ","shall i ","would you ","do you ","can you ","could you ","which ","what ","how "] {
+    for prefix in ["should i ","should we ","shall i ","want me to ","would you ","do you ","can you ","could you ","which ","what ","how "] {
         if s.starts_with(prefix) { return true }
     }
     false
@@ -82,7 +82,7 @@ priv fn standalone_start(s: str) -> bool {
     for prefix in ["can you believe ","could you believe ","can you imagine ","could you imagine "] {
         if s.starts_with(prefix) { return false }
     }
-    for prefix in ["should i ","should we ","shall i ","would you like ","do you want ","do you prefer ","can you ","could you "] {
+    for prefix in ["should i ","should we ","shall i ","want me to ","would you like ","do you want ","do you prefer ","can you ","could you "] {
         if s.starts_with(prefix) { return true }
     }
     false
@@ -376,4 +376,16 @@ test "standalone closing ask excludes earlier truncated turns and Claude prompt 
     assert closing_questions(["⏺ Shall I file it?", "❯ yes", "❯"]).is_empty()
     assert closing_questions(["⏺ All done.", "new task? /clear to save 56k tokens", "────","❯"]).is_empty()
     assert closing_questions(["⏺ All done.", "────","❯ Shall I file it?"]).is_empty()
+}
+
+test "Want me to offers after numbered status bullets use only the closing question" {
+    let offer = "Want me to relink those items and then reproject into all four tools?"
+    let lines = recent_text("⏺ Notes\n  - Q24: the old material.\n  - Q30: 17 other items.\n\n  $offer\n────────\n❯\n────────")
+    assert closing_questions(lines) == [offer.clone()]
+    assert closing_questions(["⏺ Want me to relink", "the items?", "❯"]) == ["Want me to relink the items?"]
+    assert closing_questions(["Questions for you", "- Want me to relink?", "- Should I test?", "❯"]) ==
+        ["Want me to relink?", "Should I test?"]
+    assert closing_questions(["- Q31: Want me to relink?", "❯"]) == ["Q31: Want me to relink?"]
+    assert closing_questions(["- Q30: Already handled.", "────────", "❯ Want me to relink?"]).is_empty()
+    assert closing_questions(["⏺ Want me to relink? Yes, already done.", "❯"]).is_empty()
 }
