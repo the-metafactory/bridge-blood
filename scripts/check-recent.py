@@ -25,11 +25,13 @@ pub fn main() -> u8 {
         let expected = scenario == "agent" || questions
         if questions {
             if !open_questions(mut w).is_empty() { return 6 }
-            if w.composer.questions != ["Q28: Should I publish? Check fixture-secret.", "Q29: Should I test?"] { return 7 }
+            if scenario == "questions-single" {
+                if w.composer.questions != ["Shall I file an issue for fixture-secret?"] { return 10 }
+            } else if w.composer.questions != ["Q28: Should I publish? Check fixture-secret.", "Q29: Should I test?"] { return 7 }
             w.pin = "other"
             if fresh_composer(w) { return 8 }
             w.pin = ""
-            if fresh_composer(w) != (scenario == "questions") || w.composer.approved { return 9 }
+            if fresh_composer(w) != (scenario == "questions" || scenario == "questions-single") || w.composer.approved { return 9 }
             w.composer = Composer {}
         }
         if screen(w, 120, 40, false).contains("fixture-secret") != expected { return 2 }
@@ -91,6 +93,11 @@ elif a[:4] == ["do", "-s", sid, "-e"]:
     out = dict(session=sid,block=bid,pid=11,text="fixture-secret")
     if questions:
         out["text"] = "⏺ Questions for you\n- Q28: Should I publish? Check fixture-secret.\n- Q29: Should I test?\n────────\n❯ Suggested text"
+        if case == "questions-single":
+            count = "121k" if fresh else "119.2k"
+            rule = "─" * 194
+            out["text"] = ("⏺ Previous report.…\n⏺ No new findings.\n  Shall I file an issue for fixture-secret?\n"
+                           f"   new task? /clear to save {count} tokens\n{rule}\n❯ yes, file it\n{rule}\n○ status")
         if fresh:
             out["text"] += "\n────────\ncontext 80%"
             assert 'action="bridge_detect"' in a[4] and a[4].count("not same_turn()") == 2
@@ -113,7 +120,7 @@ with tempfile.TemporaryDirectory(prefix="bridge-recent-") as scratch:
     rex = tmp / "rex"
     rex.write_text("#!" + sys.executable + "\n" + FAKE)
     rex.chmod(0o700)
-    for case in ("agent", "changed", "shell", "self", "questions", "questions-context", "questions-turn"):
+    for case in ("agent", "changed", "shell", "self", "questions", "questions-context", "questions-turn", "questions-single"):
         folder = tmp / case
         folder.mkdir()
         env = dict(PATH=scratch, HOME=scratch, CASE=case)
