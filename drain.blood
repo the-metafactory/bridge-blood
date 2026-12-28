@@ -41,8 +41,18 @@ priv fn receipt_matches(body: str, key: str, off: bool) -> bool {
         (r.bool_or("was",!off) ?? !off) == off
 }
 
+priv fn ranger_bin(home:str) -> str { "$home/.local/bin/ranger" }
+priv fn ranger_config(home:str) -> str { "$home/.config/ranger/ranger.yaml" }
+
+priv fn default_ranger_home() -> str needs {std.sys.Env} {
+    let home = std.os.env("HOME") ?? ""
+    let path = ranger_config(home)
+    if !home.starts_with("/") || clean(home) != home || (std.os.env("RANGER_CONFIG") ?? path) != path { return "" }
+    home
+}
+
 priv fn send_drain(home: str, config: str, key: str, off: bool) -> bool needs {std.sys.Process} {
-    let cmd = std.sys.command("$home/.local/bin/ranger")
+    let cmd = std.sys.command(ranger_bin(home))
     std.sys.arg(mut cmd,"drain")
     std.sys.arg(mut cmd,"--map")
     std.sys.arg(mut cmd,key)
@@ -91,10 +101,9 @@ priv fn change_gate(key: str, off: bool, before: DrainPreview) -> u8 needs {std.
         std.sys.Stdio.eprintln("A terminal is required for approval. No changes made.")
         return 2
     }
-    let home = std.os.env("HOME") ?? ""
-    let config = "$home/.config/ranger/ranger.yaml"
-    if !home.starts_with("/") || clean(home) != home || (std.os.env("RANGER_CONFIG") ?? config) != config ||
-        key.starts_with("-") || !key.contains("#") || key.contains(" ") {
+    let home = default_ranger_home()
+    let config = ranger_config(home)
+    if home.is_empty() || key.starts_with("-") || !key.contains("#") || key.contains(" ") {
         std.sys.Stdio.eprintln("Require the default local Ranger config and an exact map key.")
         return 1
     }

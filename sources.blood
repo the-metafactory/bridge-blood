@@ -125,7 +125,7 @@ pub fn ranger_snapshot(host: str, body: str, now: i64) -> Reading {
             let fresh = !has(card,"stale") || (card.opt_bool("stale") ?? .None).is_some()
             let notice = status == "parked" || status == "failed" || status == "awaiting-merge"
             let key:Vec<str> = [list.clone(), repo.clone(), node.clone()]
-            let obs = Obs { source:"ranger", host:host.clone(), id:std.json.encode(key),
+            let obs = Obs { ranger: ranger_target(card,list), source:"ranger", host:host.clone(), id:std.json.encode(key),
                 project:clean(repo), agent:"Ranger", title:clean("#$node ${jtext(card,"title")}"),
                 state:"limited", detail:clean("$status · ownership unknown") }
             if v1 && valid_key(attempt) && valid_key(session) && fresh &&

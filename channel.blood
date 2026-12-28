@@ -87,6 +87,19 @@ pub fn serve_query(mut w: Workspace, listener: i32) -> bool
         return before != w.composer.stage
     }
     if line.len() >= 16384 { return false }
+    if args[0] == "request-pause" && args.len() == 2 {
+        let reason = begin_control(mut w,args[1],.Drain,true)
+        let obj = std.json.object()
+        obj.push("ok",.Bool(reason.is_empty()))
+        obj.push("sent",.Bool(false))
+        if reason.is_empty() {
+            obj.push("map",text_value(w.control.target.map))
+            obj.push("state",text_value("awaiting-operator"))
+        } else { obj.push("error",text_value(reason)) }
+        let response = obj.finish().encode()
+        transmit(fd, "$response\n") ?? ()
+        return reason.is_empty()
+    }
     let answer = if args[0] == "sleep" { reply_at(w, args, now_ms()) } else { reply(w, args) }
     transmit(fd, "$answer\n") ?? ()
     false
