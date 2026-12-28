@@ -104,3 +104,9 @@ For manual pairing, set the same fresh UUID v4 in `BRIDGE_INSTANCE` in two shell
 - The same-user query socket and optional launch receipt use a private `/tmp/bridge-blood-<uuid>/` directory. Demo and live use distinct sockets.
 - Bridge reads metadata and never sends input to workers, reads transcripts or dispatches retries. The paired agent retains its own permissions. Target and timeout policies are standalone tested rules.
 - For an additional terminal walkthrough, run `python3 scripts/check-terminal.py` after building. This opens temporary pseudoterminals and exercises both simulated and live local readings with temporary filter storage.
+
+## Optional demo parity check
+
+After building, run `python3 scripts/check-parity.py`. This check requires Python 3 with Unix pseudoterminal support, Bun on `PATH` and the original TypeScript checkout at `../bridge`. It uses only the Python standard library and imports the reference workspace and query functions through Bun.
+
+The check compares 77 parsed JSON replies across 11 successive demo states, covering pinning, disconnects, search, filters and explicit inspection keys. It waits for each terminal redraw, uses temporary settings and a fresh instance UUID, and checks that the socket directory disappears on exit. It starts neither Rex nor a model.
