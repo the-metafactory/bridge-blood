@@ -48,6 +48,15 @@ Use the first command for the workspace or the second for a standalone JSON repo
 
 **c** shows sleep impact across the inventory even when the list is filtered. The page refreshes about once a minute. Press **r** for a fresh reading or **s** for source coverage by host. **Could stop** lists active Laptop work. **Continues on Mini** lists active Mini work. These estimates require a Rex activity report less than five minutes old and a known execution host. A Mini job can still depend on a laptop device that Bridge cannot see. Check **Unknown** and coverage gaps before closing the laptop. A missing connection leaves the outcome open. Bridge leaves sleep settings unchanged and cannot restart work.
 
+### Verify a laptop over SSH
+
+If SSH already works from the Mini to the laptop, you can use it directly without Tailscale. Replace `laptop.local` with the laptop’s SSH address. A local network address may stop working when either machine changes networks.
+
+1. In a local terminal on the laptop, run `rex whoami --json` and note its server’s `host_id`. A Rex client viewing a Mini session can report the Mini’s identity. Never use a connected client as evidence of a laptop server.
+2. On the Mini, run `rex -S ssh://laptop.local whoami --json`. Verify that the returned `host_id` matches the laptop’s local server and differs from the Mini’s. Stop if those checks fail.
+3. If the verified server has no label yet, register it on the Mini with `rex hosts add registered-label ssh://laptop.local`.
+4. Run `rex hosts check registered-label` and read the status and detail. Then run `rex hosts --json`. Bridge needs both a reachable server and one exact, unheld label with the matching saved `host.host_id`. A new label can be reachable while its saved ID is missing. Leave remote readings disabled until the identity matches.
+
 ## Read the Command centre
 
 The header counts visible rows. **Working** means a source reports active work. **Finished** means a Rex turn ended. Check the evidence before treating an ended turn as a completed task or a request for review.
