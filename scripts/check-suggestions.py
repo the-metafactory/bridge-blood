@@ -23,12 +23,15 @@ def run(tmp, *args, code=0):
     return result.stdout
 
 
-def preview(tmp, command, *ids):
-    args = command, "--demo", *ids
+def preview(tmp, command, *options):
+    args = command, "--demo", *options
     body = json.loads(run(tmp, *args, "--json"))
     assert body["ok"] is True and body["demo"] is True and body["simulated"] is True
     text = run(tmp, *args)
-    assert text.startswith("SIMULATED " + ("SUGGESTIONS" if command == "suggest" else "PROPOSAL"))
+    heading = "SUGGESTIONS" if command == "suggest" else "PROPOSAL"
+    if "--brief" in options:
+        heading = "BRIEFING"
+    assert text.startswith("SIMULATED " + heading)
     assert "No changes made." in text and all(len(line) <= 44 for line in text.splitlines())
     return body, " ".join(text.split())
 
@@ -38,6 +41,16 @@ def check(tmp):
     rows = body["suggestions"]
     assert [s["id"] for s in rows] == list(CASES)
     assert "Create ·" not in listing
+    # Both new and exploratory leads share one slot outside unfinished work.
+    brief, summary = preview(tmp, "suggest", "--brief")
+    assert brief == {**body, "briefing": True, "suggestions": rows[:2]}
+    assert [s["kind"] for s in brief["suggestions"]] == ["continue", "new"]
+    for record in (brief, *brief["suggestions"]):
+        assert {"attention", "decision", "decisions", "decisionCount", "needsYou"}.isdisjoint(record)
+    assert "Ideas only. No decision counts." in summary
+    assert summary.index(rows[0]["id"]) < summary.index(rows[1]["id"])
+    assert rows[2]["id"] not in summary and rows[2]["title"] not in summary
+    assert len(summary) < len(listing) and "Create ·" not in summary
     for item in rows:
         key = item["id"]
         kind, project, flags = CASES[key]
@@ -74,9 +87,14 @@ def check(tmp):
 
     for args in (("suggest",), ("propose", "grove-preview"), ("suggest", "--live"),
                  ("suggest", "--demo", "extra"), ("propose", "--demo"),
+                 ("suggest", "--brief"), ("suggest", "--brief", "--demo"),
+                 ("suggest", "--demo", "--brief", "--brief"), ("propose", "--demo", "--brief"),
+                 ("propose", "--demo", "grove-preview", "--brief"),
                  ("propose", "--demo", "orbit-notes", "--approve"), ("propose", "--demo", "--apply")):
         assert "Usage:" in run(tmp, *args, code=2)
         assert json.loads(run(tmp, *args, "--json", code=2)) == {"ok": False, "error": "usage"}
+    misplaced = run(tmp, "suggest", "--demo", "--json", "--brief", code=2)
+    assert json.loads(misplaced) == {"ok": False, "error": "usage"}
     for invalid in ("atlas", "Atlas-accessibility", "1", "grove-preview-extra"):
         args = "propose", "--demo", invalid
         assert "Unknown suggestion ID" in run(tmp, *args, code=2)
@@ -92,4 +110,4 @@ with tempfile.TemporaryDirectory(prefix="bridge-suggestions-") as scratch:
     tools = set(tmp.iterdir())
     check(tmp)
     assert set(tmp.iterdir()) == tools
-    print("PASS · suggestion evidence, exact selection, setup choices and approval boundary")
+    print("PASS · suggestion briefing, evidence, exact selection, setup choices and approval boundary")
