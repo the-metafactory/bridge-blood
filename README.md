@@ -123,6 +123,8 @@ For selection recovery and the older-turn toggle, run `python3 scripts/check-ref
 - **Q51 · Choosing the reviewer.** Ivy will verify that the named agent is assigned to the work. If the request is ambiguous, Ivy will ask which agent to use before dispatch.
 - **Q52 · Waiting for a session.** If the laptop is online but the reviewer’s session is absent, Bridge will queue the request. The default deadline is 24 hours unless the operator specifies another. Ivy will ask before starting any session that could incur model costs. Before dispatch, Bridge will recheck the deadline, assignment, session availability and authorization. Expired requests will stay unsent.
 - **Q53 · Losing contact after acceptance.** The reviewer will retain ownership. The Mini will track the gap and check the reviewer’s progress and any result when the laptop reconnects. Ivy will ask the operator before reassigning the review.
+- **Q54 · Keeping the requested revision.** A review requested for revision A will stay pinned to A. If the branch advances, Ivy will flag the change and follow the latest revision only when the operator explicitly asks.
+- **Q55 · Verifying the report.** Before marking the review verified, Ivy will check that the report identifies the requested revision, covers the requested scope and links to supporting evidence. If any check fails, Ivy will flag the gaps and leave the review unverified.
 
 ## Optional demo parity check
 
