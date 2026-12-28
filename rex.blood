@@ -16,7 +16,7 @@ priv fn rex_request(args:Vec<str>,start:u64) -> str needs {std.sys.Process,std.s
     let argv:Vec<str> = ["-u","REX_SERVER","rex","--autostart=false","--timeout","1s"]
     for arg in args { argv.push(arg.clone()) }
     let out = run_capture("/usr/bin/env",argv,1500000000)
-    if out.len() > 1048576 { return "" }
+    if out.len() > 1048576 || !valid_document(out) { return "" }
     out
 }
 
@@ -93,11 +93,14 @@ priv fn block_args(p:Pane,method:str)->Vec<str> {
     ["block","call","-s",p.session.clone(),"-b",p.block.clone(),method.clone(),"{}"]
 }
 
-priv fn rex_blocks(mut result:Reading,mut seen:Set<str>,pair:Pair,session:str,title:str,server:str,body:str,start:u64)
+priv fn rex_blocks(mut result:Reading,mut seen:Set<str>,pair:Pair,origin:Pane,title:str,body:str,start:u64)
     needs {std.sys.Process,std.sys.Clock} fails {std.json.Bad} {
+    let session = origin.session.clone()
+    let server = origin.server.clone()
     let blocks = std.json.Cursor.new(body).field("blocks")?
     loop {
         let .Some(b) = blocks.next_elem()? else { break }
+        if jtext(b,"creator_name") == "" { result.coverage = "partial"; continue }
         if jtext(b,"creator_name") != "com.superlogical.terminal" { continue }
         let window = jtext(b,"window_id")
         let id = jtext(b,"block_id")
@@ -115,7 +118,7 @@ priv fn rex_blocks(mut result:Reading,mut seen:Set<str>,pair:Pair,session:str,ti
         let item = rex_observe(result.host,pane,status,proc)
         if item.title == "" {
             let fallback = if title == "" {"Rex terminal"} else {clean(title)}
-            let raw = if item.detail == "No verified foreground process" {""} else {
+            let raw = if proc == "" || item.agent == "Rex" {""} else {
                 rex_request(block_args(pane,"title"),start)
             }
             item.title = pane_title(proc,raw,fallback)
@@ -141,7 +144,8 @@ pub fn read_rex(host:str,pair:Pair) -> Reading needs {std.sys.Process,std.sys.Cl
         let session = jtext(row,"session_id")
         if !full_id(session,"session:") { result.coverage = "partial"; continue }
         let blocks = rex_request(["block","ls","-s",session.clone(),"--json"],start)
-        let parsed = try rex_blocks(mut result,mut seen,pair,session,jtext(row,"label"),server,blocks,start)
+        let origin = Pane {server:server.clone(), session:move session}
+        let parsed = try rex_blocks(mut result,mut seen,pair,origin,jtext(row,"label"),blocks,start)
         if parsed.is_err() { result.coverage = "partial" }
     }
     result.message = "${result.items.len()} terminal panes"
