@@ -1,0 +1,96 @@
+namespace bridge_blood
+
+// Dependency describes execution and required devices, never the display pane.
+@derive(Copy)
+priv enum SleepDependency { Laptop, Independent, Unknown }
+
+@derive(Copy)
+priv enum SleepCoverage { Fresh, Stale, Incomplete }
+
+priv struct SleepEvidence {
+    key: str,
+    dependency: SleepDependency = .Unknown,
+    coverage: SleepCoverage = .Incomplete,
+}
+
+priv struct SleepSummary {
+    could_stop: Vec<str> = [],
+    continues: Vec<str> = [],
+    unknown: Vec<str> = [],
+}
+
+priv fn sleep_summary(work: Vec<SleepEvidence>) -> SleepSummary {
+    let summary = SleepSummary {}
+    for item in work {
+        match (item.coverage, item.dependency) {
+            (.Fresh, .Laptop) => summary.could_stop.push(item.key.clone()),
+            (.Fresh, .Independent) => summary.continues.push(item.key.clone()),
+            _ => summary.unknown.push(item.key.clone()),
+        }
+    }
+    summary
+}
+
+@derive(Copy)
+priv enum DeviceTestState { Unknown, Disconnected, Completed, StoppedWithoutResult }
+
+@derive(Copy)
+priv struct WakeCheck {
+    state: DeviceTestState = .Unknown,
+    same_identity: bool = false,
+    same_inputs: bool = false,
+    same_device: bool = false,
+    permission_valid: bool = false,
+}
+
+@derive(Copy)
+priv enum WakeDecision { Pending, VerifyResult, Hold, AskBeforeNewAttempt }
+
+// A stopped test is an interrupted attempt, not proof of non-delivery.
+priv fn after_wake(check: WakeCheck) -> WakeDecision {
+    match check.state {
+        .Unknown | .Disconnected => .Pending,
+        .Completed => .VerifyResult,
+        .StoppedWithoutResult => {
+            if check.same_identity && check.same_inputs && check.same_device && check.permission_valid {
+                .AskBeforeNewAttempt
+            } else { .Hold }
+        },
+    }
+}
+
+test "sleep impact lists dependent work first and keeps independent Mini work separate" {
+    let impact = sleep_summary([
+        SleepEvidence { key: "Mini via Rex", dependency: .Independent, coverage: .Fresh },
+        SleepEvidence { key: "hardware test", dependency: .Laptop, coverage: .Fresh },
+        SleepEvidence { key: "local job", dependency: .Laptop, coverage: .Fresh },
+        SleepEvidence { key: "unclear" },
+    ])
+    assert impact.could_stop.len() == 2 && impact.could_stop[0] == "hardware test"
+    assert impact.could_stop[1] == "local job"
+    assert impact.continues.len() == 1 && impact.continues[0] == "Mini via Rex"
+    assert impact.unknown.len() == 1 && impact.unknown[0] == "unclear"
+}
+
+test "sleep impact never infers dependencies from titles or incomplete observations" {
+    let impact = sleep_summary([
+        SleepEvidence { key: "Laptop pane", coverage: .Fresh },
+        SleepEvidence { key: "device", dependency: .Laptop, coverage: .Stale },
+        SleepEvidence { key: "Mini", dependency: .Independent, coverage: .Incomplete },
+    ])
+    assert impact.could_stop.is_empty() && impact.continues.is_empty()
+    assert impact.unknown.len() == 3
+}
+
+test "wake recovery asks even with exact inputs, same device and valid permission" {
+    let check = WakeCheck { state: .StoppedWithoutResult, same_identity: true, same_inputs: true,
+        same_device: true, permission_valid: true }
+    assert after_wake(check) is .AskBeforeNewAttempt
+    assert after_wake(WakeCheck { same_identity: false, ..check }) is .Hold
+    assert after_wake(WakeCheck { same_device: false, ..check }) is .Hold
+    assert after_wake(WakeCheck { same_inputs: false, ..check }) is .Hold
+    assert after_wake(WakeCheck { permission_valid: false, ..check }) is .Hold
+    assert after_wake(WakeCheck { state: .Completed, ..check }) is .VerifyResult
+    assert after_wake(WakeCheck { state: .Disconnected, ..check }) is .Pending
+    assert after_wake(WakeCheck {}) is .Pending
+}
