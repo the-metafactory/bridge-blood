@@ -1,0 +1,167 @@
+namespace bridge_blood
+
+priv fn receipt(pair:Pair) -> str {
+    std.json.encode<Vec<str>>([pair.session.clone(),pair.bridge.clone(),pair.agent.clone()])
+}
+
+priv fn publish_pair(instance:str,pair:Pair) -> bool needs {std.os.Libc,std.sys.Fs,std.sys.Clock} {
+    let dir = channel_dir(instance)
+    if dir == "" { return false }
+    for _i in 0..100 {
+        if private_dir(dir) {
+            let file = std.path.OsPath.from_str("$dir/pair.json")
+            let fd = std.sys.Fs.open_mode_os(file,.CreateNew,384) ?? return false
+            defer { std.sys.Fs.close_quiet(move fd) }
+            let result = try std.sys.Fs.write_all(fd,receipt(pair))
+            return result.is_ok()
+        }
+        std.sys.Clock.sleep(std.time.millis(25))
+    }
+    false
+}
+
+priv fn parse_pair(body:str,anchor:str) -> Pair {
+    let ids = std.json.decode<Vec<str>>(body) ?? return Pair {}
+    if ids.len() != 3 || ids[1] != anchor || ids[2] == anchor || !full_id(ids[0],"session:") ||
+        !full_id(ids[1],"block:") || !full_id(ids[2],"block:") { return Pair {} }
+    Pair { session:ids[0].clone(),bridge:ids[1].clone(),agent:ids[2].clone() }
+}
+
+pub fn read_pair() -> Pair needs {std.os.Libc,std.sys.Fs,std.sys.Env,std.sys.Clock} {
+    let dir = channel_dir(std.os.env("BRIDGE_INSTANCE") ?? "")
+    let anchor = std.os.env("REX_BLOCK") ?? ""
+    if dir == "" || !private_dir(dir) || !full_id(anchor,"block:") { return Pair {} }
+    let path = "$dir/pair.json"
+    for _i in 0..100 {
+        if private_file(path,512) {
+            let bytes = std.sys.Fs.read_regular_bounded_nofollow(path,512) ?? return Pair {}
+            let pair = parse_pair(bytes.to_str() ?? "",anchor)
+            if pair.agent != "" { return pair }
+        }
+        std.sys.Clock.sleep(std.time.millis(25))
+    }
+    Pair {}
+}
+
+priv struct LaunchPlan {
+    cwd:str, instance:str, label:str, agent:str, program:str, guide:str, simulated:bool
+}
+
+priv fn command_args(plan:LaunchPlan,session:str,anchor:str) -> Vec<str> {
+    let left = session.is_empty()
+    let args:Vec<str> = if left { ["new",plan.label.clone()] }
+        else { ["split","-s",session.clone(),"-b",anchor.clone(),"--split=right","--focus=false","--label","Ivy"] }
+    let mode = if plan.simulated { "1" } else { "0" }
+    let flags:Vec<str> = ["--json","--shell=none","--cwd",plan.cwd.clone(),"--","/usr/bin/env",
+        "BRIDGE_INSTANCE=${plan.instance}","BRIDGE_DEMO=$mode"]
+    for flag in flags { args.push(flag.clone()) }
+    if left {
+        if !plan.simulated { args.push("BRIDGE_EXPECT_PAIR=1") }
+        args.push("${plan.cwd}/bridge_blood")
+        args.push(if plan.simulated { "demo" } else { "start" })
+    } else {
+        args.push(plan.program.clone())
+        if plan.agent == "claude" {
+            args.push("--append-system-prompt")
+            args.push(plan.guide.clone())
+        } else {
+            args.push("-c")
+            args.push(r#"project_doc_fallback_filenames=["BRIDGE.md"]"#)
+        }
+    }
+    args
+}
+
+priv fn launch_rex(args:Vec<str>) -> str needs {std.sys.Process} {
+    let argv:Vec<str> = ["-u","REX_SERVER","rex","--timeout","5s"]
+    for arg in args { argv.push(arg.clone()) }
+    run_capture("/usr/bin/env",argv,10000000000)
+}
+
+priv fn created_id(c:std.json.Cursor,first:bool) -> str {
+    let win = if first {
+        let windows = c.field("initial_windows") ?? return ""
+        windows.index(0) ?? return ""
+    } else { c }
+    let ids = win.field("block_ids") ?? return ""
+    let block = ids.index(0) ?? return ""
+    block.as_str() ?? ""
+}
+
+pub fn launch(args:Vec<str>) -> u8 needs {std.sys.Stdio,std.sys.Process,std.sys.Fs,std.sys.Clock,std.os.Libc} {
+    let demo_mode = false
+    let dry = false
+    let agent = ""
+    let i:u64 = 0
+    loop {
+        if i == args.len() { break }
+        let arg = args[i].clone()
+        i += 1
+        if arg == "--demo" { demo_mode = true }
+        else if arg == "--dry-run" { dry = true }
+        else if arg == "--agent" && agent == "" && i < args.len() && (args[i] == "codex" || args[i] == "claude") {
+            agent = args[i].clone()
+            i += 1
+        } else {
+            std.sys.Stdio.eprintln("Usage: ./bridge_blood launch [--demo] [--agent claude|codex] [--dry-run]")
+            return 2
+        }
+    }
+    if agent == "" { agent = "codex" }
+    let cwd = run_capture("/bin/pwd",["-P"],1000000000).trim()
+    let instance = run_capture("/usr/bin/uuidgen",[],1000000000).trim()
+    let program = if dry {agent.clone()} else {run_capture("/usr/bin/which",[agent.clone()],1000000000).trim()}
+    let guide = std.sys.Fs.read_text("BRIDGE.md") ?? ""
+    if cwd == "" || guide.trim() == "" || channel_dir(instance) == "" || (!dry && (!program.starts_with("/") ||
+        !(std.sys.Fs.exists("$cwd/bridge_blood") ?? false))) {
+        std.sys.Stdio.eprintln("Launch requires the project directory, built bridge_blood, BRIDGE.md and selected agent on PATH.")
+        return 1
+    }
+    let plan = LaunchPlan {cwd:move cwd,instance:instance.clone(),label:"bridge-${instance[0..8]}",agent:agent.clone(),
+        program:move program,guide:move guide,simulated:demo_mode}
+    let create = command_args(plan,"","")
+    if dry {
+        let split = command_args(plan,"<session>","<anchor>")
+        let commands = std.json.encode<Vec<Vec<str>>>([move create,move split])
+        std.sys.Stdio.write_out("{\"dryRun\":true,\"commands\":$commands}\n") ?? return 1
+        return 0
+    }
+    let body = launch_rex(create)
+    let first = std.json.Cursor.new(body)
+    let session = jtext(first,"session_id")
+    let anchor = created_id(first,true)
+    if !valid_document(body) || !full_id(session,"session:") || !full_id(anchor,"block:") {
+        std.sys.Stdio.eprintln("Cannot confirm new Bridge session. Check rex ls before retrying.")
+        return 1
+    }
+    let split = launch_rex(command_args(plan,session,anchor))
+    let right = created_id(std.json.Cursor.new(split),false)
+    if !valid_document(split) || !full_id(right,"block:") || right == anchor {
+        std.sys.Stdio.eprintln("Unconfirmed agent in $session. Check rex ls before retrying.")
+        return 1
+    }
+    let pair = Pair {session:move session,bridge:move anchor,agent:move right}
+    if !demo_mode && !publish_pair(instance,pair) {
+        std.sys.Stdio.eprintln("Control panes may appear in the workload. No cleanup attempted.")
+    }
+    std.sys.Stdio.write_out("{\"sessionId\":\"${pair.session}\",\"bridgeBlock\":\"${pair.bridge}\",\"agentBlock\":\"${pair.agent}\",\"agent\":\"$agent\",\"demo\":$demo_mode,\"label\":\"${plan.label}\"}\n") ?? return 1
+    0
+}
+
+test "pairing only excludes the two blocks in a complete receipt for this anchor" {
+    let session = "session:00000000-0000-4000-8000-000000000001"
+    let a = "block:00000000-0000-4000-8000-000000000002"
+    let b = "block:00000000-0000-4000-8000-000000000003"
+    let data = receipt(Pair {session:move session,bridge:a.clone(),agent:b.clone()})
+    assert parse_pair(data,a).agent == b
+    assert parse_pair(data,b).session == ""
+    assert parse_pair(data.replace(b,a),a).session == ""
+}
+
+test "launch keeps argv boundaries and an explicit split anchor" {
+    let plan = LaunchPlan {cwd:"/tmp/a b",instance:"test",label:"trial",agent:"claude",program:"/tmp/agent tool",guide:"a b",simulated:false}
+    let args = command_args(plan,"session","anchor")
+    assert args[2] == "session" && args[4] == "anchor" && args.contains("--shell=none")
+    assert args.contains("/tmp/agent tool") && args.contains("a b")
+    assert command_args(plan,"","").contains("BRIDGE_EXPECT_PAIR=1")
+}
