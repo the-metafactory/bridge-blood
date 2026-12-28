@@ -118,7 +118,11 @@ For selection recovery and the older-turn toggle, run `python3 scripts/check-ref
 
 ## Future handoffs
 
-P3 will require a verified assignment before directing work to a named agent. If more than one target fits, Ivy will ask which one to use. The current workspace has no handoff command.
+**P3 design only.** The current workspace has no handoff command.
+
+- **Q51 · Choosing the reviewer.** Ivy will verify that the named agent is assigned to the work. If the request is ambiguous, Ivy will ask which agent to use before dispatch.
+- **Q52 · Waiting for a session.** If the laptop is online but the reviewer’s session is absent, Bridge will queue the request. The default deadline is 24 hours unless the operator specifies another. Ivy will ask before starting any session that could incur model costs. Before dispatch, Bridge will recheck the deadline, assignment, session availability and authorization. Expired requests will stay unsent.
+- **Q53 · Losing contact after acceptance.** The reviewer will retain ownership. The Mini will track the gap and check the reviewer’s progress and any result when the laptop reconnects. Ivy will ask the operator before reassigning the review.
 
 ## Optional demo parity check
 
