@@ -29,7 +29,10 @@ def walkthrough(cols,rows,mode,state):
             if fragment in data and (key==b"q" or data.endswith(b"\x1b[J")): return data
         raise AssertionError((mode,cols,key,fragment,len(data),proc.poll()))
     try:
-        check(None,b'1 decision' if mode=='demo' else b'of ')
+        overview = check(None,b'1 decision' if mode=='demo' else b'of ')
+        if mode=='demo':
+            assert b'Needs you   Rex     ' in overview
+            assert b'Working     Ranger+ ' in overview
         def query(scope):
             output=subprocess.check_output([binary,"status",scope],env=env,timeout=10)
             result=json.loads(output)
@@ -72,7 +75,7 @@ def walkthrough(cols,rows,mode,state):
         check(b'qrb',b'qrb')
         check(b'\x15',b'Search /')
         if mode=='demo':
-            check(b'glossary',b'Update glossary')
+            assert b'Archived    Rex     ' in check(b'glossary',b'Update glossary')
             check(b'\r',b'/glossary')
         else:
             check(b'\r',b'source=rex')
@@ -103,6 +106,6 @@ def check_draft_guidance():
 
 
 check_draft_guidance()
-for cols,rows,mode in [(128,32,'demo'),(47,20,'demo'),(115,26,'start')]:
+for cols,rows,mode in [(128,32,'demo'),(47,20,'demo'),(36,28,'demo'),(115,26,'start')]:
     with TemporaryDirectory() as state:
         walkthrough(cols,rows,mode,state)

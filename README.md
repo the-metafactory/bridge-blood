@@ -63,7 +63,9 @@ The header counts visible rows. **Working** means a source reports active work. 
 
 The default list hides ended Rex turns whose evidence is at least 72 hours old. Fresh activity or an explicit request from the session brings it back on refresh. Otherwise use **t** or search to find an older turn. The toggle hint gives the matching count. A missing or invalid timestamp leaves the row visible. A search or filter reveals matching older turns and Soma metadata. **x** returns to the compact view.
 
-The single-host list shows evidence age where space permits. With multiple hosts the same column shows the host name. Search and the status filter recognize the displayed labels.
+The column after status shows the primary source on every row, including search results. **Rex**, **Ranger** and **Soma** identify where Bridge got the displayed observation. A **+** means another source also reported on that work. Select the row to see the linked source names.
+
+The single-host list shows evidence age where space permits. With multiple hosts the same column shows the host name. Below 43 columns, **M** means Mini and **L** means Laptop. The preview shows the selected host in full. Search and the status filter recognize the displayed labels.
 
 | Display | Meaning | JSON state |
 | --- | --- | --- |
