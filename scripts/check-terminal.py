@@ -87,6 +87,22 @@ def walkthrough(cols,rows,mode,state):
         os.close(master)
 
 
+def check_draft_guidance():
+    root = Path(__file__).resolve().parents[1]
+    env = {k:v for k,v in os.environ.items() if not k.startswith("BRIDGE_")}
+    plan = json.loads(subprocess.check_output(
+        [Path(binary).resolve(), "launch", "--agent", "claude", "--dry-run"],
+        cwd=root, env=env, timeout=10))
+    args = plan["commands"][1]
+    guide = args[args.index("--append-system-prompt") + 1]
+    assert plan["dryRun"] and guide == (root / "BRIDGE.md").read_text()
+    for phrase in ("explicit request", "same verified agent session", "exact recipient",
+                   "Draft · unsent", "fresh approval", "leave delivery to the operator"):
+        assert phrase in guide, phrase
+    print("Claude dry run · paired draft guidance pass")
+
+
+check_draft_guidance()
 for cols,rows,mode in [(128,32,'demo'),(47,20,'demo'),(115,26,'start')]:
     with TemporaryDirectory() as state:
         walkthrough(cols,rows,mode,state)

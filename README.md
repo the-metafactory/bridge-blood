@@ -126,6 +126,12 @@ Codex is the default. Open the printed session label in Rex. Bridge runs on the 
 
 A live pair uses a launch receipt to exclude its own two exact Rex blocks from the workload. Manual pairs lack that receipt and may appear in the list.
 
+### Ask Ivy for a draft
+
+Ask “Draft a reply to this agent’s current question.” Ivy checks the selected recipient and shows an unsent draft for approval in the paired pane. A pin takes priority for paired queries. If the recent excerpt is insufficient, Ivy may read farther back only within the same verified agent session. Ambiguous ownership stops the read. A change to the recipient, question, context or draft requires a fresh review and approval.
+
+Delivery is manual. Rex queues bytes without guaranteeing the same process will receive them. Bridge never sends the draft. Highlight the intended recipient, press **Enter** and **o**, and confirm the foreground agent and question before using the text. If switching is unavailable, use the Rex picker.
+
 ## Query a running pair
 
 Run these commands from the paired environment. Each returns JSON from the interactive workspace. The optional `--json` flag is accepted.
@@ -237,6 +243,11 @@ The live workspace cannot dispatch work. The following rules guide the simulatio
 - **Q71 · What comes first.** Prioritize unblocking or finishing existing work. Leave room in a briefing for at most one new idea, including exploratory themes, when supported by evidence.
 - **Q72 · “Not now.”** Leave the suggestion out of briefings for seven days. It can return sooner if a blocker for that same objective verifiably clears or its deadline changes. In either case, show it only at the next requested briefing. The [local preference](#defer-one-suggestion) survives sessions on the Mini. Bridge sends no background notifications.
 - **Q73 · Setup changes.** Recheck resources when approval arrives. If a matching repository appeared after the proposal, show the change and propose reusing it. Wait for explicit approval of the revised setup. If the match is uncertain, pause for clarification.
+- **Q74 · Task details.** Show status, project, agent and host, current activity and any request for input. Keep technical IDs under **e** for evidence.
+- **Q75 · Recent context.** Show the available conversation below the summary. **o** opens Rex when the route is verified.
+- **Q76 · Draft request.** Draft only when asked for a reply to the selected agent’s current question.
+- **Q77 · Context boundary.** Read earlier context only when necessary and only from the same verified agent session. Never search other terminals.
+- **Q78 · Approval.** Show the exact recipient and draft together. Explain any changes and seek fresh approval. Delivery remains manual.
 
 All placement rules preserve explicit host choices and existing ownership.
 
