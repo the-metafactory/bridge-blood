@@ -1,0 +1,204 @@
+namespace bridge_blood
+
+priv fn pane_ids(p: Pane) -> bool {
+    full_id(p.server, "") && full_id(p.session, "session:") &&
+        full_id(p.window, "window:") && full_id(p.block, "block:")
+}
+
+// Navigation follows the highlighted row, never a pin, fallback index, or title match.
+pub fn unique_pane(w: Workspace) -> Option<Pane> {
+    if w.demo || !w.lost_key.is_empty() || w.selected >= w.rows.len() { return .None }
+    let row = w.rows[w.selected]
+    if row.item.cached { return .None }
+    let pane: Option<Pane> = .None
+    for o in row.observations {
+        if o.source != "rex" { continue }
+        if o.cached || !pane_ids(o.pane) || pane.is_some() { return .None }
+        pane = .Some(o.pane.clone())
+    }
+    pane
+}
+
+// Return the verified -S argument. An empty label denotes the local Unix endpoint.
+pub fn pane_route(p: Pane, start: u64) -> Option<str> needs {std.sys.Clock,std.sys.Process,std.sys.Env} {
+    if !pane_ids(p) { return .None }
+    let proof = rex_request(["whoami","--json"],start)
+    let who = std.json.Cursor.new(proof)
+    let local = jtext(who,"host_id")
+    if !full_id(local,"") || !jtext(who,"endpoint").starts_with("unix:") { return .None }
+    if local == p.server { return .Some("") }
+    let label = std.os.env("BRIDGE_LAPTOP_REX") ?? ""
+    if !valid_rex_label(label) || pin(rex_request(["hosts","--json"],start),label,local).server != p.server {
+        return .None
+    }
+    let remote = rex_request(["whoami","--json"],start,label)
+    if jtext(std.json.Cursor.new(remote),"host_id") != p.server { return .None }
+    .Some(move label)
+}
+
+priv fn same_block(body: str, p: Pane) -> bool {
+    let root = std.json.Cursor.new(body)
+    let b = root.field("block") ?? return false
+    jtext(root,"session_id") == p.session && jtext(b,"block_id") == p.block &&
+        jtext(b,"host_id") == p.server && jtext(b,"window_id") == p.window &&
+        jtext(b,"placement") == "placed" && jtext(b,"creator_name") == "com.superlogical.terminal"
+}
+
+priv fn location(p: Pane, start: u64, remote: str) -> str needs {std.sys.Clock,std.sys.Process} {
+    rex_request(["block","inspect","-s",p.session.clone(),"-w",p.window.clone(),p.block.clone(),"--json"],start,remote)
+}
+
+pub fn verified_pane(p: Pane, start: u64, remote: str, pid: u64, name: str) -> bool needs {std.sys.Clock,std.sys.Process} {
+    if pid == 0 || name.is_empty() || !pane_ids(p) || !same_block(location(p,start,remote), p) { return false }
+    let body = rex_request(block_args(p,"process"),start,remote)
+    let fg = std.json.Cursor.new(body).field("foreground") ?? return false
+    (fg.u64_or("pid",0) ?? 0) == pid && jtext(fg,"name") == name
+}
+
+priv fn unique_app(body: str) -> str {
+    let clients = std.json.Cursor.new(body).field("clients") ?? return ""
+    let id = ""
+    loop {
+        let .Some(client) = clients.next_elem() ?? return "" else { break }
+        if jtext(client,"connection_state") != "connected" { return "" }
+        let info = client.field("info") ?? return ""
+        let kind = jtext(info,"kind")
+        if kind == "cli" { continue }
+        if kind != "app" || id != "" { return "" }
+        id = jtext(client,"client_id")
+        if !full_id(id,"client:") { return "" }
+    }
+    id
+}
+
+priv fn can_select(body: str, id: str, session: str) -> bool {
+    let root = std.json.Cursor.new(body)
+    let client = root.field("client") ?? return false
+    if jtext(client,"client_id") != id || jtext(client,"connection_state") != "connected" ||
+        jtext(client.field("info") ?? return false,"kind") != "app" { return false }
+    let sessions = client.field("session_ids") ?? return false
+    loop {
+        let .Some(s) = sessions.next_elem() ?? return false else { return false }
+        if (s.as_str() ?? return false) == session { break }
+    }
+    let actions = root.field("actions") ?? return false
+    loop {
+        let .Some(a) = actions.next_elem() ?? return false else { return false }
+        if jtext(a,"name") != "session.select" || jtext(a,"kind") != "client" { continue }
+        let args = a.field("args") ?? return false
+        let properties = args.field("properties") ?? return false
+        for field in ["session_id", "window_id"] {
+            if jtext(properties.field(field) ?? return false, "type") != "string" { return false }
+        }
+        return true
+    }
+}
+
+priv struct Picker {
+    session: str,
+    window: str = "",
+    focused: bool = false,
+}
+
+priv fn picker_hint(body: str, p: Pane) -> Option<Picker> {
+    let root = std.json.Cursor.new(body)
+    if jtext(root,"session_id") != p.session { return .None }
+    let windows = root.field("windows") ?? return .None
+    let hint: Option<Picker> = .None
+    loop {
+        let .Some(win) = windows.next_elem() ?? return .None else { break }
+        if jtext(win,"window_id") != p.window { continue }
+        if hint.is_some() { return .None }
+        let name = fit_cell(jtext(root,"label"),18).trim().clone()
+        let tab = fit_cell(jtext(win,"label"),16).trim().clone()
+        hint = .Some(Picker {
+            session: if name.is_empty() { p.session[p.session.len()-8..].clone() } else { move name },
+            window: if tab.is_empty() { p.window[p.window.len()-8..].clone() } else { move tab },
+            focused: jtext(win,"focused_block_id") == p.block,
+        })
+    }
+    hint
+}
+
+priv fn manual(path: str, back: str) -> str { "Rex picker · $path · Return via $back" }
+
+pub fn open_rex(w: Workspace) -> str needs {std.sys.Clock,std.sys.Process,std.sys.Env} {
+    if w.demo || (std.os.env("BRIDGE_DEMO") ?? "") == "1" { return "Demo · Rex stays here" }
+    let .Some(p) = unique_pane(w) else { return "No unique live Rex pane · refresh with r" }
+    let start = std.sys.Clock.now()
+    let .Some(remote) = pane_route(p,start) else { return "Rex host unverified · refresh with r" }
+    let body = rex_request(["session","inspect",p.session.clone(),"--json"],start,remote)
+    let .Some(dest) = picker_hint(body,p) else { return "Rex window unavailable · refresh with r" }
+    let row = w.rows[w.selected]
+    let obs = row.observations.filter { o => o.source == "rex" }
+    let host = if remote != "" { "Laptop" }
+        else if (w.data.filter { r => r.source == "rex" && r.execution_role == "mini" }).is_empty() { "Local" }
+        else { "Mini" }
+    let path = "$host / ${dest.session} / ${dest.window}"
+    if !verified_pane(p,start,remote,obs[0].foreground_pid,obs[0].foreground_name) {
+        return "Rex pane changed · refresh with r"
+    }
+    let anchor = std.os.env("REX_BLOCK") ?? ""
+    if !full_id(anchor,"block:") { return manual(path,"Bridge") }
+    let source = rex_request(["session","inspect",anchor.clone(),"--json"],start)
+    let origin = std.json.Cursor.new(source)
+    let here = Pane {server:p.server.clone(), session:jtext(origin,"session_id"),
+        window:jtext(origin,"active_window_id"), block:anchor.clone()}
+    let back = fit_cell(jtext(origin,"label"),20).trim().clone()
+    if back.is_empty() { back = "Bridge" }
+    let fallback = manual(path,back)
+    if remote != "" || !dest.focused || !pane_ids(here) || anchor == p.block { return fallback }
+    let .Some(home) = picker_hint(source,here) else { return fallback }
+    let client = unique_app(source)
+    if !home.focused || client.is_empty() { return fallback }
+    let owner = location(here,start,"")
+    if !same_block(owner,here) { return fallback }
+    let block = std.json.Cursor.new(owner).field("block") ?? return fallback
+    if jtext(block,"owner") != client { return fallback }
+    let chosen = std.os.env("REX_CLIENT") ?? ""
+    if chosen != "" && chosen != client { return fallback }
+    let info = rex_request(["client","inspect",client.clone(),"--json"],start)
+    if !can_select(info,client,here.session) { return fallback }
+    let proc = rex_request(block_args(here,"process"),start)
+    let fg = std.json.Cursor.new(proc).field("foreground") ?? return fallback
+    if (fg.u64_or("pid",0) ?? 0) != std.os.current_pid().to_u64() { return fallback }
+    let final_view = rex_request(["session","inspect",p.session.clone(),"--json"],start)
+    let .Some(check) = picker_hint(final_view,p) else { return fallback }
+    if !check.focused || !verified_pane(p,start,remote,obs[0].foreground_pid,obs[0].foreground_name) {
+        return "Rex pane changed · refresh with r"
+    }
+    let current = rex_request(["session","inspect",anchor.clone(),"--json"],start)
+    let view = std.json.Cursor.new(current)
+    if unique_app(current) != client || jtext(view,"active_window_id") != here.window { return fallback }
+    let .Some(still_here) = picker_hint(current,here) else { return fallback }
+    if !still_here.focused { return fallback }
+    // Session selection targets this client only. Never change shared block focus.
+    let reply = rex_request(["-C",client,"do","session.select","session_id=${p.session}",
+        "window_id=${p.window}","--json"],start)
+    if reply.is_empty() { return fallback }
+    "Requested ${dest.session} · Return via Rex picker / $back"
+}
+
+test "navigation requires one live full-ID observation on the current highlight" {
+    let uuid = "11111111-1111-4111-8111-111111111111"
+    let p = Pane { server: uuid.clone(), session: "session:$uuid", window: "window:$uuid", block: "block:$uuid" }
+    let o = Obs {source:"rex",pane:p}
+    let row = Work {key:"one",item:o.clone(),observations:[o.clone()]}
+    let w = Workspace {rows:[row.clone()]}
+    assert unique_pane(w).is_some()
+    w.demo = true
+    assert unique_pane(w) is .None
+    w.demo = false
+    w.lost_key = "gone"
+    assert unique_pane(w) is .None
+    w.lost_key = ""
+    row.observations = [o.clone(), o.clone()]
+    w.rows = [row.clone()]
+    assert unique_pane(w) is .None
+    row.observations = [Obs { cached:true, ..o.clone() }]
+    w.rows = [row.clone()]
+    assert unique_pane(w) is .None
+    row.observations = [Obs { source:"ranger", ..o }]
+    w.rows = [row]
+    assert unique_pane(w) is .None
+}
