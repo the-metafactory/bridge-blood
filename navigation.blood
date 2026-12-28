@@ -167,6 +167,15 @@ priv fn picker_hint(body: str, p: Pane) -> Option<Picker> {
 
 priv fn manual(path: str, back: str) -> str { "Rex picker · $path · Return via $back" }
 
+// Optional server action. Only the selected client gets the verified origin.
+priv fn remember_bridge(choice: NavChoice) -> bool needs {std.sys.Clock,std.sys.Process} {
+    let p = choice.origin
+    let args: Vec<str> = ["do","-s",p.session.clone(),"-b",p.block.clone(),"bridge_remember",
+        "client_id=${choice.id}","session_id=${p.session}","window_id=${p.window}","block_id=${p.block}","--json"]
+    let reply = rex_batch([rex_command(args,"",true)],std.sys.Clock.now())
+    std.json.Cursor.new(reply[0]).bool_or("ok",false) ?? false
+}
+
 pub fn open_rex(mut w: Workspace) -> str needs {std.sys.Clock,std.sys.Process,std.sys.Env} {
     w.nav_choices = []
     w.nav_index = 0
@@ -261,7 +270,8 @@ priv fn navigate(mut w: Workspace, confirming: bool) -> str needs {std.sys.Clock
         return "Rex switch failed · $fallback"
     }
     let tap = if check.focused { "" } else { " · Tap the intended pane" }
-    "Requested ${check.session} / ${check.window}$tap · Return via Rex picker / $back"
+    let shortcut = if remember_bridge(choice) { "Cmd+Shift+B or " } else { "" }
+    "Requested ${check.session} / ${check.window}$tap · Return via ${shortcut}Rex picker / $back"
 }
 
 test "navigation requires one live full-ID observation on the current highlight" {

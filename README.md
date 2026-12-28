@@ -87,6 +87,12 @@ Press **o** in details to switch to the highlighted task’s Rex session. A sepa
 
 With one verified client, **o** can switch directly. Rex opens the session and window on the chosen client. Shared pane focus stays unchanged. Tap the intended pane if needed. For remote or uncertain routes, use the Rex session picker and verify the target. Select Bridge in that picker to return. Long navigation messages scroll with **j** and **k**. In demo mode **o** stays in Bridge.
 
+### Return to Bridge from a worker
+
+With the [optional Rex action](rex/bridge_return.lua) loaded on the Mini’s Rex server, press **Cmd+Shift+B** or choose **Return to Bridge** from the Rex command palette on the device you switched. Rex opens the original Bridge window on that connection. Tap the Bridge pane if needed. The shortcut works while connected to the Mini, including from an iPad. If you switched servers, return to the Mini first.
+
+After **o** succeeds, Bridge asks Rex to remember the exact starting pane for the chosen client. On older Bridge builds, or after reconnecting or reloading Rex, focus the intended Bridge pane and invoke the shortcut or palette action there once before leaving. This saves the destination for that connection. If the action is missing or the pane has changed, use the Rex session picker. See the [navigation guide](docs/navigation.md) for setup and troubleshooting.
+
 ## Keyboard
 
 | Keys | Action |

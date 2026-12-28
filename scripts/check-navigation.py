@@ -37,6 +37,8 @@ def exercise(tmp):
     window = dict(window_id=away, label="Build", focused_block_id=target)
     inspect = f"block inspect -s {dst} -w {away} {target} --json"
     focus = f"-C {client} do session.select session_id={dst} window_id={away} --json"
+    remember = (f"do -s {src} -b {bridge} bridge_remember client_id={client} "
+                f"session_id={src} window_id={here} block_id={bridge} --json")
     proc_key = f"block call -s {dst} -b {target} process {{}}"
     inventory = {
         "whoami --json": dict(host_id=server, endpoint="unix:///fixture"),
@@ -52,12 +54,14 @@ def exercise(tmp):
         f"client inspect {client} --json": dict(client=app, actions=[action]),
         f"block call -s {src} -b {bridge} process {{}}": dict(foreground=dict(pid=0)),
         focus: None,
+        remember: dict(ok=True),
     }
     fake = tmp / "rex"
-    fake.write_text(f"#!{sys.executable}\n" + """import json, sys
+    fake.write_text(f"#!{sys.executable}\n" + """import json, os, sys
 assert sys.argv[1:4] == ["--autostart=false","--timeout","1s"]
 cmd = ' '.join(sys.argv[4:])
 print(cmd, file=open("calls","a"))
+if "bridge_remember" in cmd: assert "REX_CLIENT" not in os.environ
 reply = json.load(open("fixture"))[cmd]
 if reply == "empty": sys.exit(0)
 if reply == "refuse": sys.exit("Error: Rex for iOS is not accepting actions. Turn on Remote Control in its Settings under General. private-marker")
@@ -70,7 +74,7 @@ print(json.dumps(reply))
 """)
     fake.chmod(0o700)
     env = dict(PATH=str(tmp), HOME=str(tmp), SOMA_HOME=str(tmp), XDG_STATE_HOME=str(tmp),
-               REX_BLOCK=bridge, NO_COLOR="1")
+               REX_BLOCK=bridge, REX_CLIENT=client, NO_COLOR="1")
     fixture, log = tmp / "fixture", tmp / "calls"
     fixture.write_text(json.dumps(inventory))
     master, slave = pty.openpty()
@@ -109,10 +113,10 @@ print(json.dumps(reply))
             frame = draw(b"o")
             calls = log.read_text().splitlines()
             assert all(c in inventory for c in calls)
-            assert calls.count(focus) == (0 if change else 1)
+            assert calls.count(focus) == calls.count(remember) == (0 if change else 1)
             if not change:
-                assert calls[-1] == focus and calls.count(inspect) == calls.count(proc_key) == 2
-                assert "Requested Atlas" in frame
+                assert calls[-2:] == [focus, remember] and calls.count(inspect) == calls.count(proc_key) == 2
+                assert "Requested Atlas" in frame and "Cmd+Shift+B" in frame
             elif original in change:
                 assert "Atlas / Build" in frame and "Bridge fixture" in frame
         # Ownership chooses terminal size, not the destination for a keyboard request.
@@ -120,12 +124,14 @@ print(json.dumps(reply))
         mac = dict(app, client_id=second, info=dict(kind="app", label="Desk", platform="macos"))
         other = dict(mac, client_id=third, info=dict(kind="app", label="Studio", platform="macos"))
         select_mac = focus.replace(client, second)
+        remember_mac = remember.replace(client, second)
         attached = f"session inspect {bridge} --json"
         many = {
             attached: dict(source, clients=[other, app, mac]),
             f"client inspect {second} --json": dict(client=mac, actions=[action]),
             f"client inspect {third} --json": dict(client=other, actions=[action]),
             select_mac: "empty",
+            remember_mac: dict(ok=True),
         }
 
         def prepare(changes):
@@ -135,7 +141,14 @@ print(json.dumps(reply))
         def switches():
             calls = log.read_text().splitlines()
             assert all(c in inventory or c in many for c in calls)
-            return [c for c in calls if "session.select" in c]
+            return [c for c in calls if "session.select" in c or "bridge_remember" in c]
+
+        for missing in ("refuse", "empty", None, dict(ok=False), dict(ok="true")):
+            prepare({remember: missing})
+            frame = draw(b"o")
+            assert switches() == [focus, remember] and "Requested Atlas" in frame
+            assert "Cmd+Shift+B" not in frame and "Return via Rex picker" in " ".join(frame.split())
+            assert "private-marker" not in frame
 
         prepare(many)
         prompt = draw(b"o\r")
@@ -148,7 +161,7 @@ print(json.dumps(reply))
         draw(b"j")
         assert not switches()
         prepare(many | {attached: dict(source, clients=[app, mac, other])})
-        assert "Requested Atlas" in draw(b"\r") and switches() == [select_mac]
+        assert "Requested Atlas" in draw(b"\r") and switches() == [select_mac, remember_mac]
         for change in ({attached: source}, {proc_key: dict(foreground=dict(worker, pid=890))},
                        {attached: dict(source, clients=[app, dict(mac, client_id=ident("client")), other])},
                        {attached: dict(source, clients=[app, dict(mac, info=dict(mac["info"],label="Different")), other])},
@@ -166,7 +179,7 @@ print(json.dumps(reply))
         assert "private-marker" not in refusal and switches() == [focus]
         prepare({f"session inspect {dst} --json": dict(session_id=dst, label="Atlas",
                                                        windows=[dict(window, focused_block_id=ident("block"))])})
-        assert "tap" in draw(b"o").lower() and switches() == [focus]
+        assert "tap" in draw(b"o").lower() and switches() == [focus, remember]
         draw(b"q")
         assert proc.wait(timeout=4) == 0
     finally:
@@ -179,4 +192,4 @@ print(json.dumps(reply))
 
 with tempfile.TemporaryDirectory(prefix="bridge-navigation-") as scratch:
     exercise(Path(scratch))
-    print("PASS · scoped client selection, changed panes, ambiguous clients and manual return")
+    print("PASS · scoped client selection, changed panes, ambiguous clients, per-client return and manual fallback")

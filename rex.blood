@@ -201,10 +201,12 @@ return {session_id=sid,blocks=rows,count=#rows}
     ["do","-s",session.clone(),"-e",move script,"sid=$session","server=$server","--json"]
 }
 
-priv fn rex_command(args:Vec<str>,remote:str) -> std.sys.Command {
+priv fn rex_command(args:Vec<str>,remote:str,server_action:bool=false) -> std.sys.Command {
     let cmd = std.sys.command("/usr/bin/env")
     let stream = remote != "" && args[0] == "do"
     let limit = if stream { "3s" } else { "1s" }
+    // A server action must not be routed to the inherited client.
+    if server_action { std.sys.arg(mut cmd,"-u"); std.sys.arg(mut cmd,"REX_CLIENT") }
     for arg in ["-u","REX_SERVER","rex","--autostart=false","--timeout",move limit] { std.sys.arg(mut cmd,arg) }
     if remote != "" { std.sys.arg(mut cmd,"-S"); std.sys.arg(mut cmd,remote) }
     for arg in args { std.sys.arg(mut cmd,arg) }
