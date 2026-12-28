@@ -83,17 +83,19 @@ Press **Enter** on a highlighted row for the task, status, project, agent and ho
 
 In a live workspace, opening details may read a short terminal excerpt from one verified foreground Codex or Claude pane, locally or on the configured Laptop Rex server. Bridge displays up to 12 nonempty lines, each limited to 320 bytes. It removes terminal control characters. Text can still contain sensitive or misleading material. A terminal excerpt cannot reliably identify who said each line. Bridge keeps it in the terminal view only, excludes it from paired JSON and clears it when leaving details or refreshing. Demo conversations are simulated.
 
-Press **o** in details to switch to the highlighted task’s Rex session. A separate pin still controls paired agent queries. Automatic switching requires a verified local target and one attached client with permission to select the session. For remote or uncertain routes, use the Rex session picker and verify the target. Return through the picker by selecting Bridge. In demo mode **o** stays in Bridge.
+Press **o** in details to switch to the highlighted task’s Rex session. A separate pin still controls paired agent queries. With several connected Rex apps, Bridge asks which client should switch. When known, the client that controls the Bridge pane’s size is highlighted first. That hint cannot establish which device you are using. Check the device label and short ID, choose with **↑ ↓** or **k j**, then press **Enter** to confirm. Press **b** or **Esc** to cancel and return to the same detail.
+
+With one verified client, **o** can switch directly. If the destination window has another pane focused, tap the intended pane yourself. For remote or uncertain routes, use the Rex session picker and verify the target. Select Bridge in that picker to return. Long navigation messages scroll with **j** and **k**. In demo mode **o** stays in Bridge.
 
 ## Keyboard
 
 | Keys | Action |
 | --- | --- |
 | ↑ ↓ or k j | Move the selection or scroll through details |
-| Enter | Open the highlighted task and its available recent conversation |
+| Enter | Open the highlighted task or confirm the selected Rex client |
 | e | Show source evidence and location IDs from details |
 | o | Open the highlighted task’s Rex session from details |
-| b or Esc | Return from evidence to details, go back to the list or cancel filter changes |
+| b or Esc | Return from evidence, cancel client selection, go back to the list or cancel filter changes |
 | p | Pin a row from the list or details, or release the current pin |
 | c | Check laptop sleep impact across the inventory. Press b to return |
 | s / r | Show source coverage / refresh readings |

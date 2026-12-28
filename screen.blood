@@ -164,7 +164,15 @@ priv fn inspect_screen(w: Workspace, width: u64, height: u64, color: bool) -> st
     else { help.push("o open Rex  p pin  e evidence"); help.push("b back  j/k scroll") }
     let notes: Vec<str> = []
     if w.notice != row_notice(w) { detail_wrap(mut notes, w.notice, width) }
-    let n = std.num.min(notes.len(), 3)
+    // Move long notices into the scrollable area rather than clipping the
+    // reason for a refusal or the instructions for returning to Bridge.
+    if notes.len() > 3 {
+        notes.push("")
+        for line in lines { notes.push(line.clone()) }
+        lines = move notes
+        notes = []
+    }
+    let n = notes.len()
     let h = height - 1 - help.len() - n
     let start = if lines.len() > h { std.num.min(w.offset, lines.len()-h) } else { 0 }
     if lines.len() > h { heading.push(" · ${start+1}/${lines.len()}") }
@@ -276,9 +284,39 @@ priv fn ui_row(row: Work, selected: bool, pinned: bool, width: u64, color: bool,
     decorate(line, tone, color)
 }
 
+priv fn client_screen(w: Workspace, width: u64, height: u64, color: bool) -> str {
+    let count = w.nav_choices.len()
+    let heading = "CHOOSE REX CLIENT · ${w.nav_index + 1}/$count"
+    let target = if w.selected < w.rows.len() { w.rows[w.selected].item.title.clone() } else { "Unavailable" }
+    let out: Vec<str> = [decorate(fit_cell(heading, width), 115, color), fit_cell("Open · $target", width), ""]
+    let lines: Vec<str> = []
+    let focus: u64 = 0
+    for i in 0..count {
+        let current = i == w.nav_index
+        if current { focus = lines.len() }
+        let label: Vec<str> = []
+        detail_wrap(mut label, w.nav_choices[i].label, width - 2)
+        if label.is_empty() { label.push("Unnamed client") }
+        for j in 0..label.len() {
+            let marker = if current && j == 0 { "› " } else { "  " }
+            let text = "$marker${fit_cell(label[j], width - 2)}"
+            lines.push(if current { decorate(text, 215, color) } else { move text })
+        }
+    }
+    let h = height - 4
+    let max_start = if lines.len() > h { lines.len() - h } else { 0 }
+    let start = if focus > h / 2 { std.num.min(max_start, focus - h / 2) } else { 0 }
+    for i in 0..h {
+        out.push(if start+i < lines.len() { lines[start+i].clone() } else { "" })
+    }
+    out.push(decorate(fit_cell("↑↓ or j/k · Enter open · b back", width), 115, color))
+    std.text.join(out, "\n")
+}
+
 priv fn screen(w: Workspace, columns: u64, height: u64, color: bool) -> str {
     if columns < 36 || height < 10 { return fit_cell("Bridge · enlarge terminal", if columns > 0 { columns - 1 } else { 0 }) }
     let width = columns - 1
+    if w.page == "clients" { return client_screen(w, width, height, color) }
     if w.page == "detail" || w.page == "evidence" { return inspect_screen(w, width, height, color) }
     let out: Vec<str> = []
     let decisions: u64 = 0
@@ -582,4 +620,47 @@ test "detail does not infer operator decisions from notices, offline work or end
     assert needs_operator(finished).starts_with("No request")
     let error = Obs { state: "decision", detail: "Program reported an error" }
     assert needs_operator(error).contains("No specific request")
+}
+
+test "client picker preserves work highlight, pin and detail on cancel" {
+    let w = workspace(true)
+    key(mut w, "p")
+    key(mut w, "j")
+    key(mut w, "\r")
+    let selected = highlighted(w)
+    let pin = w.pin.clone()
+    for i in 0..12 {
+        w.nav_choices.push(NavChoice { id: "client-$i", label: "Device $i · app · abcdefg$i",
+            key: selected.clone(), origin: Pane {}, target: Pane {} })
+    }
+    w.nav_index = 10
+    w.page = "clients"
+    for cols in [36u64, 60u64, 120u64] {
+        let out = screen(w, cols, 10, false)
+        assert out.lines().len() == 10 && out.contains("CHOOSE REX CLIENT")
+        assert out.contains("› Device 10") && out.contains("Enter") && out.contains("b back")
+    }
+    key(mut w, "j")
+    assert w.nav_index == 11
+    key(mut w, "\x1b[A")
+    assert w.nav_index == 10
+    key(mut w, "p")
+    key(mut w, "b")
+    assert w.page == "detail" && w.nav_choices.is_empty()
+    assert highlighted(w) == selected && w.pin == pin
+}
+
+test "long navigation failure remains readable on compact displays" {
+    let w = workspace(true)
+    key(mut w, "\r")
+    w.notice = "First line\n"
+    for i in 0..28 { w.notice.push("Navigation detail $i ") }
+    w.notice.push("Return via Bridge")
+    assert screen(w, 36, 10, false).contains("First line")
+    let text = ""
+    for _ in 0..24 {
+        text.push(screen(w, 36, 10, false))
+        key(mut w, "j")
+    }
+    assert text.contains("Return via Bridge")
 }

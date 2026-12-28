@@ -68,6 +68,9 @@ pub struct Context {
 }
 
 pub struct Workspace {
+    pub nav_choices: Vec<NavChoice> = [],
+    pub nav_index: u64 = 0,
+    pub nav_presented: bool = false,
     pub recent_key: str = "",
     pub recent: Vec<str> = [],
     pub now: i64 = 0,

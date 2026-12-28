@@ -18,8 +18,23 @@ priv fn terminal_keys(mut w: Workspace, input: str) -> str needs {std.sys.Fs, st
         if k == "\x03" || k == "\x04" || (k == "q" && w.page != "search") { return "quit" }
         if k == "r" && w.page != "filters" && w.page != "search" { return "refresh" }
         if k == "o" && w.page == "detail" {
-            w.notice = open_rex(w)
-            continue
+            let notice = open_rex(mut w)
+            w.notice = move notice
+            if !w.nav_choices.is_empty() {
+                w.page = "clients"
+                w.nav_presented = false
+            } else { w.offset = 0 }
+            // Never interpret a pasted or buffered Enter as confirmation.
+            return "draw"
+        }
+        if w.page == "clients" && (k == "\r" || k == "\n") {
+            if w.nav_presented && w.nav_index < w.nav_choices.len() {
+                let notice = confirm_rex(mut w)
+                leave_clients(mut w)
+                w.notice = move notice
+                w.offset = 0
+            }
+            return "draw"
         }
         let entering = w.page == "list" && (k == "\r" || k == "\n")
         key(mut w, k)
@@ -67,6 +82,7 @@ priv fn interact(mut w: Workspace, pair: Pair, listener: i32) needs {
         if pending || dims != previous {
             let frame = screen(w, size.cols.to_u64(), size.rows.to_u64(), color).replace("\n", "\x1b[K\r\n")
             std.sys.Stdio.write_out("\x1b[H${frame}\x1b[K\x1b[J")?
+            w.nav_presented = w.page == "clients" && size.cols >= 36 && size.rows >= 10
             previous = dims
             pending = false
         }
@@ -109,5 +125,24 @@ priv fn run_workspace(simulated: bool, once: bool) needs {
         defer { std.sys.Fs.close_quiet(move listener) }
         let pair = if !simulated && (std.os.env("BRIDGE_EXPECT_PAIR") ?? "") == "1" { read_pair() } else { Pair {} }
         interact(mut w, pair, listener.borrow().raw_fd())?
+    }
+}
+
+test "client confirmation waits for a displayed choice and consumes only one Enter" {
+    provide { std.sys.Host, std.os.Libc } {
+        let w = workspace(true)
+        key(mut w, "\r")
+        let app = NavChoice { id: "a", label: "Tablet", key: highlighted(w), origin: Pane {}, target: Pane {} }
+        w.nav_choices = [app.clone(), NavChoice { id: "b", label: "Desktop", ..app }]
+        w.page = "clients"
+        let _ = terminal_keys(mut w, "\r")
+        assert w.page == "clients" && w.nav_choices.len() == 2
+        w.nav_presented = true
+        let _ = terminal_keys(mut w, "j\r")
+        assert w.page == "clients" && w.nav_index == 1 && !w.nav_presented
+        w.nav_presented = true
+        let _ = terminal_keys(mut w, "\rb")
+        assert w.page == "detail" && w.nav_choices.is_empty()
+        assert w.notice.contains("Demo")
     }
 }

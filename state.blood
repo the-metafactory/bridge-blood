@@ -15,7 +15,16 @@ pub fn filtering(f: Filters) -> bool {
     !f.query.trim().is_empty()
 }
 
+priv fn leave_clients(mut w: Workspace) {
+    w.page = "detail"
+    w.nav_choices = []
+    w.nav_index = 0
+    w.nav_presented = false
+    w.notice = row_notice(w)
+}
+
 pub fn replace_data(mut w: Workspace, data: Vec<Reading>) {
+    if w.page == "clients" { leave_clients(mut w) }
     let wanted = highlighted(w)
     clear_recent(mut w)
     w.data = data.clone()
@@ -121,6 +130,12 @@ pub fn key(mut w: Workspace, k: str) {
     let enter = k == "\r" || k == "\n"
     let up = k == "\x1b[A" || k == "k"
     let down = k == "\x1b[B" || k == "j"
+    if w.page == "clients" {
+        if k == "b" || k == "\x1b" { leave_clients(mut w); return }
+        if up && w.nav_index > 0 { w.nav_index -= 1; w.nav_presented = false }
+        if down && w.nav_index + 1 < w.nav_choices.len() { w.nav_index += 1; w.nav_presented = false }
+        return
+    }
     let editing = w.page == "filters" || w.page == "search"
     if editing && (k == "\x1b" || (w.page == "filters" && k == "b")) {
         w.filters = w.previous.clone()
