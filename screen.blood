@@ -191,13 +191,10 @@ priv fn inspect_screen(w: Workspace, width: u64, height: u64, color: bool) -> st
         help.push(if w.composer.key.is_empty() { "a answer questions" } else { "a resume saved reply" })
     }
     if !evidence && !w.demo && w.selected < w.rows.len() {
-        for o in w.rows[w.selected].observations {
-            if o.source == "ranger" && !o.cached && !o.ranger.map.is_empty() {
-                help.push(if o.ranger.list == "current" { "D drain / reopen   X stop" }
-                    else if o.ranger.resumable && technical_reason(o.ranger.reason) { "D drain / reopen   R resume" }
-                    else { "D drain / reopen" })
-                break
-            }
+        if live_ranger_target(w.rows[w.selected].observations) is .Some(t) {
+            help.push(if t.list == "current" { "D drain / reopen   X stop" }
+                else if t.resumable && technical_reason(t.reason) { "D drain / reopen   R resume" }
+                else { "D drain / reopen" })
         }
     }
     let notes: Vec<str> = []

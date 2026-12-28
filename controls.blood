@@ -119,21 +119,27 @@ priv fn observe_target(t:RangerTarget) -> Option<TargetCheck> needs {std.sys.Pro
     .Some(TargetCheck { body,gate })
 }
 
+priv fn live_ranger_target(observations:Vec<Obs>) -> Option<RangerTarget> {
+    let target:Option<RangerTarget> = .None
+    for o in observations {
+        if o.source != "ranger" || o.cached { continue }
+        if target.is_some() || o.ranger.map.is_empty() { return .None }
+        target = .Some(o.ranger.clone())
+    }
+    target
+}
+
 priv fn begin_control(mut w: Workspace, key: str, action: ControlAction, paired: bool) -> str
     needs {std.sys.Env,std.sys.Fs,std.sys.Process,std.sys.Clock} {
     if w.demo || (std.os.env("BRIDGE_DEMO") ?? "") == "1" { return "Controls are live only." }
     if w.page != "detail" && w.page != "list" { return "Finish the current screen first." }
     let effective = if w.pin.is_empty() { highlighted(w) } else { w.pin.clone() }
     if key.is_empty() || key != effective { return "Selection changed or pin conflicts. Check the target." }
-    let targets: Vec<RangerTarget> = []
+    let target:Option<RangerTarget> = .None
     for row in w.all {
-        if row.key != key { continue }
-        for o in row.observations {
-            if o.source == "ranger" && !o.cached { targets.push(o.ranger.clone()) }
-        }
+        if row.key == key { target = live_ranger_target(row.observations); break }
     }
-    if targets.len() != 1 || targets[0].map.is_empty() { return "Select one verified local Ranger task." }
-    let t = targets[0].clone()
+    let .Some(t) = target else { return "Select one verified local Ranger task." }
     let home = default_ranger_home()
     if home.is_empty() { return "Default local Ranger config required." }
     let config = local_config(ranger_config(home))
@@ -207,6 +213,19 @@ priv fn commit_control(c: Control) -> str needs {std.sys.Clock,std.sys.Process,s
     "Unconfirmed. Check Ranger before retrying."
 }
 
+priv fn advance_approval(mut c:Control) needs {std.sys.Process,std.sys.Clock,std.sys.Fs} {
+    if c.step == .Clearance {
+        c.step = .Confirm
+        c.presented = false
+        let evidence = if c.hold_unknown { "Ranger hold status unknown." } else { "Ranger reports no hold." }
+        c.impact = "$evidence Confirm no operator hold. Work may start immediately or queue."
+        return
+    }
+    let result = commit_control(c)
+    c.result = result
+    c.config = ""
+}
+
 priv fn control_input(mut w: Workspace, input:str) -> str needs {std.sys.Process,std.sys.Clock,std.sys.Fs} {
     if input == "\x1b" || input == "b" || input == "q" {
         let changed = !w.control.result.is_empty()
@@ -218,19 +237,7 @@ priv fn control_input(mut w: Workspace, input:str) -> str needs {std.sys.Process
     if !w.control.presented || !w.control.result.is_empty() { return "draw" }
     if expire_control(mut w.control,std.sys.Clock.now()) { return "draw" }
     if input == "\r" || input == "\n" {
-        if w.control.typed == approval_word(w.control) {
-            if w.control.step == .Clearance {
-                w.control.step = .Confirm
-                w.control.typed = ""
-                w.control.presented = false
-                let evidence = if w.control.hold_unknown { "Ranger hold status unknown." } else { "Ranger reports no hold." }
-                w.control.impact = "$evidence Confirm no operator hold. Work may start immediately or queue."
-                return "draw"
-            }
-            let result = commit_control(w.control)
-            w.control.result = result
-            w.control.config = ""
-        }
+        if w.control.typed == approval_word(w.control) { advance_approval(mut w.control) }
         w.control.typed = ""
     } else if input == "\x7f" { w.control.typed = "" }
     else if input.len() == 1 && approval_word(w.control).starts_with("${w.control.typed}$input") { w.control.typed.push(input) }
@@ -270,4 +277,12 @@ test "a missing hold signal is unknown and only an explicit false is clear" {
     assert hold_evidence(std.json.Cursor.new(r#"{"operatorHold":true}"#)) == .Held
     assert hold_evidence(std.json.Cursor.new(r#"{"operatorHold":null}"#)) == .Held
     assert hold_evidence(std.json.Cursor.new(r#"{"operatorHold":"no"}"#)) == .Held
+}
+
+test "only one live Ranger observation enables task controls" {
+    let row = Obs { source:"ranger",ranger:RangerTarget { map:"acme/tool#1" } }
+    assert live_ranger_target([row.clone()]).is_some()
+    assert live_ranger_target([row.clone(),row.clone()]).is_none()
+    assert live_ranger_target([Obs { cached:true,..row }]).is_none()
+    assert live_ranger_target([Obs { source:"ranger" }]).is_none()
 }
