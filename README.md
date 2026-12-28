@@ -88,7 +88,7 @@ If a refresh removes the highlighted row, Bridge shows its previous title and le
 
 Press **Enter** on a highlighted row for the task, status, project, agent and host. Read what is happening, whether there is a request for you and the recent conversation when available. **e** separates source evidence and technical location IDs from the summary. **b** goes back one level.
 
-In a live workspace, opening details may read a short terminal excerpt from one verified foreground Codex or Claude pane, locally or on the configured Laptop Rex server. Bridge displays up to 12 nonempty lines, each limited to 320 bytes. It removes terminal control characters. Text can still contain sensitive or misleading material. A terminal excerpt cannot reliably identify who said each line. Bridge keeps it in the terminal view only, excludes it from paired JSON and clears it when leaving details or refreshing. Demo conversations are simulated.
+In a live workspace, opening details may read a short terminal excerpt from one verified foreground Codex or Claude pane, locally or on the configured Laptop Rex server. Bridge displays up to 12 nonempty lines, each limited to 320 bytes. It removes terminal control characters. Text can still contain sensitive or misleading material. A terminal excerpt cannot reliably identify who said each line. Bridge clears the detail excerpt on leaving details or refreshing. Opening the reply editor retains a temporary copy for checking that the question is unchanged. The excerpt stays out of paired JSON. Demo conversations are simulated.
 
 Press **o** in details to switch to the highlighted task’s Rex session. A separate pin still controls paired agent queries. With several connected Rex apps, Bridge asks which client should switch. When known, the client that controls the Bridge pane’s size is highlighted first. That hint cannot establish which device you are using. Check the device label and short ID, choose with **↑ ↓** or **k j**, then press **Enter** to confirm. Press **b** or **Esc** to cancel and return to the same detail.
 
@@ -100,6 +100,17 @@ With the [optional Rex action](rex/bridge_return.lua) loaded on the Mini’s Rex
 
 After **o** succeeds, Bridge asks Rex to remember the exact starting pane for the chosen client. On older Bridge builds, or after reconnecting or reloading Rex, focus the intended Bridge pane and invoke the shortcut or palette action there once before leaving. This saves the destination for that connection. If the action is missing or the pane has changed, use the Rex session picker. See the [navigation guide](docs/navigation.md) for setup and troubleshooting.
 
+### Answer questions one at a time
+
+On a verified question, press **Enter** for details, then **a**. Try this on the first release item in the demo. Bridge keeps one unsent reply in memory. A saved reply stays tied to its original recipient even when you move the highlight.
+
+1. Press **Enter** to write your answers, or **i** to share the listed questions with paired Ivy for an editable draft. Ask Ivy to use the [paired draft commands](docs/drafts.md). **b** cancels a pending request. The demo uses two sample answers.
+2. Type one answer per question, up to 512 characters. Letters such as **b** and **q** type normally. **Backspace** deletes a character, **Ctrl-U** clears the field, and **Enter** advances. An empty **Enter** offers **d** to defer, **Enter** to keep editing or **b** to go back. A deferred question gets “Leaving this open for now.” At least one actual answer is required.
+3. Review the combined message. Press **e** to edit again. Use **j/k** to scroll outside text entry and **↑/↓** while editing. **b** backs out and keeps the reply. Resume with **a** from the list or details, or press **x** then **y** at the question list to discard it. Quitting clears it.
+4. In live mode, copy the reviewed text yourself, press **o**, and check the recipient and question in Rex before pasting. Bridge does not send the message. After returning, press **d** then **y** only if you delivered that exact reply. This records your confirmation and starts watching for resumed activity. The demo simulates approval with **d** then **y**.
+
+A fully answered turn shows **Replied** in the list. A partial reply leaves the row open. In details, the source’s status remains visible alongside your delivery report. A fresh report from the same worker can show that work resumed or that a later turn appeared. Neither proves what the agent received. **Ctrl-C** exits even during editing and clears unsaved text.
+
 ## Keyboard
 
 | Keys | Action |
@@ -107,6 +118,7 @@ After **o** succeeds, Bridge asks Rex to remember the exact starting pane for th
 | ↑ ↓ or k j | Move the selection or scroll through details |
 | Enter | Open the highlighted task or confirm the selected Rex client |
 | e | Show source evidence and location IDs from details |
+| a | Answer questions from details or resume the saved reply |
 | o | Open the highlighted task’s Rex session from details |
 | b or Esc | Return from evidence, cancel client selection, go back to the list or cancel filter changes |
 | p | Pin a row from the list or details, or release the current pin |
@@ -119,7 +131,7 @@ After **o** succeeds, Bridge asks Rex to remember the exact starting pane for th
 | t | Show or hide ended Rex turns at least 72 hours old |
 | x | Clear search and filters, then hide older ended turns and Soma metadata |
 | d | Simulate Laptop disconnect or reconnect in the demo |
-| q | Quit outside text entry |
+| q | Quit outside text entry and the answer editor |
 
 ## Pair an agent in Rex
 

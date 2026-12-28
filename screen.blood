@@ -80,6 +80,23 @@ priv fn needs_operator(o: Obs) -> str {
     }
 }
 
+priv fn delivery_status(w: Workspace, row: Work) -> str {
+    for n in 0..w.watches.len() {
+        let watch = w.watches[w.watches.len()-1-n]
+        if watch.key != row.key { continue }
+        for o in row.observations {
+            if !same_worker(o,watch.target) { continue }
+            let report = if w.demo { "Simulated reply" } else { "You reported delivery" }
+            if watch.partial { report.push(" · partial reply, question left open") }
+            if watch.resumed { report.push(" · activity resumed") }
+            else if watch.newer_turn { report.push(" · later turn observed") }
+            else if !w.demo { report.push(" · waiting for activity") }
+            return report
+        }
+    }
+    ""
+}
+
 priv fn detail_lines(w: Workspace, row: Work, width: u64) -> Vec<str> {
     let lines: Vec<str> = []
     let o = row.item
@@ -91,6 +108,8 @@ priv fn detail_lines(w: Workspace, row: Work, width: u64) -> Vec<str> {
         if !name.is_empty() { location.push(name.clone()) }
     }
     detail_wrap(mut lines, std.text.join(location, " · "), width)
+    let delivery = delivery_status(w,row)
+    if !delivery.is_empty() { detail_wrap(mut lines, delivery, width) }
     lines.push("")
     lines.push("What’s happening")
     let activity = if o.cached { "Offline · no live target. Last report only." }
@@ -103,8 +122,11 @@ priv fn detail_lines(w: Workspace, row: Work, width: u64) -> Vec<str> {
         detail_wrap(mut lines, "Ranger · ${o.notice_reason}", width)
     }
     lines.push("")
-    lines.push("Needs you")
-    detail_wrap(mut lines, needs_operator(o), width)
+    if handled(w,row) { lines.push("Reply recorded for this turn") }
+    else {
+        lines.push("Needs you")
+        detail_wrap(mut lines, needs_operator(o), width)
+    }
     lines.push("")
     lines.push("Recent conversation")
     let recent = recent_lines(w, row, width)
@@ -164,6 +186,10 @@ priv fn inspect_screen(w: Workspace, width: u64, height: u64, color: bool) -> st
     if evidence { help.push("b back to detail · j/k scroll") }
     else if width >= 45 { help.push("o open Rex p pin e evidence b back j/k scroll") }
     else { help.push("o open Rex  p pin  e evidence"); help.push("b back  j/k scroll") }
+    if !evidence && w.selected < w.rows.len() && (!w.composer.key.is_empty() ||
+        ((w.rows[w.selected].item.pending_questions || (w.demo && w.rows[w.selected].item.id == "release")) && !handled(w,w.rows[w.selected]))) {
+        help.push(if w.composer.key.is_empty() { "a answer questions" } else { "a resume saved reply" })
+    }
     let notes: Vec<str> = []
     if w.notice != row_notice(w) { detail_wrap(mut notes, w.notice, width) }
     // Move long notices into the scrollable area rather than clipping the
@@ -272,11 +298,11 @@ priv fn evidence_age(o: Obs, now: i64) -> str {
     "${age / 86400}d"
 }
 
-priv fn ui_row(row: Work, selected: bool, pinned: bool, width: u64, color: bool, age_at: i64, mini: str) -> str {
+priv fn ui_row(row: Work, selected: bool, pinned: bool, width: u64, color: bool, age_at: i64, mini: str, answered: bool) -> str {
     let o = row.item
     let mark = if selected { "›" } else { " " }
     let pin = if pinned { "*" } else { " " }
-    let tag = display_tag(o)
+    let tag = if answered { "Replied" } else { display_tag(o) }
     let meta = if age_at > 0 { evidence_age(o, age_at) } else if !mini.is_empty() && o.host == mini { "Mini" } else { o.host.clone() }
     let host_cells: u64 = if width >= 50 { 10 } else if age_at == 0 { 7 } else { 0 }
     let host = if host_cells > 0 { "${fit_cell(meta, host_cells-1)} " } else { "" }
@@ -322,6 +348,7 @@ priv fn client_screen(w: Workspace, width: u64, height: u64, color: bool) -> str
 priv fn screen(w: Workspace, columns: u64, height: u64, color: bool) -> str {
     if columns < 36 || height < 10 { return fit_cell("Bridge · enlarge terminal", if columns > 0 { columns - 1 } else { 0 }) }
     let width = columns - 1
+    if w.page == "compose" { return compose_screen(w,width,height,color) }
     if w.page == "clients" { return client_screen(w, width, height, color) }
     if w.page == "detail" || w.page == "evidence" { return inspect_screen(w, width, height, color) }
     let out: Vec<str> = []
@@ -335,7 +362,7 @@ priv fn screen(w: Workspace, columns: u64, height: u64, color: bool) -> str {
     let notices: u64 = 0
     let first = ""
     for row in w.rows {
-        if row.item.state == "decision" {
+        if row.item.state == "decision" && !handled(w,row) {
             decisions += 1
             if decisions == 1 { first = "First decision · ${row.item.title}" }
         } else if row.item.state == "working" && !row.item.cached { working += 1 }
@@ -431,7 +458,7 @@ priv fn screen(w: Workspace, columns: u64, height: u64, color: bool) -> str {
             let line = ""
             if start+i < w.rows.len() {
                 let row = w.rows[start+i]
-                line = ui_row(row, start+i == w.selected, !w.pin.is_empty() && w.pin == row.key, left, color, age_at, mini)
+                line = ui_row(row, start+i == w.selected, !w.pin.is_empty() && w.pin == row.key, left, color, age_at, mini, handled(w,row))
             } else {
                 let empty = if w.rows.is_empty() && i == 0 { "No visible work · s for coverage" } else { "" }
                 line = fit_cell(empty, left)
@@ -456,6 +483,7 @@ priv fn screen(w: Workspace, columns: u64, height: u64, color: bool) -> str {
     let footer = match w.page {
         "filters" => "↑↓ field  Space change  Enter save  b back",
         "search" => "Enter save   Ctrl-U clear   Esc cancel",
+        "list" if !w.composer.key.is_empty() => "a resume reply  Enter view  q quit",
         "list" if width >= 76 => "↑↓ Enter view f filter / search x clear p pin s info c sleep r reload q quit",
         "list" if width >= 45 => "f filter / find x clear s info c sleep q quit",
         "list" => "f filter / find s info c sleep q",

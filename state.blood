@@ -16,7 +16,8 @@ pub fn filtering(f: Filters) -> bool {
 }
 
 priv fn leave_clients(mut w: Workspace) {
-    w.page = "detail"
+    w.page = if w.nav_from_composer { "compose" } else { "detail" }
+    w.nav_from_composer = false
     w.nav_choices = []
     w.nav_index = 0
     w.nav_presented = false
@@ -25,6 +26,12 @@ priv fn leave_clients(mut w: Workspace) {
 
 pub fn replace_data(mut w: Workspace, data: Vec<Reading>) {
     if w.page == "clients" { leave_clients(mut w) }
+    if w.composer.draft_requested {
+        cancel_draft(mut w)
+        w.composer.stage = "choose"
+    }
+    w.composer.approved = false
+    w.composer.presented = false
     let wanted = highlighted(w)
     clear_recent(mut w)
     w.data = data.clone()
@@ -109,7 +116,7 @@ priv fn cycle_filter(mut w: Workspace, back: bool) {
     set_filter(mut w.filters, field, choices[(index + step) % choices.len()])
 }
 
-priv fn edit_query(q: str, k: str) -> str {
+priv fn edit_query(q: str, k: str, limit: u64 = 160) -> str {
     if k == "\x15" { return "" }
     if k == "\x7f" || k == "\x08" {
         if q.is_empty() { return "" }
@@ -119,7 +126,7 @@ priv fn edit_query(q: str, k: str) -> str {
     let length = std.text.char_count(q)
     for c in k.chars() {
         if control_char(c) { return q.clone() }
-        if length >= 160 { break }
+        if length >= limit { break }
         text.push(std.text.from_scalar(c))
         length += 1
     }

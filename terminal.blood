@@ -4,6 +4,7 @@ priv fn refresh(mut w: Workspace, pair: Pair) needs {std.sys.Clock, std.sys.Env,
     let data = if w.demo { demo(w.online) } else { live(pair) }
     w.now = now_ms()
     replace_data(mut w, data)
+    track_resumption(mut w)
 }
 
 priv fn terminal_keys(mut w: Workspace, input: str) -> str needs {std.sys.Fs, std.sys.Env, std.os.Libc, std.sys.Clock, std.sys.Process} {
@@ -15,7 +16,16 @@ priv fn terminal_keys(mut w: Workspace, input: str) -> str needs {std.sys.Fs, st
             i += 2
         }
         let k = input[start..i].clone()
-        if k == "\x03" || k == "\x04" || (k == "q" && w.page != "search") { return "quit" }
+        if k == "\x03" || k == "\x04" { return "quit" }
+        if w.page == "compose" {
+            if compose_key(mut w, k) { return "draw" }
+            continue
+        }
+        if k == "a" && (w.page == "detail" || (w.page == "list" && !w.composer.key.is_empty())) {
+            start_composer(mut w)
+            return "draw"
+        }
+        if k == "q" && w.page != "search" { return "quit" }
         if k == "r" && w.page != "filters" && w.page != "search" { return "refresh" }
         if k == "o" && w.page == "detail" {
             let notice = open_rex(mut w)
@@ -29,7 +39,9 @@ priv fn terminal_keys(mut w: Workspace, input: str) -> str needs {std.sys.Fs, st
         }
         if w.page == "clients" && (k == "\r" || k == "\n") {
             if w.nav_presented && w.nav_index < w.nav_choices.len() {
-                let notice = confirm_rex(mut w)
+                let failure = if w.nav_from_composer { recheck_questions(w) } else { "" }
+                if w.nav_from_composer && failure.is_empty() { w.composer.approved = true }
+                let notice = if failure.is_empty() { confirm_rex(mut w) } else { move failure }
                 leave_clients(mut w)
                 w.notice = move notice
                 w.offset = 0
@@ -83,13 +95,14 @@ priv fn interact(mut w: Workspace, pair: Pair, listener: i32) needs {
             let frame = screen(w, size.cols.to_u64(), size.rows.to_u64(), color).replace("\n", "\x1b[K\r\n")
             std.sys.Stdio.write_out("\x1b[H${frame}\x1b[K\x1b[J")?
             w.nav_presented = w.page == "clients" && size.cols >= 36 && size.rows >= 10
+            w.composer.presented = w.page == "compose" && size.cols >= 36 && size.rows >= 10
             previous = dims
             pending = false
         }
         events.clear()
         let _ = std.sys.Poll.wait(mut poll, mut events, .Some(200000000))?
         for event in events {
-            if event.token.raw == 2 { serve_query(w, listener); continue }
+            if event.token.raw == 2 { if serve_query(mut w, listener) { pending = true }; continue }
             let input = std.bytes.Bytes.new()
             if std.sys.Stdio.read_in(mut input)? == 0 { return }
             let action = terminal_keys(mut w, input.to_str() ?? "")

@@ -69,6 +69,9 @@ pub struct Context {
 }
 
 pub struct Workspace {
+    pub composer: Composer = Composer {},
+    pub watches: Vec<ReplyWatch> = [],
+    pub nav_from_composer: bool = false,
     pub nav_choices: Vec<NavChoice> = [],
     pub nav_index: u64 = 0,
     pub nav_presented: bool = false,
