@@ -1,16 +1,19 @@
 namespace bridge_blood
 
+@derive(Copy)
+priv enum SuggestionView { Browse, Briefing, Proposal }
+
 // Empty ID requests the list. A proposal needs one exact, nonempty ID.
 priv fn suggestion_id(args: Vec<str>) -> Option<str> {
     if args.len() < 2 || args[1] != "--demo" { return .None }
     let n = args.len()
     if args[n-1] == "--json" { n -= 1 }
-    if args[0] == "suggest" && n == 2 { return .Some("") }
+    if args[0] == "suggest" && (n == 2 || (n == 3 && args[2] == "--brief")) { return .Some("") }
     if args[0] != "propose" || n != 3 || args[2].trim().is_empty() || args[2].starts_with("-") { return .None }
     .Some(args[2].clone())
 }
 
-priv fn suggestion_value(idea: ProjectSuggestion, proposal: bool) -> std.json.Value {
+priv fn suggestion_value(idea: ProjectSuggestion, view: SuggestionView) -> std.json.Value {
     let obj = std.json.object()
     obj.push("id", text_value(idea.id))
     obj.push("title", text_value(idea.title))
@@ -20,8 +23,8 @@ priv fn suggestion_value(idea: ProjectSuggestion, proposal: bool) -> std.json.Va
     let sources: Vec<std.json.Value> = []
     for source in idea.provenance { sources.push(text_value(source)) }
     obj.push("provenance", list_value(move sources))
-    if proposal {
-        obj.push("scope", text_value(idea.scope))
+    if !(view is .Browse) { obj.push("scope", text_value(idea.scope)) }
+    if view is .Proposal {
         let create = std.json.object()
         create.push("repo", .Bool(idea.repo))
         create.push("map", .Bool(idea.map))
@@ -33,30 +36,42 @@ priv fn suggestion_value(idea: ProjectSuggestion, proposal: bool) -> std.json.Va
     obj.finish()
 }
 
-priv fn suggestions_json(ideas: Vec<ProjectSuggestion>, proposal: bool) -> str {
+priv fn suggestions_json(ideas: Vec<ProjectSuggestion>, view: SuggestionView) -> str {
     let obj = std.json.object()
     obj.push("ok", .Bool(true))
     obj.push("demo", .Bool(true))
     obj.push("simulated", .Bool(true))
-    if proposal {
-        obj.push("proposal", suggestion_value(ideas[0], true))
+    if view is .Briefing { obj.push("briefing", .Bool(true)) }
+    if view is .Proposal {
+        obj.push("proposal", suggestion_value(ideas[0], view))
     } else {
         let rows: Vec<std.json.Value> = []
-        for idea in ideas { rows.push(suggestion_value(idea, false)) }
+        for idea in ideas { rows.push(suggestion_value(idea, view)) }
         obj.push("suggestions", list_value(move rows))
     }
     obj.finish().encode()
 }
 
-priv fn suggestions_text(ideas: Vec<ProjectSuggestion>, proposal: bool) -> str {
-    let heading = if proposal { "SIMULATED PROPOSAL" } else { "SIMULATED SUGGESTIONS" }
-    let lines: Vec<str> = [heading, "Synthetic evidence. No changes made."]
+priv fn suggestions_text(ideas: Vec<ProjectSuggestion>, view: SuggestionView) -> str {
+    let proposal = view is .Proposal
+    let heading = match view {
+        .Proposal => "SIMULATED PROPOSAL",
+        .Briefing => "SIMULATED BRIEFING",
+        .Browse => "SIMULATED SUGGESTIONS",
+    }
+    let lines: Vec<str> = [heading]
+    if view is .Briefing { lines.push("Ideas only. No decision counts.") }
+    lines.push("Synthetic evidence. No changes made.")
     for idea in ideas {
         lines.push("")
         handoff_line(mut lines, "${idea.id} · ${idea.kind}")
-        handoff_line(mut lines, idea.title)
-        if !idea.project_id.is_empty() { handoff_line(mut lines, "Existing project · ${idea.project_id}") }
-        handoff_line(mut lines, "Why · ${idea.reason}")
+        if view is .Briefing {
+            handoff_line(mut lines, "Next · ${idea.scope}")
+        } else {
+            handoff_line(mut lines, idea.title)
+            if !idea.project_id.is_empty() { handoff_line(mut lines, "Existing project · ${idea.project_id}") }
+            handoff_line(mut lines, "Why · ${idea.reason}")
+        }
         for source in idea.provenance { handoff_line(mut lines, "• $source") }
         if proposal {
             handoff_line(mut lines, "Scope · ${idea.scope}")
@@ -81,18 +96,23 @@ priv fn suggestions_cli(args: Vec<str>) -> u8 needs { std.sys.Stdio } {
     let json = args.contains("--json")
     let .Some(id) = suggestion_id(args) else {
         let usage = if json { r#"{"ok":false,"error":"usage"}"# }
-            else { "Usage: ./bridge_blood suggest --demo [--json]\n       ./bridge_blood propose --demo <id> [--json]" }
+            else { "Usage: ./bridge_blood suggest --demo [--brief] [--json]\n       ./bridge_blood propose --demo <id> [--json]" }
         std.sys.Stdio.write_out("$usage\n") ?? return 1
         return 2
     }
-    let proposal = !id.is_empty()
-    let ideas = simulate_suggestions().filter { idea => !proposal || idea.id == id }
-    if proposal && ideas.len() != 1 {
+    let view: SuggestionView = if !id.is_empty() { .Proposal }
+        else if args.contains("--brief") { .Briefing } else { .Browse }
+    let ideas = match view {
+        .Briefing => suggestion_brief("briefing"),
+        .Browse => simulate_suggestions(),
+        .Proposal => simulate_suggestions().filter { idea => idea.id == id },
+    }
+    if (view is .Proposal) && ideas.len() != 1 {
         let error = if json { r#"{"ok":false,"error":"unknown-id"}"# } else { "Unknown suggestion ID." }
         std.sys.Stdio.write_out("$error\n") ?? return 1
         return 2
     }
-    let result = if json { suggestions_json(ideas, proposal) } else { suggestions_text(ideas, proposal) }
+    let result = if json { suggestions_json(ideas, view) } else { suggestions_text(ideas, view) }
     std.sys.Stdio.write_out("$result\n") ?? return 1
     0
 }
@@ -111,21 +131,41 @@ test "suggestions require simulation and precise selection" {
 
 test "project ideas and proposed setup retain provenance and require approval" {
     let ideas = simulate_suggestions()
-    let result = std.json.Value.parse(suggestions_json(ideas, false))?
+    let result = std.json.Value.parse(suggestions_json(ideas, .Browse))?
     assert result.get("simulated")?.as_bool() == .Some(true)
     let rows = result.get("suggestions")?
     assert rows.len() == ideas.len() && rows.len() > 0
     for i in 0..ideas.len() {
         let one: Vec<ProjectSuggestion> = [ideas[i].clone()]
-        let report = std.json.Value.parse(suggestions_json(one, true))?
+        let report = std.json.Value.parse(suggestions_json(one, .Proposal))?
         let plan = report.get("proposal")?
         assert plan.get("id")?.encode() == rows.at(i)?.get("id")?.encode()
         assert plan.get("provenance")?.encode() == rows.at(i)?.get("provenance")?.encode()
         assert plan.get("requiresApproval")?.as_bool() == .Some(true)
         assert plan.get("state")?.as_str() == .Some("awaitingApproval")
         assert plan.get("create")?.get("repo")?.as_bool() == .Some(ideas[i].repo)
-        let text = suggestions_text(one, true)
+        let text = suggestions_text(one, .Proposal)
         assert text.contains("Awaiting approval.")
         for line in text.lines() { assert std.text.char_count(line) <= 44 }
     }
+}
+
+test "only an explicit briefing displays the short project list" {
+    assert suggestion_id(["suggest", "--demo", "--brief"]) == .Some("")
+    assert suggestion_id(["suggest", "--demo", "--brief", "--json"]) == .Some("")
+    assert suggestion_id(["suggest", "--demo", "--json", "--brief"]) is .None
+    assert suggestion_id(["suggest", "--demo", "--brief", "--brief"]) is .None
+    assert suggestion_id(["propose", "--demo", "--brief"]) is .None
+    let ideas = suggestion_brief("briefing")
+    let text = suggestions_text(ideas, .Briefing)
+    assert text.starts_with("SIMULATED BRIEFING") && !text.contains("orbit-notes")
+    for line in text.lines() { assert std.text.char_count(line) <= 44 }
+    let result = std.json.Value.parse(suggestions_json(ideas, .Briefing))?
+    assert result.get("briefing")?.as_bool() == .Some(true)
+    assert result.get("suggestions")?.len() == 2
+    assert result.get("suggestions")?.at(0)?.get("scope")?.as_str() == .Some(ideas[0].scope.clone())
+    assert text.contains("Next · Agree on focus order")
+    assert !result.encode().contains("attention")
+    let full = suggestions_json(simulate_suggestions(), .Browse)
+    assert full.contains("orbit-notes") && !full.contains("briefing")
 }

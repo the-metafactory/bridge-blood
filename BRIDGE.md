@@ -19,8 +19,16 @@ A Rex summary with `turnFinished: true` means the turn ended. It still counts un
 
 ## Project suggestions and setup proposals
 
-When the operator asks for project ideas, run `./bridge_blood status --brief` for current work. Consider their own ideas alongside relevant projects, GitHub issues and maps, Soma memory and recurring themes. Consult only sources you have explicit access to for this request. Say which sources you checked and which are missing, stale or simulated. The standalone `suggest --demo` and `propose --demo` examples use invented evidence. Never use them to describe the operator’s work.
+Offer project suggestions only when the operator asks for ideas or explicitly opens a briefing. Ordinary status, attention checks, refreshes and polls never trigger suggestions. The `--brief` flag on a status query only selects a report format.
+
+For “brief me” or “what should I work on next?”, read `./bridge_blood status --brief`. Lead with genuine decisions and attention, keeping uncertain Ranger notices separate. Then identify a concrete step that would unblock or finish existing work. Offer at most one new idea if the evidence supports it. An exploratory theme uses that same slot. Omit the idea when support is weak. Keep all suggestions outside decision and attention counts.
+
+For a direct request for project ideas, also check current work with `./bridge_blood status --brief` and prioritize existing work first. Include at most one supported new idea, counting exploratory themes toward that limit. Consider their own ideas alongside relevant projects, GitHub issues and maps, Soma memory and recurring themes. Consult only sources you have explicit access to for this request. Say which sources you checked and which are missing, stale or simulated. The standalone `suggest --demo` and `propose --demo` examples use invented evidence. Never use them to describe the operator’s work.
 
 For each suggestion, explain why it matters now and cite the specific sources behind it. Use safe references such as an issue link, map node ID or a brief description of a relevant decision. Keep sensitive material, raw memory and transcripts out of the answer. Identify an existing project only when the evidence supports that link. Flag weak or conflicting evidence as exploratory. A recurring theme is a clue. Suggestions create no commitments.
 
+When the operator says “not now,” keep that suggestion out of briefings for seven days. Allow it back sooner only on verified evidence that a blocker for the same objective cleared or its deadline changed. In either case, wait for the next requested briefing. Never send background notifications. Honor known deferrals in this conversation and tell the operator that Bridge does not yet persist them across sessions.
+
 If the operator accepts an idea, confirm the intended scope and check what already exists. Propose only the setup needed for that scope, distinguishing reuse from creation. Explain whether a repository, map or Rex session would help, what can wait and any costs. Ask for explicit setup approval and wait. Accepting an idea alone never authorizes project creation, publication, a paid session or dispatch. Bridge remains read-only.
+
+When setup approval arrives, recheck the resources first. If a matching repository appeared since the proposal, show the change, propose reusing that repository and wait for explicit approval of the revised setup. If the match is uncertain, pause and clarify it with the operator.

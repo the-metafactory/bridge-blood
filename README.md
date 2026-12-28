@@ -148,14 +148,19 @@ Run `python3 scripts/check-remote.py` to test the two-host trial with a syntheti
 
 Ask paired Ivy “What projects should I consider next?” Ivy checks the current workload, explains each suggestion and cites relevant sources it can access. The [paired instructions](BRIDGE.md) require Ivy to disclose gaps and wait for explicit setup approval. Access to external sources depends on the paired agent’s permissions. The Bridge executable has no live project discovery or setup command.
 
+Ask “Brief me” or “What should I work on next?” for a shorter answer. Ivy starts with genuine attention, then suggests how to unblock or finish existing work. A briefing may include one new idea backed by evidence. Ordinary status and attention queries never request suggestions.
+
 ### Try the synthetic examples
 
 ```sh
+./bridge_blood suggest --demo --brief
 ./bridge_blood suggest --demo
 ./bridge_blood propose --demo atlas-accessibility
 ./bridge_blood propose --demo grove-preview --json
 ./bridge_blood propose --demo orbit-notes
 ```
+
+The first command previews up to three suggestions from a briefing. It starts by asking you to agree on sidebar focus order for Atlas, then offers Grove as the single new idea. Append `--json` for `briefing: true`. The second command browses all synthetic ideas, including the exploratory Orbit theme. The separate `status --brief` workload query keeps its decision counts unchanged.
 
 Use an exact suggestion ID to preview the scope and proposed setup. The existing Atlas project needs only a Rex session in this example. The new Grove preview would use a repository, map and Rex session. The Orbit idea stays exploratory and needs no setup. Every proposal waits for approval. Neither command stores a decision, creates resources or starts work.
 
@@ -208,6 +213,10 @@ The live workspace cannot dispatch work. The following rules guide the simulatio
 - **Q67 · Review material (design only).** Send only the task, exact revision, requested scope and authorized references. The reviewer reads files locally. If anything is missing, ask the operator. Never transfer patches or transcripts automatically.
 - **Q68 · Project ideas.** Combine the operator’s ideas with current projects, accessible GitHub issues and maps, relevant Soma memory and recurring themes. Cite the evidence, disclose missing sources and keep suggestions separate from commitments.
 - **Q69 · Setup approval.** When the operator selects an idea, assess its scope and existing resources. Propose the smallest useful setup and wait for explicit approval before creating anything.
+- **Q70 · When to suggest.** Offer ideas only on request or in an explicitly opened briefing. Exclude them from decision counts and automated reporting.
+- **Q71 · What comes first.** Prioritize unblocking or finishing existing work. Leave room in a briefing for at most one new idea, including exploratory themes, when supported by evidence.
+- **Q72 · “Not now.”** Leave the suggestion out of briefings for seven days. It can return sooner if a blocker for that same objective verifiably clears or its deadline changes. In either case, show it only at the next requested briefing. Ivy can honor known deferrals in the current conversation. Bridge stores no deferrals across sessions and sends no background notifications.
+- **Q73 · Setup changes.** Recheck resources when approval arrives. If a matching repository appeared after the proposal, show the change and propose reusing it. Wait for explicit approval of the revised setup. If the match is uncertain, pause for clarification.
 
 All placement rules preserve explicit host choices and existing ownership.
 
