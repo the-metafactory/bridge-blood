@@ -127,6 +127,8 @@ For selection recovery and the older-turn toggle, run `python3 scripts/check-ref
 - **Q55 · Verifying the report.** Before marking the review verified, Ivy will check that the report identifies the requested revision, covers the requested scope and links to supporting evidence. If any check fails, Ivy will flag the gaps and leave the review unverified.
 - **Q56 · Starting on time.** By default, work must start within 24 hours. Acceptance alone does not satisfy that deadline. If work starts on time and the report arrives later, Ivy will show its arrival time and verify it using the same checks. An explicit finish-by deadline applies separately.
 - **Q57 · Choosing a host.** When both machines are eligible for a new unattended job and the operator has not named a host, Bridge will prefer the Mini so the laptop can sleep.
+- **Q58 · Waiting for the Mini.** If the Mini is unavailable before assignment, Bridge will queue new unattended work for the Mini. If the laptop is eligible, Ivy will offer it as an alternative and wait for operator approval before assigning the job there.
+- **Q59 · Starting interactive coding.** When both machines are eligible, Bridge will default to the Mini and attach the operator through Rex. These placement defaults preserve explicit host choices and existing ownership.
 
 ## Optional demo parity check
 
