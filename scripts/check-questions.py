@@ -9,7 +9,23 @@ import time
 
 RULE = "─" * 236
 ASK = "- Q28: Should I publish?"
+DIRECT = "Shall I file an issue for the failed check with this evidence, so that someone can take it?"
+BAR = "─" * 194
+HINT = " " * 152 + "new task? /clear to save 119.2k tokens"
+PROMPT = f"{BAR}\n❯\u00a0yes, file it\n{BAR}\n  ○ status\n  ⏵⏵ auto mode on"
 YES = [
+    f"⏺ Should I ship? Waiting would help.\nQuestions for you\n{ASK}\n{PROMPT}",
+    f"⏺ Should I ship? Waiting would help.\n{ASK}\n{PROMPT}",
+    f"⏺ Should I worry? No.\n{DIRECT}\n{PROMPT}",
+    f"⏺ Should I file this in issue no. 42?\n{PROMPT}",
+    f"⏺ Teammate finished\n  Previous report.…\n⏺ Nothing new here.\n\n  {DIRECT}\n{HINT}\n{PROMPT}",
+    f"⏺ {DIRECT}\n{PROMPT}",
+    "⏺ Should I rerun the check?\n❯",
+    "• Would you like me to proceed?\n›",
+    "⏺ The tests are green.\n  Can you confirm the release?\n❯",
+    "⏺ Should I rerun the check on the other\n  machine?\n❯",
+    f"⏺ {DIRECT}\nnew task? /clear to save 850 tokens\n{PROMPT}",
+
     f"⏺ Questions for you\n{ASK} The release includes several changes to the format of the\n  exported reports.\n❯",
     f"• Questions for you\n{ASK}\n›",
 
@@ -24,6 +40,27 @@ YES = [
     f"⏺ Example:\n```md\n{ASK}\n```\n⏺ Questions for you\n{ASK}\n❯",
 ]
 NO = [
+    f"⏺ Nothing new here.\n{HINT}\n{PROMPT}",
+    f"⏺ {DIRECT}\nnew task? /clear to save 12k tokens next\n{PROMPT}",
+    f"⏺ {DIRECT}\n{HINT}\n❯",
+    f"⏺ {DIRECT}\n❯ yes, file it\n⏺ Filed.\n{HINT}\n{PROMPT}",
+    f"⏺ {DIRECT}\n❯ yes, file it",
+    f"⏺ {DIRECT}\nAnswer: yes\n{PROMPT}",
+    f"⏺ {DIRECT} Yes, already filed.\n{PROMPT}",
+    f"⏺ {DIRECT}\n⏺ All done.\n{PROMPT}",
+    f"⏺ Complete\n{BAR}\n❯ {DIRECT}\n{BAR}",
+    f"❯ {DIRECT}\n{PROMPT}",
+    f"⏺ Example:\n{DIRECT}\n{PROMPT}",
+    f"⏺ Here is an example:\n{DIRECT}\n{PROMPT}",
+    f"⏺ Earlier you asked:\n{DIRECT}\n{PROMPT}",
+    f"⏺ > {DIRECT}\n{PROMPT}",
+    f"⏺ \"{DIRECT}\"\n{PROMPT}",
+    f"⏺ ```\n{DIRECT}\n```\n{PROMPT}",
+    f"⏺ Do you see why this matters?\n{PROMPT}",
+    f"⏺ Can you believe it?\n{PROMPT}",
+    f"⏺ Why would anyone do that?\n{PROMPT}",
+    f"⏺ Should I worry? No.\n{PROMPT}",
+
     f"⏺ Earlier questions:\n{ASK}\n❯", f"⏺ Here is a transcript:\n{ASK}\n❯",
     f"⏺ Questions for you\n{ASK} Answered yesterday.\n❯",
     f"⏺ Questions for you\n{ASK} The build passed.\n  Already answered.\n❯",

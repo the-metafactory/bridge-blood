@@ -29,6 +29,11 @@ local function pending_questions(text)
   end
   local last = prompt-1
   while last > 0 and rule(lines[last]) do last = last-1 end
+  -- Claude puts its /clear hint just above the input rule, sometimes right-aligned.
+  if last > 0 and last < prompt-1 and input:match("^❯") then
+    local count = lines[last]:match("^new task%? /clear to save ([%d.]+)[km]? tokens$")
+    if count and (count:match("^%d+$") or count:match("^%d+%.%d+$")) then last = last-1 end
+  end
   local fence = false
   for i=1,last do
     local s = lines[i]
@@ -42,6 +47,7 @@ local function pending_questions(text)
   end
   if fence or user or last < start then return false end
 
+  local standalone = false
   local heading, found, wrapped, explain = false, false, false, false
   for i=start,last do
     local s = lines[i]
@@ -57,6 +63,21 @@ local function pending_questions(text)
       local direct = s:match("^should i ") or s:match("^should we ") or s:match("^shall i ")
         or s:match("^would you ") or s:match("^do you ") or s:match("^can you ") or s:match("^could you ")
         or (heading and (s:match("^which ") or s:match("^what ") or s:match("^how ")))
+      -- Without a heading or number, accept only a direct closing request.
+      -- Never treat arbitrary "do you..." or punctuation in prose as a request.
+      local asking = direct and not heading and not numbered and
+        (s:match("^should ") or s:match("^shall i ") or s:match("^would you like ")
+        or s:match("^do you want ") or s:match("^do you prefer ")
+        or ((s:match("^can you ") or s:match("^could you "))
+          and not s:find(" you believe ") and not s:find(" you imagine ")))
+      if asking and last-i <= 3 then
+        local prev = i > start and lines[i-1] or ""
+        if not (prev:find("example") or prev:find("asked:") or prev:match("^quote") or prev:match("^rhetorical")) then
+          local tail = table.concat(lines, "\n", i, last)
+          standalone = tail:match("^[^?]+%?$") ~= nil and not tail:find("answer:")
+            and not tail:find("[.!:]\n") and not tail:find("\nnew task")
+        end
+      end
       if (heading or numbered) and direct then
         wrapped, explain = true, false
       elseif explain and not numbered and indent[i] > indent[i-1] and s:match("^[a-z]") and not s:match("^answer") then
@@ -71,7 +92,7 @@ local function pending_questions(text)
       end
     end
   end
-  return found and not wrapped
+  return standalone or (found and not wrapped)
 end
 
 return pending_questions
