@@ -1,0 +1,131 @@
+namespace bridge_blood
+
+// Empty ID requests the list. A proposal needs one exact, nonempty ID.
+priv fn suggestion_id(args: Vec<str>) -> Option<str> {
+    if args.len() < 2 || args[1] != "--demo" { return .None }
+    let n = args.len()
+    if args[n-1] == "--json" { n -= 1 }
+    if args[0] == "suggest" && n == 2 { return .Some("") }
+    if args[0] != "propose" || n != 3 || args[2].trim().is_empty() || args[2].starts_with("-") { return .None }
+    .Some(args[2].clone())
+}
+
+priv fn suggestion_value(idea: ProjectSuggestion, proposal: bool) -> std.json.Value {
+    let obj = std.json.object()
+    obj.push("id", text_value(idea.id))
+    obj.push("title", text_value(idea.title))
+    obj.push("kind", text_value(idea.kind))
+    obj.push("projectId", optional_key(idea.project_id))
+    obj.push("reason", text_value(idea.reason))
+    let sources: Vec<std.json.Value> = []
+    for source in idea.provenance { sources.push(text_value(source)) }
+    obj.push("provenance", list_value(move sources))
+    if proposal {
+        obj.push("scope", text_value(idea.scope))
+        let create = std.json.object()
+        create.push("repo", .Bool(idea.repo))
+        create.push("map", .Bool(idea.map))
+        create.push("rex", .Bool(idea.rex))
+        obj.push("create", create.finish())
+        obj.push("requiresApproval", .Bool(idea.requires_approval))
+        obj.push("state", text_value("awaitingApproval"))
+    }
+    obj.finish()
+}
+
+priv fn suggestions_json(ideas: Vec<ProjectSuggestion>, proposal: bool) -> str {
+    let obj = std.json.object()
+    obj.push("ok", .Bool(true))
+    obj.push("demo", .Bool(true))
+    obj.push("simulated", .Bool(true))
+    if proposal {
+        obj.push("proposal", suggestion_value(ideas[0], true))
+    } else {
+        let rows: Vec<std.json.Value> = []
+        for idea in ideas { rows.push(suggestion_value(idea, false)) }
+        obj.push("suggestions", list_value(move rows))
+    }
+    obj.finish().encode()
+}
+
+priv fn suggestions_text(ideas: Vec<ProjectSuggestion>, proposal: bool) -> str {
+    let heading = if proposal { "SIMULATED PROPOSAL" } else { "SIMULATED SUGGESTIONS" }
+    let lines: Vec<str> = [heading, "Synthetic evidence. No changes made."]
+    for idea in ideas {
+        lines.push("")
+        handoff_line(mut lines, "${idea.id} · ${idea.kind}")
+        handoff_line(mut lines, idea.title)
+        if !idea.project_id.is_empty() { handoff_line(mut lines, "Existing project · ${idea.project_id}") }
+        handoff_line(mut lines, "Why · ${idea.reason}")
+        for source in idea.provenance { handoff_line(mut lines, "• $source") }
+        if proposal {
+            handoff_line(mut lines, "Scope · ${idea.scope}")
+            let parts: Vec<str> = []
+            if idea.repo { parts.push("repository") }
+            if idea.map { parts.push("map") }
+            if idea.rex { parts.push("Rex session") }
+            if parts.is_empty() { parts.push("nothing") }
+            let setup = std.text.join(parts, ", ")
+            handoff_line(mut lines, "Create · $setup")
+            lines.push("Awaiting approval.")
+        }
+    }
+    if !proposal {
+        lines.push("")
+        lines.push("./bridge_blood propose --demo <id>")
+    }
+    std.text.join(lines, "\n")
+}
+
+priv fn suggestions_cli(args: Vec<str>) -> u8 needs { std.sys.Stdio } {
+    let json = args.contains("--json")
+    let .Some(id) = suggestion_id(args) else {
+        let usage = if json { r#"{"ok":false,"error":"usage"}"# }
+            else { "Usage: ./bridge_blood suggest --demo [--json]\n       ./bridge_blood propose --demo <id> [--json]" }
+        std.sys.Stdio.write_out("$usage\n") ?? return 1
+        return 2
+    }
+    let proposal = !id.is_empty()
+    let ideas = simulate_suggestions().filter { idea => !proposal || idea.id == id }
+    if proposal && ideas.len() != 1 {
+        let error = if json { r#"{"ok":false,"error":"unknown-id"}"# } else { "Unknown suggestion ID." }
+        std.sys.Stdio.write_out("$error\n") ?? return 1
+        return 2
+    }
+    let result = if json { suggestions_json(ideas, proposal) } else { suggestions_text(ideas, proposal) }
+    std.sys.Stdio.write_out("$result\n") ?? return 1
+    0
+}
+
+test "suggestions require simulation and precise selection" {
+    assert suggestion_id(["suggest", "--demo"]) == .Some("")
+    assert suggestion_id(["suggest", "--demo", "--json"]) == .Some("")
+    assert suggestion_id(["propose", "--demo", "example", "--json"]) == .Some("example")
+    assert suggestion_id(["suggest"]) is .None
+    assert suggestion_id(["suggest", "--demo", "--demo"]) is .None
+    assert suggestion_id(["propose", "--demo", "--json"]) is .None
+    assert suggestion_id(["propose", "--demo", ""]) is .None
+    assert suggestion_id(["propose", "--demo", "one", "two"]) is .None
+    assert suggestion_id(["propose", "--demo", "--apply"]) is .None
+}
+
+test "project ideas and proposed setup retain provenance and require approval" {
+    let ideas = simulate_suggestions()
+    let result = std.json.Value.parse(suggestions_json(ideas, false))?
+    assert result.get("simulated")?.as_bool() == .Some(true)
+    let rows = result.get("suggestions")?
+    assert rows.len() == ideas.len() && rows.len() > 0
+    for i in 0..ideas.len() {
+        let one: Vec<ProjectSuggestion> = [ideas[i].clone()]
+        let report = std.json.Value.parse(suggestions_json(one, true))?
+        let plan = report.get("proposal")?
+        assert plan.get("id")?.encode() == rows.at(i)?.get("id")?.encode()
+        assert plan.get("provenance")?.encode() == rows.at(i)?.get("provenance")?.encode()
+        assert plan.get("requiresApproval")?.as_bool() == .Some(true)
+        assert plan.get("state")?.as_str() == .Some("awaitingApproval")
+        assert plan.get("create")?.get("repo")?.as_bool() == .Some(ideas[i].repo)
+        let text = suggestions_text(one, true)
+        assert text.contains("Awaiting approval.")
+        for line in text.lines() { assert std.text.char_count(line) <= 44 }
+    }
+}

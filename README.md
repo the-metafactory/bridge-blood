@@ -144,6 +144,23 @@ For selection recovery and the older-turn toggle, run `python3 scripts/check-ref
 
 Run `python3 scripts/check-remote.py` to test the two-host trial with a synthetic Rex executable. It uses no real remote connection.
 
+## Project suggestions
+
+Ask paired Ivy “What projects should I consider next?” Ivy checks the current workload, explains each suggestion and cites relevant sources it can access. The [paired instructions](BRIDGE.md) require Ivy to disclose gaps and wait for explicit setup approval. Access to external sources depends on the paired agent’s permissions. The Bridge executable has no live project discovery or setup command.
+
+### Try the synthetic examples
+
+```sh
+./bridge_blood suggest --demo
+./bridge_blood propose --demo atlas-accessibility
+./bridge_blood propose --demo grove-preview --json
+./bridge_blood propose --demo orbit-notes
+```
+
+Use an exact suggestion ID to preview the scope and proposed setup. The existing Atlas project needs only a Rex session in this example. The new Grove preview would use a repository, map and Rex session. The Orbit idea stays exploratory and needs no setup. Every proposal waits for approval. Neither command stores a decision, creates resources or starts work.
+
+Both commands require `--demo` and accept `--json` last. They use fixed synthetic evidence and read no personal sources. In the JSON proposal, `create` flags identify proposed additions. A null `projectId` means the evidence identifies no unique existing project. Run `python3 scripts/check-suggestions.py` after building to verify the examples and rejection of invalid inputs.
+
 ## Future handoffs
 
 ### Replay a review in the terminal
@@ -166,6 +183,8 @@ These deterministic simulations use fictional evidence. Each step shows who owns
 
 Pass `--json` last for a machine-readable trace with `simulated: true` and an ordered `steps` array. The command requires `--demo`. After building, run `python3 scripts/check-handoff.py` to check the four scenarios and rejection of invalid commands.
 
+See the [independent handoff review](docs/handoff-review.md) for a walkthrough of ownership and failures.
+
 ### Handoff decisions
 
 The live workspace cannot dispatch work. The following rules guide the simulations and future implementation.
@@ -187,6 +206,8 @@ The live workspace cannot dispatch work. The following rules guide the simulatio
 - **Q65 · Recovery after acceptance.** After a crash, verify that work never started, the assigned reviewer is still the same, the deadline and permissions remain valid and no new paid session is needed. When all checks pass, record the recovery and start once under the original request ID.
 - **Q66 · Incomplete report.** Show the evidence gap and offer to request the missing evidence. Wait for operator approval before sending the request.
 - **Q67 · Review material (design only).** Send only the task, exact revision, requested scope and authorized references. The reviewer reads files locally. If anything is missing, ask the operator. Never transfer patches or transcripts automatically.
+- **Q68 · Project ideas.** Combine the operator’s ideas with current projects, accessible GitHub issues and maps, relevant Soma memory and recurring themes. Cite the evidence, disclose missing sources and keep suggestions separate from commitments.
+- **Q69 · Setup approval.** When the operator selects an idea, assess its scope and existing resources. Propose the smallest useful setup and wait for explicit approval before creating anything.
 
 All placement rules preserve explicit host choices and existing ownership.
 
