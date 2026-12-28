@@ -1,0 +1,117 @@
+namespace bridge_blood
+
+// Absolute milliseconds. Acceptance is deliberately not a start event.
+priv struct ReportTimes {
+    requested: u64,
+    start_by: Option<u64> = .None,
+    started: Option<u64> = .None,
+    finish_by: Option<u64> = .None,
+    completed: Option<u64> = .None,
+    arrived: u64,
+}
+
+priv struct TimingAssessment {
+    start: str = "unknown",
+    finish: str = "unspecified",
+    arrived: u64,
+    late: bool = false,
+    next: str = "review",
+}
+
+// Expiry closes the start window. A finish-by instruction separately allows
+// completion at the specified instant. Neither check verifies the report.
+priv fn assess_timing(times: ReportTimes) -> TimingAssessment {
+    let result = TimingAssessment { arrived: times.arrived }
+    let expiry = if times.start_by is .Some(at) { at } else {
+        if times.requested > std.u64.MAX - 86400000 { return result }
+        times.requested + 86400000
+    }
+    result.late = times.arrived >= expiry
+    if times.started is .Some(start) {
+        if start >= times.requested && start <= times.arrived {
+            result.start = if start < expiry { "timely" } else { "missed" }
+        }
+    }
+    if times.finish_by is .Some(deadline) {
+        result.finish = "unknown"
+        if times.completed is .Some(end) {
+            let earliest = times.started ?? times.requested
+            if end >= earliest && end <= times.arrived {
+                result.finish = if end <= deadline { "timely" } else { "missed" }
+            }
+        }
+    }
+    if result.start == "timely" && (result.finish == "unspecified" || result.finish == "timely") {
+        result.next = "verify"
+    }
+    result
+}
+
+priv struct HostChoice {
+    new_work: bool,
+    unattended: bool,
+    mini_eligible: bool,
+    laptop_eligible: bool,
+    requested: Option<str> = .None,
+    assigned: Option<str> = .None,
+}
+
+// No preference leaves existing routing untouched and never chooses a fallback.
+priv fn preferred_host(job: HostChoice) -> Option<str> {
+    if job.new_work && job.unattended && job.mini_eligible && job.laptop_eligible &&
+        job.requested is .None && job.assigned is .None { return .Some("Mini") }
+    .None
+}
+
+test "timing requires actual start by the request deadline even after acceptance" {
+    let times = ReportTimes { requested: 100, arrived: 86400101 }
+    assert assess_timing(times).start == "unknown"
+    times.started = .Some(86400101)
+    assert assess_timing(times).start == "missed"
+    times.started = .Some(86400100)
+    assert assess_timing(times).start == "missed"
+    times.started = .Some(86400099)
+    let late = assess_timing(times)
+    assert late.start == "timely" && late.late && late.arrived == times.arrived
+    assert late.finish == "unspecified" && late.next == "verify"
+    times.start_by = .Some(150)
+    assert assess_timing(times).next == "review"
+    times.started = .Some(150)
+    assert assess_timing(times).start == "missed"
+    times.started = .Some(149)
+    times.arrived = 149
+    assert !assess_timing(times).late && assess_timing(times).next == "verify"
+    times.arrived = 150
+    assert assess_timing(times).late && assess_timing(times).next == "verify"
+}
+
+test "timing evaluates finish against completion, independently of report arrival" {
+    let times = ReportTimes { requested: 100, started: .Some(101), start_by: .Some(150),
+        finish_by: .Some(200), arrived: 250 }
+    let unknown = assess_timing(times)
+    assert unknown.finish == "unknown" && unknown.next == "review"
+    times.completed = .Some(201)
+    let missed = assess_timing(times)
+    assert missed.finish == "missed" && missed.next == "review"
+    times.completed = .Some(200)
+    let complete = assess_timing(times)
+    assert complete.finish == "timely" && complete.late && complete.next == "verify"
+    times.completed = .Some(99)
+    assert assess_timing(times).next == "review"
+    times.started = .Some(251)
+    assert assess_timing(times).next == "review"
+    times.requested = std.u64.MAX
+    times.start_by = .None
+    assert assess_timing(times).next == "review"
+}
+
+test "host preference only breaks ties for new unattended work" {
+    let job = HostChoice { new_work: true, unattended: true, mini_eligible: true, laptop_eligible: true }
+    assert preferred_host(job) == .Some("Mini")
+    assert preferred_host(HostChoice { requested: .Some("Laptop"), ..job.clone() }) is .None
+    assert preferred_host(HostChoice { assigned: .Some("Laptop"), ..job.clone() }) is .None
+    assert preferred_host(HostChoice { new_work: false, ..job.clone() }) is .None
+    assert preferred_host(HostChoice { unattended: false, ..job.clone() }) is .None
+    assert preferred_host(HostChoice { mini_eligible: false, ..job.clone() }) is .None
+    assert preferred_host(HostChoice { laptop_eligible: false, ..job }) is .None
+}
