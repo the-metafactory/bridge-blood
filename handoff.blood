@@ -1,0 +1,301 @@
+namespace bridge_blood
+
+// Synthetic events only. There is no transport, worker, clock or session launcher.
+pub struct HandoffStep {
+    pub event: str,
+    pub owner: str,
+    pub evidence: str,
+    pub next_action: str,
+    pub state: str,
+    pub request_id: str,
+    pub revision: str,
+    pub starts: u64,
+}
+
+// The simulated envelope admits identifiers, instructions and references only.
+// File contents stay on the reviewing host.
+priv struct ReviewBrief {
+    request_id: str = "review-01",
+    reviewer: str = "Mira",
+    task: str = "Review Atlas",
+    references: Vec<str> = ["atlas/src", "atlas/tests"],
+    request: ReviewRequest = ReviewRequest { mode: .Pinned, revision: "A", scope: ["code", "tests"] },
+}
+
+priv struct Trial {
+    brief: ReviewBrief = ReviewBrief {},
+    state: str = "queued",
+    owner: str = "Mini",
+    resolved: ReviewStart = ReviewStart {},
+    times: ReportTimes = ReportTimes { requested: 0, arrived: 0 },
+    report: ReviewReport = ReviewReport { revision: "", covered: [], links: [], verdict: "" },
+    starts: u64 = 0,
+    steps: Vec<HandoffStep> = [],
+}
+
+priv struct Signal {
+    request_id: str = "review-01",
+    reviewer: str = "Mira",
+    assigned: bool = true,
+    authorized: bool = true,
+    authorized_refs: Vec<str> = ["atlas/src", "atlas/tests"],
+    local_refs: Vec<str> = ["atlas/src", "atlas/tests"],
+    session: bool = false,
+    at: u64 = 0,
+    confirmed_unstarted: bool = false,
+    confirmed_running: bool = false,
+    head: str = "B",
+    report: Option<ReviewReport> = .None,
+    validated: Vec<ValidatedEvidence> = [],
+}
+
+priv struct StepNote { evidence: str, next: str }
+
+priv fn record_step(mut t: Trial, state: str, event: str, note: StepNote) {
+    t.state = state.clone()
+    let revision = if t.starts == 0 { t.brief.request.revision.clone() } else { t.resolved.revision.clone() }
+    t.steps.push(HandoffStep { state: state.clone(), event: event.clone(), owner: t.owner.clone(),
+        evidence: note.evidence.clone(), next_action: note.next.clone(), request_id: t.brief.request_id.clone(),
+        revision, starts: t.starts })
+}
+
+priv fn advance(mut t: Trial, s: Signal, event: str) {
+    if s.request_id.trim().is_empty() || s.confirmed_unstarted && s.confirmed_running { return }
+    if s.request_id != t.brief.request_id || s.reviewer != t.brief.reviewer || s.reviewer.trim().is_empty() { return }
+    if event == "disconnect" && (t.state == "accepted" || t.state == "started") {
+        record_step(mut t, "disconnected", "Laptop offline", evidence: "Mira retains ownership", next: "Reconcile on reconnect")
+        return
+    }
+    if event == "replay" && t.state == "disconnected" {
+        record_step(mut t, "disconnected", "Replay ignored", evidence: "Same request ID", next: "Wait for original attempt")
+        return
+    }
+    if !s.assigned || !s.authorized || t.brief.task.trim().is_empty() { return }
+    for reference in t.brief.references {
+        if reference.trim().is_empty() || !s.authorized_refs.contains(reference) { return }
+    }
+    // The start window gates both delivery and execution. Once accepted, expiry
+    // requires positive evidence that work never started, even after a crash.
+    if t.starts == 0 {
+        let check = ReportTimes { started: .Some(s.at), arrived: s.at, ..t.times }
+        if assess_timing(check).start != "timely" {
+            if t.state == "queued" || (s.session && s.confirmed_unstarted &&
+                t.state != "expired") {
+                record_step(mut t, "expired", "Deadline reached", evidence: "Confirmed no start within 24h", next: "Ask before a new request")
+            }
+            return
+        }
+    }
+    if !s.session {
+        if event == "issue" && t.state == "queued" {
+            record_step(mut t, "queued", "Reviewer assigned", evidence: "Mira has no open session", next: "Wait or ask before a paid wake")
+        }
+        return
+    }
+    match (t.state, event) {
+        ("queued", "issue") => record_step(mut t, "issued", "Request issued", evidence: "${t.brief.task} · Mira authorized", next: "Wait for receipt"),
+        ("issued", "receipt") => record_step(mut t, "received", "Receipt", evidence: "Laptop received request", next: "Wait for acceptance"),
+        ("received", "accept") => {
+            t.owner = t.brief.reviewer.clone()
+            record_step(mut t, "accepted", "Accepted", evidence: "Mira accepted code and tests", next: "Wait for proof of start")
+        },
+        ("disconnected", "reconcile") if t.starts == 0 && s.confirmed_unstarted => {
+            record_step(mut t, "recovered", "Recovery confirmed", evidence: "Mira still authorized. Independent check confirms no start.", next: "Resume original request")
+        },
+        ("accepted", "start") | ("recovered", "start") => {
+            for reference in t.brief.references.clone() {
+                if !s.local_refs.contains(reference) {
+                    record_step(mut t, "needs-material", "Local material missing", evidence: reference.clone(), next: "Ask operator for missing material")
+                    return
+                }
+            }
+            let resolved = start_review(t.brief.request, [s.head.clone()], ["A", "B"])
+            if !resolved.hold.is_empty() { return }
+            let evidence = if resolved.moved { "Branch moved to ${s.head}. Reviewing ${resolved.revision}" }
+                else { "Reviewing ${resolved.revision}" }
+            t.resolved = move resolved
+            t.times.started = .Some(s.at)
+            t.starts += 1
+            record_step(mut t, "started", "Review started", evidence: evidence, next: "Track original attempt")
+        },
+        ("disconnected", "reconcile") if t.starts == 1 && s.confirmed_running => {
+            record_step(mut t, "reconciled", "Laptop reconnected", evidence: "Mira confirmed the original attempt is running", next: "Collect original report")
+        },
+        ("reconciled", "complete") | ("started", "complete") => {
+            let .Some(report) = s.report else { return }
+            t.report = report.clone()
+            t.times.arrived = s.at
+            let timing = assess_timing(t.times)
+            let when = if timing.late { "Late report" } else { "Report" }
+            record_step(mut t, "completed", "Review completed", evidence: "$when at +${s.at / 3600000}h", next: "Verify revision, scope and evidence")
+        },
+        ("completed", "verify") => {
+            let gaps = review_gaps(t.resolved, t.report, s.validated)
+            if assess_timing(t.times).next != "verify" {
+                record_step(mut t, "unverified", "Timing unclear", evidence: "Check start and completion", next: "Review timing")
+            } else if !gaps.is_empty() {
+                let reasons: Vec<str> = []
+                for gap in gaps { reasons.push("${gap.reason} ${gap.scope}".trim().replace("-", " ")) }
+                record_step(mut t, "unverified", "Evidence missing", evidence: std.text.join(reasons, ", "), next: "Ask approval to request missing evidence")
+            } else {
+                record_step(mut t, "verified", "Coverage verified", evidence: "Revision, code and tests checked", next: "Separate approval required")
+            }
+        },
+        _ => (),
+    }
+}
+
+pub fn simulate_handoff(scenario: str) -> Vec<HandoffStep> {
+    if scenario != "reconnect" && scenario != "expired" && scenario != "incomplete" && scenario != "recovered" { return [] }
+    let trial = Trial {}
+    let signal = Signal {}
+    advance(mut trial, signal, "issue")
+    signal.session = true
+    for event in ["issue", "receipt", "accept"] { advance(mut trial, signal, event) }
+    if scenario == "expired" {
+        signal.at = 86400000
+        signal.confirmed_unstarted = true
+        advance(mut trial, signal, "reconcile")
+        return trial.steps
+    }
+    signal.at = 3600000
+    if scenario == "recovered" {
+        advance(mut trial, signal, "disconnect")
+        signal.confirmed_unstarted = true
+        advance(mut trial, signal, "reconcile")
+        advance(mut trial, signal, "start")
+    } else {
+        for event in ["start", "disconnect", "replay"] { advance(mut trial, signal, event) }
+        signal.confirmed_running = true
+        advance(mut trial, signal, "reconcile")
+    }
+    signal.confirmed_unstarted = false
+    signal.confirmed_running = false
+    signal.at = 90000000
+    let covered: Vec<str> = if scenario == "incomplete" { ["code"] } else { ["code", "tests"] }
+    signal.report = .Some(ReviewReport { revision: "A", covered, links: ["artifact"], verdict: "pass" })
+    advance(mut trial, signal, "complete")
+    signal.validated = [ValidatedEvidence { revision: "A", scope: "code", link: "artifact" }]
+    if scenario != "incomplete" {
+        signal.validated.push(ValidatedEvidence { revision: "A", scope: "tests", link: "artifact" })
+    }
+    advance(mut trial, signal, "verify")
+    trial.steps
+}
+
+test "handoff replay preserves one attempt and verified review still requires a separate decision" {
+    let steps = simulate_handoff("reconnect")
+    let last = steps[steps.len() - 1].clone()
+    assert last.state == "verified" && last.starts == 1 && last.revision == "A"
+    let states = ""
+    for step in steps {
+        assert step.request_id == last.request_id && step.starts <= 1
+        if step.starts == 1 { assert step.owner == "Mira" }
+        states.push("${step.state} ")
+    }
+    assert states.contains("issued received accepted started")
+    assert states.contains("completed verified")
+    assert last.next_action.contains("approval")
+}
+
+test "handoff expiry and incomplete reports cannot verify" {
+    let expired = simulate_handoff("expired")
+    let end = expired[expired.len() - 1]
+    assert end.state == "expired" && end.starts == 0
+    let incomplete = simulate_handoff("incomplete")
+    let report = incomplete[incomplete.len() - 1]
+    assert report.state == "unverified" && report.evidence.contains("tests")
+    assert report.next_action == "Ask approval to request missing evidence"
+    assert simulate_handoff("invalid").is_empty()
+}
+
+test "handoff rejects wrong receiver and request identity, missing permission and premature start" {
+    let trial = Trial {}
+    let signal = Signal {}
+    advance(mut trial, signal, "issue")
+    assert trial.state == "queued" && trial.starts == 0
+    signal.session = true
+    signal.authorized = false
+    advance(mut trial, signal, "issue")
+    assert trial.state == "queued"
+    signal.authorized = true
+    advance(mut trial, Signal { reviewer: "other", ..signal.clone() }, "issue")
+    advance(mut trial, Signal { assigned: false, ..signal.clone() }, "issue")
+    assert trial.state == "queued"
+    advance(mut trial, signal, "issue")
+    advance(mut trial, Signal { request_id: "other", ..signal.clone() }, "receipt")
+    advance(mut trial, Signal { reviewer: "other", ..signal.clone() }, "receipt")
+    assert trial.state == "issued"
+    advance(mut trial, signal, "receipt")
+    advance(mut trial, signal, "start")
+    assert trial.state == "received" && trial.starts == 0
+    advance(mut trial, signal, "accept")
+    advance(mut trial, signal, "start")
+    advance(mut trial, signal, "start")
+    assert trial.starts == 1
+    advance(mut trial, signal, "disconnect")
+    advance(mut trial, signal, "reconcile")
+    assert trial.state == "disconnected"
+    signal.confirmed_running = true
+    advance(mut trial, Signal { request_id: "other", ..signal.clone() }, "reconcile")
+    assert trial.state == "disconnected" && trial.owner == "Mira"
+    advance(mut trial, signal, "reconcile")
+    assert trial.state == "reconciled" && trial.starts == 1
+}
+
+test "handoff crash after acceptance cannot prove non-start or authorize retry" {
+    let trial = Trial {}
+    let signal = Signal { session: true }
+    for event in ["issue", "receipt", "accept", "disconnect"] { advance(mut trial, signal, event) }
+    signal.at = 86400000
+    for event in ["reconcile", "start", "issue", "replay"] { advance(mut trial, signal, event) }
+    assert trial.state == "disconnected" && trial.owner == "Mira" && trial.starts == 0
+    signal.confirmed_unstarted = true
+    advance(mut trial, signal, "reconcile")
+    assert trial.state == "expired" && trial.starts == 0
+}
+
+test "handoff recovery needs confirmed non-start and current authorization without a paid wake" {
+    let t = Trial {}
+    let s = Signal { session: true }
+    for event in ["issue", "receipt", "accept", "disconnect"] { advance(mut t, s, event) }
+    advance(mut t, s, "reconcile")
+    assert t.state == "disconnected"
+    s.confirmed_unstarted = true
+    advance(mut t, Signal { reviewer: "other", ..s.clone() }, "reconcile")
+    advance(mut t, Signal { assigned: false, ..s.clone() }, "reconcile")
+    advance(mut t, Signal { authorized: false, ..s.clone() }, "reconcile")
+    advance(mut t, Signal { session: false, ..s.clone() }, "reconcile")
+    assert t.state == "disconnected" && t.starts == 0
+    for event in ["reconcile", "start", "reconcile", "start"] { advance(mut t, s, event) }
+    assert t.state == "started" && t.starts == 1
+    let steps = simulate_handoff("recovered")
+    assert steps[5].state == "recovered" && steps[5].starts == 0
+    assert steps[8].state == "verified" && steps[8].starts == 1
+}
+
+test "handoff uses authorized local references and never supplies missing material" {
+    let trial = Trial {}
+    let s = Signal { session: true }
+    for event in ["issue", "receipt", "accept"] { advance(mut trial, s, event) }
+    s.local_refs = []
+    advance(mut trial, s, "start")
+    assert trial.starts == 0 && trial.state == "needs-material"
+    assert trial.steps[3].next_action.contains("Ask")
+    let blocked = Trial {}
+    s.authorized_refs = []
+    advance(mut blocked, s, "issue")
+    assert blocked.state == "queued"
+}
+
+test "handoff recovery confirmation cannot extend the original deadline" {
+    let t = Trial {}
+    let s = Signal { session: true }
+    for event in ["issue", "receipt", "accept", "disconnect"] { advance(mut t, s, event) }
+    s.at = 82800000
+    s.confirmed_unstarted = true
+    advance(mut t, s, "reconcile")
+    s.at = 86400000
+    advance(mut t, s, "start")
+    assert t.state == "expired" && t.starts == 0
+}
