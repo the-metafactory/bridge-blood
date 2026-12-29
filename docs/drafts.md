@@ -2,7 +2,7 @@
 
 Open a verified question in a live Bridge pair with **Enter**, press **a** for the questions and choose **i** to request a draft. The question list is private. Pressing **i** makes it available to the paired draft command for five minutes. Tell Ivy “draft it” in the paired pane. Bridge starts no model and never types a message into another terminal.
 
-Ivy offers one answer per question. Review the proposed text in the editor, edit it and press **Enter** to advance. Read the complete unsent reply and check the recipient and current question again before manual delivery. Approval and delivery remain separate. Only the operator may record delivery. A changed recipient, question, surrounding context or wording requires fresh review and approval.
+Ivy offers one answer per question. Review the proposed text in the editor, edit it and press **Enter** to advance. Read the complete unsent reply and check the recipient and current question again before delivery. Approval and delivery remain separate. Only the operator may record manual delivery or approve a submission to a [verified local Codex queue](../README.md#answer-questions-one-at-a-time). Codex persists queued messages. Ivy has no queue command. A changed recipient, question, surrounding context or wording requires fresh review and approval.
 
 While waiting, press **b** to cancel. Press **i** again to request a new ID if the same questions are still current. If the turn changed, discard the old reply and inspect the current turn again. The demo uses built-in answers and never opens a paired draft request.
 

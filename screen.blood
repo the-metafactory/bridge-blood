@@ -86,6 +86,15 @@ priv fn delivery_status(w: Workspace, row: Work) -> str {
         if watch.key != row.key { continue }
         for o in row.observations {
             if !same_worker(o,watch.target) { continue }
+            match watch.delivery {
+                .Manual => (),
+                .QueueUncertain => return "Queue uncertain · check thread first",
+                .Queued => {
+                    if watch.newer_turn { return "Reply queued · later turn observed" }
+                    if watch.resumed { return "Reply queued · activity observed" }
+                    return "Reply queued · reading unconfirmed"
+                },
+            }
             let report = if w.demo { "Simulated reply" } else { "You reported delivery" }
             if watch.partial { report.push(" · partial reply, question left open") }
             if watch.resumed { report.push(" · activity resumed") }
@@ -187,7 +196,7 @@ priv fn inspect_screen(w: Workspace, width: u64, height: u64, color: bool) -> st
     else if width >= 45 { help.push("o open Rex p pin e evidence b back j/k scroll") }
     else { help.push("o open Rex  p pin  e evidence"); help.push("b back  j/k scroll") }
     if !evidence && w.selected < w.rows.len() && (!w.composer.key.is_empty() ||
-        ((w.rows[w.selected].item.pending_questions || (w.demo && w.rows[w.selected].item.id == "release")) && !handled(w,w.rows[w.selected]))) {
+        ((w.rows[w.selected].item.pending_questions || (w.demo && w.rows[w.selected].item.id == "release")) && !reply_attempted(w,w.rows[w.selected]))) {
         help.push(if w.composer.key.is_empty() { "a answer questions" } else { "a resume saved reply" })
     }
     if !evidence && !w.demo && w.selected < w.rows.len() {
@@ -382,9 +391,35 @@ priv fn client_screen(w: Workspace, width: u64, height: u64, color: bool) -> str
     std.text.join(out, "\n")
 }
 
+priv fn list_help(demo:bool,width:u64) -> str {
+    let history = if demo { "" } else { " h history" }
+    if width >= 76 {
+        let wide = "Enter view f filter / find x clear p pin s info c sleep$history r reload q"
+        if wide.len() + " quit".len() <= width { wide.push(" quit") }
+        return wide
+    }
+    if width >= 45 { return "f filter / find s info c sleep$history q" }
+    "f filter / find c sleep$history q"
+}
+
+test "list help fits each width and advertises history only in live mode" {
+    for width in [35u64,44,45,75,76,80,81,100] {
+        for demo in [true,false] {
+            let help = list_help(demo,width)
+            if width >= 76 { assert help.contains("r reload") }
+            assert fit_cell(help,width).trim() == help && help.contains("h history") != demo
+        }
+    }
+}
+
+priv fn terminal_fits(columns:u64,height:u64) -> bool {
+    columns >= 36 && height >= 10
+}
+
 priv fn screen(w: Workspace, columns: u64, height: u64, color: bool) -> str {
-    if columns < 36 || height < 10 { return fit_cell("Bridge · enlarge terminal", if columns > 0 { columns - 1 } else { 0 }) }
+    if !terminal_fits(columns,height) { return fit_cell("Bridge · enlarge terminal", if columns > 0 { columns - 1 } else { 0 }) }
     let width = columns - 1
+    if w.page == "history" { return history_screen(w,width,height,color) }
     if w.page == "control" { return control_screen(w.control,width,height,color) }
     if w.page == "compose" { return compose_screen(w,width,height,color) }
     if w.page == "clients" { return client_screen(w, width, height, color) }
@@ -523,9 +558,7 @@ priv fn screen(w: Workspace, columns: u64, height: u64, color: bool) -> str {
         "filters" => "↑↓ field  Space change  Enter save  b back",
         "search" => "Enter save   Ctrl-U clear   Esc cancel",
         "list" if !w.composer.key.is_empty() => "a resume reply  Enter view  q quit",
-        "list" if width >= 76 => "↑↓ Enter view f filter / search x clear p pin s info c sleep r reload q quit",
-        "list" if width >= 45 => "f filter / find x clear s info c sleep q quit",
-        "list" => "f filter / find s info c sleep q",
+        "list" => list_help(w.demo,width),
         "sleep" if w.demo => "b back ↑↓ scroll d laptop q quit",
         "sleep" => "b back ↑↓ scroll r refresh q quit",
         _ => "b back (Esc)   ↑↓ scroll   q quit",

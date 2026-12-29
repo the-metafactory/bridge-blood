@@ -1,0 +1,401 @@
+namespace bridge_blood
+
+@derive(Copy, Eq, std.Json)
+priv enum ActionOutcome { AwaitingReceipt, NotSent, Unconfirmed, Open, Drained, Stopped, Pending, Started, Queued }
+
+priv fn outcome_name(outcome:ActionOutcome) -> str {
+    match outcome {
+        .AwaitingReceipt => "awaiting-receipt", .NotSent => "not-sent", .Unconfirmed => "unconfirmed",
+        .Open => "open", .Drained => "drained", .Stopped => "stopped", .Pending => "pending",
+        .Started => "started", .Queued => "queued",
+    }
+}
+
+// Each write replaces one bounded private snapshot. A crash after reservation
+// leaves an uncertain entry, never an instruction to execute during recovery.
+@derive(std.Json)
+priv struct ActionEntry {
+    id:str = "", atMs:i64 = 0, action:str = "", map:str = "",
+    nodeId:str = "", generation:u64 = 0, outcome:ActionOutcome = .AwaitingReceipt,
+    queuedAt:str = "", pid:u64 = 0,
+}
+
+priv fn history_target(e:ActionEntry) -> Option<RangerTarget> {
+    if e.map.len() > 256 { return .None }
+    let parts = e.map.split("#")
+    if parts.len() != 2 || parts[0].is_empty() || parts[0].starts_with("-") ||
+        parts[0].starts_with("/") || parts[0].contains("..") { return .None }
+    for c in parts[0].chars() {
+        if !(c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 ||
+            c == 45 || c == 46 || c == 47 || c == 58 || c == 95) { return .None }
+    }
+    let root = std.num.parse_u64(parts[1]) ?? return .None
+    if root == 0 || "$root" != parts[1] { return .None }
+    if e.action == "stop" || e.action == "resume" {
+        if !parts[0].contains("/") || e.nodeId.len() > 20 || e.generation == 0 { return .None }
+        let node = std.num.parse_u64(e.nodeId) ?? return .None
+        if node == 0 || "$node" != e.nodeId { return .None }
+    } else if !e.nodeId.is_empty() || e.generation != 0 { return .None }
+    .Some(RangerTarget { repo:parts[0].clone(),root,map:e.map.clone(),node:e.nodeId.clone() })
+}
+
+priv fn valid_action_id(id:str) -> bool {
+    let n = std.num.parse_u64(id) ?? return false
+    n > 0 && id == "$n"
+}
+
+priv fn valid_entry(e:ActionEntry) -> bool {
+    if !valid_action_id(e.id) || e.atMs <= 0 || e.atMs > std.i64.MAX / 1000000 ||
+        history_target(e).is_none() { return false }
+    let uncertain = e.outcome == .AwaitingReceipt || e.outcome == .Unconfirmed || e.outcome == .NotSent
+    if e.outcome != .Started && e.pid != 0 { return false }
+    if e.outcome != .Queued && !e.queuedAt.is_empty() { return false }
+    match e.action {
+        "drain" => uncertain || e.outcome == .Drained,
+        "reopen" => uncertain || e.outcome == .Open,
+        "stop" => uncertain || e.outcome == .Stopped || e.outcome == .Pending,
+        "resume" => uncertain || (e.outcome == .Started && e.pid > 0) ||
+            (e.outcome == .Queued && e.queuedAt.len() <= 32 && clean(e.queuedAt) == e.queuedAt && utc(e.queuedAt) > 0),
+        _ => false,
+    }
+}
+
+priv fn history_max_bytes() -> u64 { 262144 }
+priv fn history_max_rows() -> u64 { 256 }
+
+@derive(std.Json)
+priv struct ActionLog { version:u64, actions:Vec<ActionEntry> }
+
+@derive(Copy, Eq)
+priv enum HistoryError { Unavailable, UnsupportedVersion, UnknownAction }
+
+priv fn history_entries(root:str) -> Result<Vec<ActionEntry>,HistoryError> needs {std.sys.Fs,std.os.Libc} {
+    if root.is_empty() { return .Err(.Unavailable) }
+    let dir = "$root/bridge-blood"
+    let path = "$dir/actions.json"
+    if absent_state(dir) { return .Ok([]) }
+    if !private_dir(dir) { return .Err(.Unavailable) }
+    if absent_state(path) { return .Ok([]) }
+    if !private_file(path,history_max_bytes()) { return .Err(.Unavailable) }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path,history_max_bytes()) ?? return .Err(.Unavailable)
+    let body = bytes.to_str() ?? return .Err(.Unavailable)
+    if !valid_document(body) { return .Err(.Unavailable) }
+    let header = std.json.Cursor.new(body)
+    if !has(header,"version") { return .Err(.Unavailable) }
+    if (header.u64_or("version",0) ?? return .Err(.Unavailable)) != 1 { return .Err(.UnsupportedVersion) }
+    let log = std.json.decode<ActionLog>(body) ?? return .Err(.Unavailable)
+    if log.version != 1 || log.actions.len() > history_max_rows() { return .Err(.Unavailable) }
+    let last:u64 = 0
+    for row in log.actions {
+        let id = std.num.parse_u64(row.id) ?? return .Err(.Unavailable)
+        if !valid_entry(row) || id <= last { return .Err(.Unavailable) }
+        last = id
+    }
+    .Ok(move log.actions)
+}
+
+priv fn history_reservation_error() -> str needs {std.sys.Fs,std.sys.Env,std.os.Libc} {
+    if history_entries(settings_root()) is .Err(.UnsupportedVersion) {
+        return "Unsupported action history version. No request sent."
+    }
+    "Cannot save action history. No request sent."
+}
+
+priv fn reserve_row(mut rows:Vec<ActionEntry>,entry:ActionEntry) -> str {
+    if !entry.id.is_empty() || entry.outcome != .AwaitingReceipt { return "" }
+    let last = if rows.is_empty() { 0 } else { std.num.parse_u64(rows[rows.len()-1].id) ?? return "" }
+    if last == std.u64.MAX { return "" }
+    let id = "${last+1}"
+    let reserved = ActionEntry { id:id.clone(),..entry.clone() }
+    if !valid_entry(reserved) { return "" }
+    if rows.len() == history_max_rows() { rows = rows.slice(1,rows.len()) }
+    rows.push(move reserved)
+    id
+}
+
+priv fn finish_row(mut rows:Vec<ActionEntry>,entry:ActionEntry) -> str {
+    if entry.outcome == .AwaitingReceipt { return "" }
+    for i in 0..rows.len() {
+        if rows[i].id != entry.id { continue }
+        if rows[i].outcome != .AwaitingReceipt { return "" }
+        let updated = rows[i].clone()
+        updated.outcome = entry.outcome
+        updated.queuedAt = entry.queuedAt.clone()
+        updated.pid = entry.pid
+        if !valid_entry(updated) { return "" }
+        let _ = rows.replace(i,move updated) ?? return ""
+        return entry.id.clone()
+    }
+    ""
+}
+
+@derive(Copy)
+priv enum HistoryWrite { Reserve, Finish }
+
+priv fn write_action(root:str,op:HistoryWrite,entry:ActionEntry) -> str needs {std.sys.Fs,std.os.Libc} {
+    if root.is_empty() { return "" }
+    std.sys.Fs.make_dir_all(root) ?? return ""
+    let dir = "$root/bridge-blood"
+    if !ensure_private_dir(dir) { return "" }
+    let lock = std.os.open(dir,std.os.O_RDONLY,0) ?? return ""
+    defer { std.os.close(move lock) ?? () }
+    std.os.flock(lock,.ExclusiveNonBlocking) ?? return ""
+    let .Ok(rows) = history_entries(root) else { return "" }
+    let id = match op {
+        .Reserve => reserve_row(mut rows,entry),
+        .Finish => finish_row(mut rows,entry),
+    }
+    if id.is_empty() { return "" }
+    let path = "$dir/actions.json"
+    let encoded = std.json.encode(ActionLog { version:1,actions:move rows })
+    if encoded.len() > history_max_bytes() { return "" }
+    std.os.save_atomic(path,encoded) ?? return ""
+    if private_file(path,history_max_bytes()) { id } else { "" }
+}
+
+priv fn history_begin(c:Control) -> str needs {std.sys.Clock,std.sys.Fs,std.sys.Env,std.os.Libc} {
+    if (std.os.env("BRIDGE_DEMO") ?? "") == "1" { return "" }
+    let atMs = now_ms()
+    let worker = c.action == .Stop || c.action == .Resume
+    let entry = ActionEntry { atMs,action:action_name(c.action),map:c.target.map.clone(),
+        nodeId:if worker { c.target.node.clone() } else { "" }, generation:if worker { c.generation } else { 0 } }
+    write_action(settings_root(),.Reserve,entry)
+}
+
+priv fn history_finish(ticket:str,outcome:ActionOutcome,reply:str) -> bool needs {std.sys.Fs,std.sys.Env,std.os.Libc} {
+    if ticket.is_empty() || (std.os.env("BRIDGE_DEMO") ?? "") == "1" { return false }
+    let entry = ActionEntry { id:ticket.clone(),outcome }
+    if outcome == .Queued || outcome == .Started {
+        if !valid_document(reply) { return false }
+        let receipt = std.json.Cursor.new(reply)
+        if outcome == .Queued { entry.queuedAt = jtext(receipt,"queuedAt") }
+        else { entry.pid = receipt.u64_or("pid",0) ?? 0 }
+    }
+    write_action(settings_root(),.Finish,entry) == ticket
+}
+
+// A replacement generation alone does not prove a queued resume started it.
+// Require the complete matching queue interval in Ranger's newest-first events.
+priv fn queue_started(body:str, t:RangerTarget, row:WorkerCheck, queued:str) -> bool {
+    let requested = utc(queued)
+    let began = utc(row.stamp)
+    if requested <= 0 || began < requested { return false }
+    let events = std.json.Cursor.new(body).field("events") ?? return false
+    let entered = false
+    let started = false
+    loop {
+        let .Some(event) = events.next_elem() ?? return false else { break }
+        if jtext(event,"repo") != t.repo || jtext(event,"nodeId") != t.node { continue }
+        let kind = jtext(event,"kind")
+        if !kind.starts_with("resume-") { continue }
+        let at = utc(jtext(event,"at"))
+        if at <= 0 { return false }
+        if at < requested { continue }
+        if kind == "resume-started" && at >= began && !started &&
+            jtext(event,"detail") == "resume-node started; run-node pid ${row.pid}" {
+            started = true
+        } else if kind == "resume-queued" && started && !entered && at <= began &&
+            jtext(event,"detail") == "resume-node queued for the headless implement lane (map root ${t.root})" {
+            entered = true
+        }
+        else { return false }
+    }
+    entered
+}
+
+priv fn worker_observation(e:ActionEntry,t:RangerTarget,journal:str,dashboard:str) -> str {
+    let row = worker_record(journal,t)
+    if row.generation == 0 || row.generation < e.generation { return "unknown" }
+    let active = row.pid > 0 && (row.status == "running" || row.status == "claimed")
+    if e.action == "stop" {
+        if row.generation != e.generation { return "superseded" }
+        if row.status == "stop-requested" { return if row.settled { "stopped" } else { "stop-pending" } }
+        return if active { "still-active" } else { "unknown" }
+    }
+    let queue = if e.outcome == .Queued { queue_state(dashboard,t,e.queuedAt) } else { "unknown" }
+    if row.generation == e.generation {
+        if queue == "queued" && (row.status == "parked" || row.status == "failed") { return "queued" }
+        return "unknown"
+    }
+    if row.generation-1 != e.generation { return "superseded" }
+    if !active || queue == "queued" { return "unknown" }
+    if e.outcome == .Started && row.pid == e.pid { return "started" }
+    if queue == "absent" && queue_started(journal,t,row,e.queuedAt) { return "started" }
+    "next-generation-active"
+}
+
+priv struct HistoryRead {
+    dashboard:str = "", home:str = "", deadline:u64,
+    journals:Map<str,str> = Map.new<str,str>(), gates:Map<str,str> = Map.new<str,str>(),
+}
+
+priv fn observe_action(e:ActionEntry,mut read:HistoryRead) -> str needs {std.sys.Process,std.sys.Clock} {
+    if e.outcome == .NotSent { return "not-checked" }
+    if read.home.is_empty() { return "unknown" }
+    if std.sys.Clock.now() >= read.deadline { return "not-checked" }
+    if e.nodeId.is_empty() {
+        if read.gates.lookup(e.map) is .Some(value) { return value }
+        let value = gate_name(preview_drain(read.dashboard,e.map,now_ms()))
+        read.gates.insert(e.map.clone(),value.clone())
+        return value
+    }
+    let .Some(t) = history_target(e) else { return "unknown" }
+    let key = "${e.map}/${e.nodeId}"
+    if read.journals.lookup(key) is .Some(body) { return worker_observation(e,t,body,read.dashboard) }
+    let now = std.sys.Clock.now()
+    if read.journals.len() >= 4 || now >= read.deadline { return "not-checked" }
+    let body = run_capture(ranger_bin(read.home),["journal","--repo",t.repo.clone(),"--node",t.node.clone(),
+        "--config",ranger_config(read.home)],std.num.min(read.deadline-now,900000000))
+    let value = worker_observation(e,t,body,read.dashboard)
+    read.journals.insert(key,move body)
+    value
+}
+
+priv struct HistoryRow { entry:ActionEntry, observed:str, at:str }
+priv struct HistoryReport { checkedAtMs:i64, rows:Vec<HistoryRow> = [] }
+
+priv fn history_query(id:str) -> Result<HistoryReport,HistoryError> needs {std.sys.Fs,std.sys.Env,std.os.Libc,std.sys.Clock,std.sys.Process} {
+    if (std.os.env("BRIDGE_DEMO") ?? "") == "1" { return .Err(.Unavailable) }
+    let rows = match history_entries(settings_root()) {
+        .Ok(entries) => entries,
+        .Err(reason) => return .Err(reason),
+    }
+    if !id.is_empty() {
+        rows = rows.filter { row => row.id == id }
+        if rows.is_empty() { return .Err(.UnknownAction) }
+    }
+    let start = now_ms()
+    let report = HistoryReport { checkedAtMs:start }
+    if rows.is_empty() { return .Ok(move report) }
+    let read = HistoryRead { home:default_ranger_home(), deadline:std.sys.Clock.now()+2500000000 }
+    if !read.home.is_empty() {
+        let body = ranger_document()
+        if valid_document(body) {
+            let root = std.json.Cursor.new(body)
+            if ranger_time(root,now_ms()) >= start && !(root.bool_or("refreshing",true) ?? true) {
+                read.dashboard = body.clone()
+            }
+        }
+    }
+    for i in 0..rows.len() {
+        let e = rows[rows.len()-1-i]
+        let observed = observe_action(e,mut read)
+        let at = std.time.format_rfc3339(std.time.Timestamp { ns:e.atMs*1000000 })
+        report.rows.push(HistoryRow { entry:e.clone(),observed,at })
+    }
+    .Ok(move report)
+}
+
+priv fn history_json(reply:Result<HistoryReport,HistoryError>) -> str {
+    let report = match reply {
+        .Ok(data) => data,
+        .Err(.UnsupportedVersion) => return r#"{"ok":false,"error":"unsupported-history-version"}"#,
+        .Err(.UnknownAction) => return r#"{"ok":false,"error":"unknown-action"}"#,
+        .Err(.Unavailable) => return r#"{"ok":false,"error":"history-unavailable"}"#,
+    }
+    let entries:Vec<std.json.Value> = []
+    for row in report.rows {
+        let e = row.entry
+        let obj = std.json.object()
+        obj.push("id",text_value(e.id))
+        obj.push("at",text_value(row.at))
+        obj.push("atMs",std.json.Value.from_i64(e.atMs))
+        obj.push("action",text_value(e.action))
+        obj.push("map",text_value(e.map))
+        if !e.nodeId.is_empty() {
+            obj.push("nodeId",text_value(e.nodeId))
+            obj.push("generation",number_value(e.generation))
+        }
+        if !e.queuedAt.is_empty() { obj.push("queuedAt",text_value(e.queuedAt)) }
+        obj.push("outcome",text_value(outcome_name(e.outcome)))
+        obj.push("observed",text_value(row.observed))
+        entries.push(obj.finish())
+    }
+    let obj = std.json.object()
+    obj.push("ok",.Bool(true))
+    obj.push("checkedAtMs",std.json.Value.from_i64(report.checkedAtMs))
+    obj.push("actions",list_value(move entries))
+    obj.finish().encode()
+}
+
+priv fn history_text(reply:Result<HistoryReport,HistoryError>) -> str {
+    let report = match reply {
+        .Ok(data) => data,
+        .Err(.UnsupportedVersion) => return "Unsupported action history version.",
+        .Err(.UnknownAction) => return "No recorded action with that ID.",
+        .Err(.Unavailable) => return "Private action history unavailable.",
+    }
+    if report.rows.is_empty() { return "No recorded actions." }
+    let lines:Vec<str> = []
+    for row in report.rows {
+        let e = row.entry
+        let worker = if e.nodeId.is_empty() { "" } else { " #${e.nodeId} gen ${e.generation}" }
+        let result = if e.outcome == .AwaitingReceipt { "no receipt" } else { outcome_name(e.outcome) }
+        lines.push("#${e.id} · ${row.at} · ${e.action} ${e.map}$worker · $result · now ${row.observed}")
+    }
+    std.text.join(lines,"\n")
+}
+
+priv fn history_cli(args:Vec<str>) -> u8 needs {std.sys.Fs,std.sys.Env,std.os.Libc,std.sys.Clock,std.sys.Process,std.sys.Stdio} {
+    let json = args.len() > 1 && args[args.len()-1] == "--json"
+    let n = if json { args.len()-1 } else { args.len() }
+    let single = n == 3 && args[1] == "--id" && valid_action_id(args[2])
+    if !(n == 1 || single) || (std.os.env("BRIDGE_DEMO") ?? "") == "1" {
+        let msg = if json { r#"{"ok":false,"error":"usage"}"# } else { "Live only. Usage: bridge_blood history [--id <id>] [--json]" }
+        std.sys.Stdio.write_out("$msg\n") ?? return 1
+        return 2
+    }
+    let result = history_query(if single { args[2] } else { "" })
+    let reply = if json { history_json(result) } else { history_text(result) }
+    std.sys.Stdio.write_out("$reply\n") ?? return 1
+    if result.is_ok() { 0 } else { 1 }
+}
+
+test "action receipts update only their own reservation, under an exclusive lock" {
+    provide {std.sys.Host,std.os.Libc} {
+        let tmp = std.r#test.TempDir.with_prefix("bridge-actions")?
+        defer { tmp.close_quiet() }
+        let root = tmp.path()
+        let dir = "$root/bridge-blood"
+        let a = ActionEntry { atMs:100,action:"drain",map:"demo/tool#1" }
+        let b = ActionEntry { atMs:101,action:"reopen",map:"demo/tool#1" }
+        assert write_action(root,.Reserve,a) == "1"
+        assert write_action(root,.Reserve,b) == "2"
+        assert write_action(root,.Finish,ActionEntry { id:"2",outcome:.NotSent }) == "2"
+        assert write_action(root,.Finish,ActionEntry { id:"1",outcome:.Started }).is_empty()
+        assert write_action(root,.Finish,ActionEntry { id:"1",outcome:.Drained }) == "1"
+        assert write_action(root,.Finish,ActionEntry { id:"1",outcome:.Unconfirmed }).is_empty()
+        assert private_file("$dir/actions.json",history_max_bytes())
+        let .Ok(saved) = history_entries(root) else { assert false; return }
+        assert saved.len() == 2 && saved[0].outcome == .Drained && saved[1].outcome == .NotSent
+        let lock = std.os.open(dir,std.os.O_RDONLY,0)?
+        defer { std.os.close(move lock) ?? () }
+        std.os.flock(lock,.ExclusiveNonBlocking)?
+        assert write_action(root,.Reserve,a).is_empty()
+    }
+}
+
+test "action history refuses unsafe identifiers and raw receipt fields" {
+    let entry = ActionEntry { id:"1",atMs:100,action:"stop",map:"demo/tool#1",nodeId:"7",generation:2 }
+    assert valid_entry(entry)
+    for key in ["--danger/tool#1","../other/foo#1","a/b#0","a/b#1#2","a/b#1\n","a/b\x1b#1"] {
+        assert !valid_entry(ActionEntry { map:key.clone(),..entry.clone() })
+    }
+    assert !valid_entry(ActionEntry { nodeId:"--danger",..entry.clone() })
+    assert !valid_entry(ActionEntry { outcome:.Queued,..entry.clone() })
+    assert !valid_entry(ActionEntry { atMs:std.i64.MAX,..entry.clone() })
+}
+
+test "a new generation alone cannot prove a queued resume started it" {
+    let e = ActionEntry { action:"resume",map:"demo/tool#1",nodeId:"7",generation:2,
+        outcome:.Queued,queuedAt:"2026-01-01T00:00:00Z" }
+    let .Some(t) = history_target(e) else { assert false; return }
+    let journal = r#"{"workers":[{"repo":"demo/tool","nodeId":"7","root":1,"status":"running","generation":3,"pid":14,"startedAt":"2026-01-01T00:00:01Z"}],"events":[{"at":"2026-01-01T00:00:02Z","kind":"resume-started","repo":"demo/tool","nodeId":"7","detail":"resume-node started; run-node pid 14"},{"at":"2026-01-01T00:00:00Z","kind":"resume-queued","detail":"resume-node queued for the headless implement lane (map root 1)","repo":"demo/tool","nodeId":"7"}]}"#
+    let dash = r#"{"resumeQueue":{"headless":{"entries":[]}}}"#
+    assert worker_observation(e,t,journal,dash) == "started"
+    assert worker_observation(e,t,journal.replace("resume-queued","resume-cancelled"),dash) == "next-generation-active"
+    assert worker_observation(e,t,journal.replace("root 1","root 2"),dash) == "next-generation-active"
+    assert worker_observation(e,t,journal.replace("pid 14","pid 15"),dash) == "next-generation-active"
+    assert worker_observation(e,t,journal,"") == "next-generation-active"
+    assert worker_observation(e,t,journal.replace("generation\":3","generation\":4"),dash) == "superseded"
+}

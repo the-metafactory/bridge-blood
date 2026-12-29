@@ -142,23 +142,41 @@ priv fn verified_worker(c:Control,reply:str,after:WorkerCheck,body:str) -> bool 
         (after.status == "claimed" || after.status == "running")
 }
 
-priv fn apply_worker(c:Control,body:str,path:str) -> str needs {std.sys.Process,std.sys.Clock,std.sys.Fs} {
+priv fn apply_worker(c:Control,body:str,path:str) -> str needs {std.os.Libc,std.sys.Env,std.sys.Process,std.sys.Clock,std.sys.Fs} {
     let before = journal_worker(c)
     if !c.hold_unknown && before.hold != .Clear { return "Hold status changed. No request sent." }
     if !worker_allowed(c,before,body) || local_config(path) != c.config || std.sys.Clock.now() >= c.deadline {
         return "Worker changed or approval expired. No request sent."
     }
+    let reservation = reserve_action(c)
+    if reservation.ticket.is_empty() { return reservation.refusal.clone() }
     let reply = run_worker(c,path)
     let after = journal_worker(c)
     let start = now_ms()
     let state = if c.action == .Resume { ranger_document() } else { "" }
-    if local_config(path) == c.config && verified_worker(c,reply,after,state) {
-        if c.action == .Stop { return "Verified · worker stopped." }
-        if after.generation != c.generation { return "Verified · generation ${after.generation} started." }
-        if preview_drain(state,c.target.map,now_ms()) == .Open && ranger_time(std.json.Cursor.new(state),now_ms()) >= start { return "Verified · resume queued. Work has not been verified running." }
+    let outcome = ActionOutcome.Unconfirmed
+    if local_config(path) == c.config {
+        if verified_worker(c,reply,after,state) {
+            if c.action == .Stop { outcome = .Stopped }
+            else if after.generation != c.generation { outcome = .Started }
+            else if preview_drain(state,c.target.map,now_ms()) == .Open &&
+                ranger_time(std.json.Cursor.new(state),now_ms()) >= start { outcome = .Queued }
+        } else if c.action == .Stop && after.generation == c.generation &&
+            after.status == "stop-requested" && !after.settled { outcome = .Pending }
     }
-    if c.action == .Stop && after.generation == c.generation && after.status == "stop-requested" && !after.settled { return "Stop pending. Check Ranger before retrying." }
-    "Unconfirmed. Check Ranger before retrying."
+    let result = match outcome {
+        .Stopped => "Verified · worker stopped.",
+        .Started => "Verified · generation ${after.generation} started.",
+        .Queued => "Verified · resume queued. Work has not been verified running.",
+        .Pending => "Stop pending.",
+        .Unconfirmed => "Unconfirmed.",
+        .NotSent | .AwaitingReceipt | .Open | .Drained => "Unexpected worker result.",
+    }
+    if !history_finish(reservation.ticket,outcome,reply) {
+        return "$result History update failed. Check Ranger before retrying."
+    }
+    if outcome == .Pending || outcome == .Unconfirmed { return "$result Check Ranger before retrying." }
+    result
 }
 
 test "stop requires both the same generation receipt and settled process identities" {

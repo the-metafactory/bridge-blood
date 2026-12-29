@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import pty
 import select
+import socket
 import struct
 import subprocess
 import sys
@@ -34,6 +35,7 @@ base = dict(repo=repo,root=root,nodeId=node,status=status)
 gate = flag("drained")
 if Path(sys.argv[0]).name == "dashboard":
     current = [dict(**base,pid=pid,startedAt=stamp,title="Test",stale=False)] if running and not stopped else []
+    if flag("other"): current.append(dict(current[0],nodeId="10"))
     reason = dict(detail="Timed out\x1b[2J",**{"class":"transient"})
     notice = dict(**base,key=key,endedAt=stamp,title="Test",reason=reason,queued=None,
                   actions=dict(resume=True),operatorHold=flag("hold"))
@@ -65,6 +67,7 @@ if args[0] == "drain":
 elif args[0] == "stop-node":
     assert args == ["stop-node",node,"--map",key,"--generation","7"]
     if not flag("missing"): Path("stopped").touch()
+    if flag("save-failure"): Path(".local/state/bridge-blood/actions.json").chmod(0o644)
     print(json.dumps(dict(ok=True,state="stopped",nodeId=node,map=key,generation=7,recordedGeneration=7)))
 else:
     assert args == ["resume-node",node,"--map",key,"--when-free"]
@@ -113,11 +116,30 @@ def exercise(home):
         return text
 
     def cli(*args):
-        res = subprocess.run([exe,*args],cwd=home,env=env,capture_output=True,timeout=8)
-        return json.loads(res.stdout)
+        res = subprocess.run([exe,*args],cwd=home,env=env,capture_output=True,timeout=12)
+        data = json.loads(res.stdout)
+        assert data["ok"] == (res.returncode == 0), data
+        return data
+    def raw(*args):
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.settimeout(5)
+            sock.connect("/tmp/bridge-blood-"+env["BRIDGE_INSTANCE"]+"/live.sock")
+            sock.sendall(json.dumps(args).encode()+b"\n")
+            with sock.makefile("rb") as response:
+                return json.loads(response.readline())
+    def worker_proposal(action):
+        key = cli("selected")["targetKey"]
+        result = cli("request-"+action,key)
+        assert result == dict(ok=True,sent=False,map="acme/tool#1",state="awaiting-operator",
+                              nodeId="9",generation=7,action=action), result
+        view = frame(want="Ivy proposal")
+        assert "generation 7" in view and "acme/tool#1" in view,view
+        assert not cli("request-"+action,key)["ok"]
+        assert not raw("confirm",action)["ok"]
+        return view
     def confirm(word,want):
         for letter in word: frame(letter)
-        frame("\r",want)
+        return frame("\r",want)
     try:
         frame()
         target = cli("selected")["targetKey"]
@@ -129,6 +151,28 @@ def exercise(home):
         frame("drain\r")
         assert not (home/"calls").exists()
         frame("\x1b")
+        for command in ("request-stop","request-resume"):
+            assert not cli(command,"wrong")["ok"]
+            assert not raw(command,target,"confirm")["ok"]
+            dry = subprocess.run([exe,command,target],env={**env,"BRIDGE_DEMO":"1"},
+                                 cwd=home,capture_output=True,timeout=5)
+            assert dry.returncode == 2 and b"live only" in dry.stderr
+        assert not cli("request-resume",target)["ok"]
+        (home/"other").touch()
+        frame("r")
+        frame("p")
+        frame("j")
+        if cli("selected")["highlightedKey"] == target: frame("k")
+        assert cli("selected")["targetHint"]["disruptive"] == "clarify"
+        for command in ("request-stop","request-resume"):
+            assert "Pin and highlight" in cli(command,target)["error"]
+        frame("p")
+        (home/"other").unlink()
+        frame("r")
+        frame("j")
+        worker_proposal("stop")
+        frame("\x1b")
+        assert not (home/"calls").exists()
         frame("\r","D drain")
         frame("D","1 active")
         confirm("drain","map drained")
@@ -138,7 +182,7 @@ def exercise(home):
         confirm("reopen","map open")
         frame("b")
         frame("\r")
-        frame("X","generation 7")
+        worker_proposal("stop")
         (home/"new").touch()
         confirm("stop","Worker changed")
         (home/"new").unlink()
@@ -150,24 +194,39 @@ def exercise(home):
         (home/"missing").unlink()
         frame("b")
         frame("\r")
-        frame("X")
+        worker_proposal("stop")
         confirm("stop","worker stopped")
+        (home/"stopped").unlink()
+        (home/"save-failure").touch()
+        frame("b")
+        frame("r")
+        frame("\r")
+        worker_proposal("stop")
+        view = confirm("stop","worker stopped")
+        assert "History update failed" in " ".join(view.replace("\x1b[K","").split()), view
+        (home/".local/state/bridge-blood/actions.json").chmod(0o600)
+        (home/"save-failure").unlink()
         (home/"parked").touch()
         (home/"stopped").unlink()
         (home/"hold").touch()
         frame("b")
         frame("j")
         frame("\r")
+        parked_target = cli("selected")["targetKey"]
+        assert not cli("request-stop",parked_target)["ok"]
+        assert not cli("request-resume",target)["ok"]
+        assert "Resume refused" in cli("request-resume",parked_target)["error"]
         frame("R","Resume refused")
         (home/"hold").unlink()
         frame("b")
         frame("r")
         frame("\r")
         (home/"journal-hold").touch()
+        assert "Resume refused" in cli("request-resume",parked_target)["error"]
         frame("R","Resume refused")
         (home/"journal-hold").unlink()
         (home/"journal-clear").touch()
-        frame("R","Timed out")
+        assert "Timed out" in worker_proposal("resume")
         confirm("cleared","Ranger reports no hold")
         (home/"journal-clear").unlink()
         confirm("resume","No request sent")
@@ -176,14 +235,25 @@ def exercise(home):
             frame("b")
             frame("r")
             frame("\r")
-            assert "\x1b[2J" not in frame("R","Timed out")
+            view = frame("R","Timed out") if queued else worker_proposal("resume")
+            assert "\x1b[2J" not in view and "Timed out" in view
             confirm("cleared","hold status unknown")
+            assert not raw("request-resume",parked_target,"resume")["ok"]
             confirm("resume","resume queued" if queued else "generation 8 started")
             if queued:
                 (home/"queue").unlink()
                 (home/"queued").unlink()
-        assert (home/"calls").read_text().splitlines() == ["drain","drain","stop-node","stop-node","resume-node","resume-node"]
-        print("PASS · paired proposal, drain, reopen, changed generation, stop readback, hold, queue and start")
+        records = cli("history","--json")["actions"]
+        assert [r["outcome"] for r in records] == ["started","queued","awaiting-receipt","stopped","unconfirmed","open","drained"], records
+        assert records[0]["observed"] == "started", records
+        frame("b")
+        frame("h","ACTION HISTORY")
+        frame("r","started")
+        frame("j")
+        frame("k")
+        frame("b")
+        assert (home/"calls").read_text().splitlines() == ["drain","drain","stop-node","stop-node","stop-node","resume-node","resume-node"]
+        print("PASS · paired pause, resume and stop, pin conflicts, terminal-only approval, gate and worker readback")
     finally:
         os.write(master,b"\x03")
         try: p.wait(timeout=2)

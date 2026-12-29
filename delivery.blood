@@ -1,0 +1,159 @@
+namespace bridge_blood
+
+pub struct DirectApproval {
+    pub thread: str = "",
+    pub turn: str = "",
+    pub message: str = "",
+    pub expires: u64 = 0,
+}
+
+@derive(Copy, Eq)
+priv enum QueueResult { Blocked, Uncertain, Queued }
+
+priv fn reviewed_message(c: Composer) -> str {
+    let lines: Vec<str> = []
+    for i in 0..c.answers.len() {
+        let label = answer_label(c.questions[i],i)
+        lines.push("$label: ${c.answers[i]}")
+    }
+    std.text.join(lines,"\n")
+}
+
+priv fn direct_lines(c: Composer, width: u64) -> Vec<str> {
+    let lines: Vec<str> = ["QUEUE IN LOCAL CODEX?"]
+    detail_wrap(mut lines,"${c.target.host} / ${c.target.title}",width)
+    detail_wrap(mut lines,c.target.pane.block,width)
+    detail_wrap(mut lines,"Thread ${c.delivery.thread}",width)
+    detail_wrap(mut lines,"Turn ${c.delivery.turn}",width)
+    lines.push("")
+    for line in c.delivery.message.lines() { detail_wrap(mut lines,line,width) }
+    lines.push("")
+    detail_wrap(mut lines,"Queue only · reading unconfirmed",width)
+    lines.push("y queue once · b back")
+    lines
+}
+
+priv fn composer_fits(w: Workspace, columns: u64, height: u64) -> bool {
+    terminal_fits(columns,height) && (w.composer.stage != "direct" ||
+        direct_lines(w.composer,columns-1).len() <= height)
+}
+
+priv fn direct_screen(c: Composer, width: u64, height: u64) -> str {
+    let lines = direct_lines(c,width)
+    if lines.len() > height { lines = ["Enlarge terminal · b back"] }
+    if lines.len() < height {
+        lines.reserve(height-lines.len())
+        while lines.len() < height { lines.push("") }
+    }
+    std.text.join(lines,"\n")
+}
+
+priv fn direct_pending(w: Workspace, row: Work) -> bool {
+    for watch in w.watches {
+        if watch.delivery != .Manual && watch_matches(watch,row) { return true }
+    }
+    false
+}
+
+priv fn watch_delivery(mut w: Workspace, uncertain: bool) {
+    let c = w.composer
+    w.watches = w.watches.filter { old => old.key != c.key || !same_worker(old.target,c.target) }
+    w.watches.push(ReplyWatch {key:c.key.clone(),target:c.target.clone(),partial:c.deferred.contains(true),
+        delivery:if uncertain { .QueueUncertain } else { .Queued }})
+    w.composer = Composer {}
+    clear_recent(mut w)
+    w.page = "detail"
+    w.notice = if uncertain { "Queue uncertain · check thread first" } else { "Reply queued · reading unconfirmed" }
+}
+
+// Only accept a structured Rex binding owned by the exact foreground process.
+// Never execute the command or infer a thread ID from displayed terminal text.
+priv fn resume_thread(body: str, pid: u64) -> str {
+    if pid == 0 || !valid_document(body) { return "" }
+    let rows = std.json.Cursor.new(body).field("records") ?? return ""
+    let id = ""
+    loop {
+        let .Some(row) = rows.next_elem() ?? return "" else { break }
+        if !(row.bool_or("chosen",false) ?? return "") { continue }
+        if !id.is_empty() || !(row.bool_or("trusted",false) ?? false) || jtext(row,"program") != "codex" { return "" }
+        let owner = row.field("owner") ?? return ""
+        if jtext(owner,"name") != "codex" || (owner.u64_or("pid",0) ?? 0) != pid { return "" }
+        let args = row.field("command") ?? return ""
+        let .Some(bin) = args.next_elem() ?? return "" else { return "" }
+        let .Some(verb) = args.next_elem() ?? return "" else { return "" }
+        let .Some(thread) = args.next_elem() ?? return "" else { return "" }
+        if (bin.as_str() ?? "") != "codex" || (verb.as_str() ?? "") != "resume" ||
+            (args.next_elem() ?? return "").is_some() { return "" }
+        id = thread.as_str() ?? return ""
+        if !full_id(id,"") { return "" }
+    }
+    id
+}
+
+priv fn bound_thread(w: Workspace) -> str needs {std.sys.Clock,std.sys.Process,std.sys.Env} {
+    let c = w.composer
+    let o = c.target
+    if w.demo || (std.os.env("BRIDGE_DEMO") ?? "") == "1" || o.foreground_name != "codex" ||
+        c.answers.is_empty() || c.questions.len() != c.answers.len() || c.deferred.len() != c.answers.len() ||
+        !c.deferred.contains(false) || !fresh_composer(w) || direct_pending(w,w.rows[w.selected]) { return "" }
+    for a in c.answers { if a.is_empty() || clean(a) != a { return "" } }
+    let .Some(route) = pane_route(o.pane,std.sys.Clock.now()) else { return "" }
+    if !route.is_empty() { return "" }
+    resume_thread(rex_request(block_args(o.pane,"program_resume_records"),std.sys.Clock.now()),o.foreground_pid)
+}
+
+priv fn prepare_delivery(w: Workspace) -> Option<DirectApproval> needs {std.sys.Clock,std.sys.Process,std.sys.Env} {
+    let thread = bound_thread(w)
+    if thread.is_empty() { return .None }
+    let child = codex_server() ?? return .None
+    let turn = queue_target(mut child,w.composer,thread)
+    close_codex(move child)
+    if turn.is_empty() { return .None }
+    .Some(DirectApproval {thread,turn,message:reviewed_message(w.composer),expires:std.sys.Clock.now()+60000000000})
+}
+
+priv fn submit_delivery(w: Workspace) -> QueueResult needs {std.sys.Clock,std.sys.Process,std.sys.Env} {
+    let c = w.composer
+    let d = c.delivery
+    if !c.presented || c.stage != "direct" || d.thread.is_empty() || d.turn.is_empty() ||
+        std.sys.Clock.now() >= d.expires || bound_thread(w) != d.thread || reviewed_message(c) != d.message { return .Blocked }
+    let request = std.text.lower(run_capture("/usr/bin/uuidgen",[],1000000000).trim())
+    if !full_id(request,"") { return .Blocked }
+    let child = codex_server() ?? return .Blocked
+    let outcome = QueueResult.Blocked
+    // The queue API has no compare-and-add. Check again after the slower Rex lookup.
+    if queue_target(mut child,c,d.thread) == d.turn && bound_thread(w) == d.thread &&
+        queue_ready(mut child,c,d.thread) == d.turn && std.sys.Clock.now() < d.expires {
+        outcome = queue_once(mut child,d,request)
+    }
+    close_codex(move child)
+    outcome
+}
+
+test "queue binding is unique, trusted, literal and owned by the running Codex" {
+    let id = "11111111-1111-4111-8111-111111111111"
+    let row = r#"{"chosen":true,"trusted":true,"owner":{"pid":11,"name":"codex"},"program":"codex","command":["codex","resume","11111111-1111-4111-8111-111111111111"]}"#
+    let body = "{\"records\":[$row]}"
+    assert resume_thread(body,11) == id
+    assert resume_thread(body,12).is_empty()
+    assert resume_thread("{\"records\":[$row,$row]}",11).is_empty()
+    assert resume_thread(body.replace("true","false"),11).is_empty()
+    assert resume_thread(body.replace("resume","exec"),11).is_empty()
+    assert resume_thread(body.replace(id,"--last"),11).is_empty()
+    assert resume_thread(body.replace(id,"$id\",\"--flag"),11).is_empty()
+}
+
+test "direct approval requires all reviewed lines on screen" {
+    let c = Composer {stage:"direct",questions:["Q29: First?", "Q32: Second?"],answers:["Yes","No"]}
+    c.delivery.message = reviewed_message(c)
+    assert c.delivery.message == "Q29: Yes\nQ32: No"
+    c.delivery.thread = "11111111-1111-4111-8111-111111111111"
+    c.delivery.turn = "22222222-2222-4222-8222-222222222222"
+    c.target.pane.block = "block:${c.delivery.thread}"
+    let w = Workspace {composer:c.clone()}
+    assert !composer_fits(w,36,10)
+    assert !direct_screen(c,35,10).contains("y queue")
+    assert composer_fits(w,47,20)
+    let screen = direct_screen(c,46,20)
+    assert screen.contains(c.delivery.message) && screen.contains("y queue once")
+}

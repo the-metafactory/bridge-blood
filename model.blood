@@ -70,6 +70,8 @@ pub struct Context {
 }
 
 pub struct Workspace {
+    pub history: str = "",
+    pub history_limit: u64 = 0,
     pub control: Control = Control {},
     pub composer: Composer = Composer {},
     pub watches: Vec<ReplyWatch> = [],

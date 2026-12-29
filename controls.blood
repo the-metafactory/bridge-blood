@@ -169,7 +169,7 @@ priv fn control_lines(c: Control, width: u64) -> Vec<str> {
     let origin = if c.paired { "Ivy proposal" } else { "Local Ranger" }
     detail_wrap(mut rows,"$origin · ${action_name(c.action)}",width)
     detail_wrap(mut rows,"Map ${c.target.map}",width)
-    if c.paired { detail_wrap(mut rows,"Local Ranger · node #${c.target.node}",width) }
+    if c.paired && c.generation == 0 { detail_wrap(mut rows,"Local Ranger · node #${c.target.node}",width) }
     if c.generation > 0 {
         detail_wrap(mut rows,"Node #${c.target.node} · generation ${c.generation}",width)
     }
@@ -184,7 +184,7 @@ priv fn control_lines(c: Control, width: u64) -> Vec<str> {
 }
 
 priv fn control_fits(c: Control, columns:u64, height:u64) -> bool {
-    columns >= 36 && height >= 10 && control_lines(c,columns-1).len() <= height
+    terminal_fits(columns,height) && control_lines(c,columns-1).len() <= height
 }
 
 priv fn control_screen(c: Control, width:u64, height:u64, color:bool) -> str {
@@ -194,7 +194,7 @@ priv fn control_screen(c: Control, width:u64, height:u64, color:bool) -> str {
     std.text.join(lines,"\n")
 }
 
-priv fn commit_control(c: Control) -> str needs {std.sys.Clock,std.sys.Process,std.sys.Fs} {
+priv fn commit_control(c: Control) -> str needs {std.os.Libc,std.sys.Env,std.sys.Clock,std.sys.Process,std.sys.Fs} {
     if c.action == .Gate || c.step != .Confirm { return "Incomplete approval. No request sent." }
     let path = ranger_config(c.home)
     let .Some(check) = observe_target(c.target) else { return "Target changed. No request sent." }
@@ -204,16 +204,47 @@ priv fn commit_control(c: Control) -> str needs {std.sys.Clock,std.sys.Process,s
         return "Expired or changed target. No request sent."
     }
     if c.action == .Resume || c.action == .Stop { return apply_worker(c,check.body,path) }
-    let off = c.action == .Reopen
-    let ok = send_drain(c.home,path,c.target.map,off)
-    let after = current_gate(c.target.map)
-    if ok && local_config(path) == c.config && after == (if off { .Open } else { .Drained }) {
-        return if off { "Verified · map open." } else { "Verified · map drained." }
-    }
-    "Unconfirmed. Check Ranger before retrying."
+    execute_gate(c).message
 }
 
-priv fn advance_approval(mut c:Control) needs {std.sys.Process,std.sys.Clock,std.sys.Fs} {
+priv struct GateResult {
+    message:str,
+    verified:bool = false,
+}
+
+priv struct Reservation {
+    ticket:str = "",
+    refusal:str = "",
+}
+
+priv fn reserve_action(c:Control) -> Reservation needs {std.sys.Clock,std.sys.Fs,std.sys.Env,std.os.Libc} {
+    let ticket = history_begin(c)
+    if ticket.is_empty() { return Reservation { refusal:history_reservation_error() } }
+    if std.sys.Clock.now() >= c.deadline {
+        let _ = history_finish(ticket,.NotSent,"")
+        return Reservation { refusal:"Approval expired. No request sent." }
+    }
+    Reservation { ticket }
+}
+
+priv fn execute_gate(c:Control) -> GateResult needs {std.sys.Process,std.sys.Clock,std.sys.Fs,std.sys.Env,std.os.Libc} {
+    let reservation = reserve_action(c)
+    if reservation.ticket.is_empty() { return GateResult { message:reservation.refusal.clone() } }
+    let off = c.action == .Reopen
+    let path = ranger_config(c.home)
+    let accepted = send_drain(c.home,path,c.target.map,off)
+    let after = current_gate(c.target.map)
+    let verified = accepted && local_config(path) == c.config && after == (if off { .Open } else { .Drained })
+    let observed = gate_name(after)
+    let outcome:ActionOutcome = if !verified { .Unconfirmed } else if off { .Open } else { .Drained }
+    if !history_finish(reservation.ticket,outcome,"") {
+        return GateResult { message:"History update failed. Observed gate: $observed. Check Ranger before retrying." }
+    }
+    if verified { return GateResult { verified:true, message:"Verified · map $observed." } }
+    GateResult { message:"Unconfirmed request for ${c.target.map}. Observed gate: $observed. Check Ranger before retrying." }
+}
+
+priv fn advance_approval(mut c:Control) needs {std.os.Libc,std.sys.Env,std.sys.Process,std.sys.Clock,std.sys.Fs} {
     if c.step == .Clearance {
         c.step = .Confirm
         c.presented = false
@@ -226,7 +257,7 @@ priv fn advance_approval(mut c:Control) needs {std.sys.Process,std.sys.Clock,std
     c.config = ""
 }
 
-priv fn control_input(mut w: Workspace, input:str) -> str needs {std.sys.Process,std.sys.Clock,std.sys.Fs} {
+priv fn control_input(mut w: Workspace, input:str) -> str needs {std.os.Libc,std.sys.Env,std.sys.Process,std.sys.Clock,std.sys.Fs} {
     if input == "\x1b" || input == "b" || input == "q" {
         let changed = !w.control.result.is_empty()
         w.page = w.control.back.clone()

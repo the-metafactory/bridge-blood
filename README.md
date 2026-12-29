@@ -45,11 +45,22 @@ Highlight a Ranger row and press **Enter**. Use an uppercase key in task details
 | **R** | Resume a parked or failed implementation task on an open headless map. | After independently checking that the technical blocker has cleared, type `cleared` and press Enter. Confirm there is no operator hold with `resume` and Enter. |
 | **X** | Stop one active worker generation and its process group. Unsaved progress can be lost. | Type `stop` and press Enter. |
 
-In a live pair you can also ask Ivy to **pause this project**. Ivy uses the pinned task if present, otherwise the highlight. The proposal opens in Bridge. Only you can approve it. If a pin conflicts with the task you opened manually, release the pin with **p** first.
+In a live pair you can ask Ivy to **pause this project**, **resume this worker** or **stop this worker**. The proposal opens in Bridge. Only you can approve it. A pause uses the pinned task if present, otherwise the highlight. To resume or stop a worker, highlight the pinned task or release a conflicting pin with **p**.
+
+Ivy passes the exact key from `selected` to `request-pause`, `request-resume` or `request-stop`. Worker proposals return the map, node and generation. The reply `awaiting-operator` means Bridge has displayed a request. The paired channel cannot submit a confirmation.
 
 The controls use the local Ranger installation described below. An exact Ranger observation is required. Bridge never derives a worker from a terminal title. The operator must check external holds and blocker clearance. If Ranger does not report hold status, Bridge shows it as unknown. Cancel unless you can verify the latest operator decision. Ranger reports the original reason and cannot certify that an external issue has been resolved. Bridge limits resumes to host load, transient errors, failed probes and substrate limits. It refuses unknown reasons, conflicting identities, existing queues, pauses and known holds. Ranger’s `--when-free` can start a worker immediately. Bridge checks the returned queue entry or a new generation and PID. Only stop accepts an atomic generation guard in Ranger. Resume rechecks the generation just before dispatch, so avoid simultaneous operator changes.
 
 A stop needs both a successful receipt and a matching, settled journal row. A pending or unconfirmed result requires checking Ranger. Bridge never retries automatically. Run `python3 scripts/check-controls.py` for a terminal and paired socket walkthrough using isolated fixtures.
+
+### What happened to a command?
+
+Press **h** on the live list, **r** to check again and **b** to return. Or run `bridge_blood history` from a shell. Use `bridge_blood history --id 12 --json` to check one entry, replacing 12 with its ID.
+
+Each row separates the result recorded at the time from what Ranger reports now. A queued resume can later show a verified start. A newer generation can supersede a stopped worker. A current gate state alone cannot tell you who changed it. Bridge checks up to four distinct workers per view, newest first, within a time limit. Use the ID for a skipped entry. Missing or stale evidence can leave the result unknown. If Bridge closed before recording a receipt, check Ranger before acting again. History never replays a command.
+
+Bridge reserves a record before dispatching a drain, reopen, resume or stop. If it cannot save the record, it refuses the command. The last 256 attempts live in a private file at `$XDG_STATE_HOME/bridge-blood/actions.json` (default `~/.local/state/bridge-blood/actions.json`). It contains target identifiers, timing and outcome data. Drafts, terminal excerpts and raw receipts stay out of this file.
+
 
 ## Drain or reopen one local Ranger map
 
@@ -143,9 +154,16 @@ On a verified question, press **Enter** for details, then **a**. Try this on the
 1. Press **Enter** to write your answers, or **i** to share the listed questions with paired Ivy for an editable draft. Ask Ivy to use the [paired draft commands](docs/drafts.md). **b** cancels a pending request. The demo uses two sample answers.
 2. Type one answer per question, up to 512 characters. Letters such as **b** and **q** type normally. **Backspace** deletes a character, **Ctrl-U** clears the field, and **Enter** advances. An empty **Enter** offers **d** to defer, **Enter** to keep editing or **b** to go back. A deferred question gets “Leaving this open for now.” At least one actual answer is required.
 3. Review the combined message. Press **e** to edit again. Use **j/k** to scroll outside text entry and **↑/↓** while editing. **b** backs out and keeps the reply. Resume with **a** from the list or details, or press **x** then **y** at the question list to discard it. Quitting clears it.
-4. In live mode, copy the reviewed text yourself, press **o**, and check the recipient and question in Rex before pasting. Bridge does not send the message. After returning, press **d** then **y** only if you delivered that exact reply. This records your confirmation and starts watching for resumed activity. The demo simulates approval with **d** then **y**.
+4. For a local Codex worker, press **s** to check the thread and queue. Check the pane, thread ID, turn ID and full message together. Enlarge the terminal if needed. Press **y** within one minute to queue once, or **b** to go back.
+5. For manual delivery, copy the reviewed text yourself, press **o**, and check the recipient and question in Rex before pasting. After returning, press **d** then **y** only if you delivered that exact reply. This records your confirmation and starts watching for resumed activity. The demo simulates approval with **d** then **y**.
 
-A fully answered turn shows **Replied** in the list. A partial reply leaves the row open. In details, the source’s status remains visible alongside your delivery report. A fresh report from the same worker can show that work resumed or that a later turn appeared. Neither proves what the agent received. **Ctrl-C** exits even during editing and clears unsaved text.
+**Queued** means Codex returned the exact submission and Bridge found it in the queue. It may remain there until Codex processes it. A queue receipt leaves the decision open. If the result is uncertain, inspect the thread and queue before doing anything else. Bridge clears the editor after an attempt and blocks another attempt for that turn in the current workspace. It never retries automatically.
+
+Direct delivery requires a trusted local Rex binding to the foreground Codex process, `~/.local/bin/codex` with app-server queue support (tested with 0.180.0), and the default `~/.codex` home. Bridge checks the latest completed turn, its closing questions and an empty queue again on approval. Codex cannot atomically bind an add to the last observed turn. Avoid concurrent changes. Use manual delivery for Claude, remote workers and unsupported installations.
+
+Run `python3 scripts/check-delivery.py` for isolated interface tests. Add `--real-codex` to check persistence with the installed CLI and a temporary synthetic thread.
+
+After manual confirmation, a fully answered turn shows **Replied** in the list. A partial reply leaves the row open. In details, the source’s status remains visible alongside your delivery report. A fresh report from the same worker can show that work resumed or that a later turn appeared. Neither proves what the agent received. **Ctrl-C** exits even during editing and clears unsaved text.
 
 ## Keyboard
 
@@ -193,7 +211,7 @@ A live pair uses a launch receipt to exclude its own two exact Rex blocks from t
 
 Ask “Draft a reply to this agent’s current question.” Ivy checks the selected recipient and shows an unsent draft for approval in the paired pane. A pin takes priority for paired queries. If the recent excerpt is insufficient, Ivy may read farther back only within the same verified agent session. Ambiguous ownership stops the read. A change to the recipient, question, context or draft requires a fresh review and approval.
 
-Delivery is manual. Rex queues bytes without guaranteeing the same process will receive them. Bridge never sends the draft. Highlight the intended recipient, press **Enter** and **o**, and confirm the foreground agent and question before using the text. If switching is unavailable, use the Rex picker.
+Only you can approve [queueing in local Codex](#answer-questions-one-at-a-time). For manual delivery, highlight the intended recipient, press **Enter** and **o**, and confirm the foreground agent and question before using the text. If switching is unavailable, use the Rex picker.
 
 ## Query a running pair
 
@@ -216,7 +234,7 @@ For manual pairing, set the same fresh UUID v4 in `BRIDGE_INSTANCE` in two shell
 
 - Interactive filters and search text persist in `$XDG_STATE_HOME/bridge-blood/` or `~/.local/state/bridge-blood/`. Demo and live settings use separate files. Pins last only for the session.
 - The same-user query socket and optional launch receipt use a private `/tmp/bridge-blood-<uuid>/` directory. Demo and live use distinct sockets.
-- The list and paired queries use metadata including the [question flag](#questions-at-the-end-of-a-turn). Opening details can display a [short terminal excerpt](#inspect-a-task-and-return-to-rex). Bridge never sends input to workers or dispatches retries. The paired agent retains its own permissions. Target and timeout policies are standalone tested rules.
+- The list and paired queries use metadata including the [question flag](#questions-at-the-end-of-a-turn). Opening details can display a [short terminal excerpt](#inspect-a-task-and-return-to-rex). Only an explicit terminal confirmation can queue a reviewed reply. Codex stores the submitted text in its thread queue. Bridge never injects terminal input into workers. The paired agent retains its own permissions. Target and timeout policies are standalone tested rules.
 - For an additional terminal walkthrough, run `python3 scripts/check-terminal.py` after building. This opens temporary pseudoterminals and exercises both simulated and live local readings with temporary filter storage.
 
 For selection recovery and the older-turn toggle, run `python3 scripts/check-refresh.py` after building. This walkthrough uses synthetic Rex and Soma data. The dashboard reader may still read local Ranger metadata.
@@ -310,7 +328,7 @@ The following handoff rules guide the simulations and future implementation. The
 - **Q75 · Recent context.** Show the available conversation below the summary. **o** opens Rex when the route is verified.
 - **Q76 · Draft request.** Draft only when asked for a reply to the selected agent’s current question.
 - **Q77 · Context boundary.** Read earlier context only when necessary and only from the same verified agent session. Never search other terminals.
-- **Q78 · Approval.** Show the exact recipient and draft together. Explain any changes and seek fresh approval. Delivery remains manual.
+- **Q78 · Approval.** Show the exact recipient and draft together. Explain any changes and seek fresh approval. The operator alone controls delivery.
 
 All placement rules preserve explicit host choices and existing ownership.
 

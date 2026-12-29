@@ -69,6 +69,24 @@ priv fn transmit(fd: std.os.Fd, payload: [u8])
     }
 }
 
+priv fn paired_action(command: str) -> Option<ControlAction> {
+    match command {
+        "request-pause" => .Some(.Drain),
+        "request-resume" => .Some(.Resume),
+        "request-stop" => .Some(.Stop),
+        _ => .None,
+    }
+}
+
+priv fn propose_control(mut w: Workspace, args: Vec<str>, action: ControlAction) -> str
+    needs {std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Fs} {
+    if args.len() != 2 || args[1].is_empty() { return "usage" }
+    if action != .Drain && !w.pin.is_empty() && highlighted(w) != w.pin {
+        return "Pin and highlight disagree. Highlight the pinned task or release the pin first."
+    }
+    begin_control(mut w,args[1],action,true)
+}
+
 pub fn serve_query(mut w: Workspace, listener: i32) -> bool
     needs {std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Clock, std.sys.Poll, std.sys.Fs, std.os.Libc} {
     let socket = std.os.from_raw(listener)
@@ -87,14 +105,19 @@ pub fn serve_query(mut w: Workspace, listener: i32) -> bool
         return before != w.composer.stage
     }
     if line.len() >= 16384 { return false }
-    if args[0] == "request-pause" && args.len() == 2 {
-        let reason = begin_control(mut w,args[1],.Drain,true)
+    if paired_action(args[0]) is .Some(action) {
+        let reason = propose_control(mut w,args,action)
         let obj = std.json.object()
         obj.push("ok",.Bool(reason.is_empty()))
         obj.push("sent",.Bool(false))
         if reason.is_empty() {
             obj.push("map",text_value(w.control.target.map))
             obj.push("state",text_value("awaiting-operator"))
+            if action != .Drain {
+                obj.push("action",text_value(action_name(w.control.action)))
+                obj.push("nodeId",text_value(w.control.target.node))
+                obj.push("generation",number_value(w.control.generation))
+            }
         } else { obj.push("error",text_value(reason)) }
         let response = obj.finish().encode()
         transmit(fd, "$response\n") ?? ()
@@ -118,7 +141,9 @@ priv fn fetch_workspace(args: Vec<str>, instance: str)
     let cap: u64 = if args[0] == "draft-offer" { 66000 } else { 16384 }
     if line.len() >= cap { return "" }
     std.os.send_all(fd, "$line\n") catch { std.os.Errno { .. } => { return "" } }
-    receive_line(fd, 8388608, 5000000000)?
+    // Worker proposals may wait for both the dashboard and a journal lookup.
+    let timeout:u64 = if paired_action(args[0]).is_some() { 8000000000 } else { 5000000000 }
+    receive_line(fd, 8388608, timeout)?
 }
 
 pub fn query_channel(args: Vec<str>) -> u8

@@ -1,0 +1,211 @@
+"""End-to-end operator approval against isolated fixtures. No live Rex, agent, or model."""
+import datetime
+import fcntl
+import json
+import os
+from pathlib import Path
+import pty
+import runpy
+import select
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import termios
+import time
+import uuid
+
+ROOT = Path(__file__).resolve().parents[1]
+CODEX = runpy.run_path(str(ROOT/"scripts/check-delivery-codex.py"))
+READING = '''
+    let host = "11111111-1111-4111-8111-111111111111"
+    let pane = Pane {server:host.clone(), session:"session:$host",window:"window:$host",block:"block:$host"}
+    let record = Obs {source:"rex", title:"Synthetic", id:"fixture", state:"decision", host:"Fixture",
+        agent:"Codex", foreground_name:"codex", foreground_pid:11, pending_questions:true, pane,
+        updated_at:"STAMP"}
+    let data: Vec<Reading> = [Reading {source:"rex",host:"Fixture",coverage:"ready",items:[record]}]
+'''
+
+FIXTURE = r'''
+import json, os, sys
+from pathlib import Path
+mode = Path("mode").read_text()
+host = "11111111-1111-4111-8111-111111111111"
+sid,wid,bid = "session:"+host, "window:"+host, "block:"+host
+'''
+REX = r'''
+a = sys.argv[4:]
+if a == ["whoami","--json"]:
+    out = dict(host_id=host,endpoint="unix:///fixture")
+elif a == ["block","inspect","-s",sid,"-w",wid,bid,"--json"]:
+    out = dict(session_id=sid,block=dict(host_id=host,block_id=bid,window_id=wid,
+        placement="placed",creator_name="com.superlogical.terminal"))
+elif a == ["block","call","-s",sid,"-b",bid,"process","{}"]:
+    out = dict(foreground=dict(name="codex",pid=11))
+elif a == ["block","call","-s",sid,"-b",bid,"program_resume_records","{}"]:
+    out = dict(records=[dict(chosen=True,trusted=mode!="untrusted",program="codex",
+        owner=dict(name="codex",pid=12 if mode=="pid" else 11),
+        command=["codex","resume",host if mode=="redirect" else thread])])
+elif a[:4] == ["do","-s",sid,"-e"] and 'read("format"' in a[4]:
+    text = "Q1: Continue?\n›" if mode!="changed" else "Q1: Changed?\n›"
+    out = dict(session=sid,block=bid,pid=11,text=text,at=stamp if any(x.startswith("at=") for x in a) else "")
+else:
+    Path("unexpected").touch()
+    raise SystemExit(1)
+print(json.dumps(out))
+'''
+SERVER = r'''
+assert sys.argv[1:] == ["app-server","--stdio"]
+assert os.environ["CODEX_HOME"] == str(Path.cwd()/".codex")
+assert "SECRET" not in os.environ
+queue = [{}] if mode=="pending" else []
+turn_reads = 0
+seen = set()
+for raw in sys.stdin:
+    req = json.loads(raw)
+    if "id" in req:
+        assert req["id"] not in seen
+        seen.add(req["id"])
+    method = req["method"]
+    p = req["params"]
+    if method.startswith("thread/"):
+        assert p["threadId"] == thread
+    if method == "initialize":
+        result = {}
+    elif method == "initialized":
+        continue
+    elif method == "thread/read":
+        result = dict(thread=dict(id=thread,source="cli",status=dict(type="notLoaded")))
+    elif method == "thread/turns/list":
+        turn_reads += 1
+        assert p["limit"] == 1 and p["itemsView"] == "full"
+        result = dict(data=[dict(id=host if mode=="turn" or (mode=="race" and turn_reads==2) else turn,
+            status="inProgress" if mode=="active" else "completed",error=None,itemsView="full",
+            completedAt=epoch-(60 if mode=="old" else 0),items=[dict(type="agentMessage",
+                phase="final_answer",text="Q1: Other?" if mode=="question" else "Q1: Continue?")])])
+    elif method == "thread/queue/list":
+        more = mode=="paged" or (mode=="paged-receipt" and queue)
+        result = dict(data=queue,nextCursor="later" if more else None)
+    elif method == "thread/queue/add":
+        with Path("attempts").open("a") as log:
+            print(json.dumps(p),file=log)
+        if mode=="dropped":
+            break
+        assert not queue
+        queue = [dict(id=host,clientUserMessageId=p["clientUserMessageId"],input=p["input"])]
+        result = dict(queuedSubmission=queue[0])
+    else:
+        Path("unexpected").touch()
+        raise SystemExit(1)
+    print(json.dumps(dict(id=req["id"],result=result)),flush=True)
+    if method=="thread/queue/add" and mode=="mismatch":
+        queue[0]["input"][0]["text"] = "different"
+'''
+
+
+def prepare(root, real):
+    home = root/".codex"
+    thread, turn = CODEX["seed"](home)
+    stamp = json.loads(next(home.rglob("*.jsonl")).read_text().splitlines()[0])["timestamp"]
+    epoch = int(datetime.datetime.fromisoformat(stamp.replace("Z","+00:00")).timestamp())
+    for src in ROOT.glob("*.blood"):
+        shutil.copyfile(src,root/src.name)
+    app = root/"terminal.blood"
+    line = "    let data = if w.demo { demo(w.online) } else { live(pair) }"
+    source = app.read_text()
+    assert source.count(line) == 1
+    app.write_text(source.replace(line, READING.replace("STAMP",stamp)))
+    subprocess.run(["blood","build","-o",root/"bridge_blood"],cwd=root,check=True,timeout=120)
+    codex = root/".local/bin/codex"
+    codex.parent.mkdir(parents=True)
+    for path, script in [(root/"rex",REX),(codex,SERVER)]:
+        if path == codex and real:
+            path.symlink_to(Path(shutil.which("codex")).resolve())
+            (codex.parent/"node").symlink_to(Path(shutil.which("node")).resolve())
+            continue
+        path.write_text(f"#!{sys.executable}\nthread={thread!r}\nturn={turn!r}\nstamp={stamp!r}\nepoch={epoch}\n"
+                        +FIXTURE+script)
+        path.chmod(0o700)
+    return thread, turn
+
+
+def exercise(root, thread, turn, mode, real):
+    env = dict(PATH=str(root), HOME=str(root), CODEX_HOME=str(root/".codex"),
+               XDG_STATE_HOME=str(root), NO_COLOR="1", SECRET="private", BRIDGE_DEMO="0")
+    setting = root/"mode"
+    setting.write_text("")
+    attempts = root/"attempts"
+    attempts.write_text("")
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack("HHHH",28,80,0,0))
+    proc = subprocess.Popen([root/"bridge_blood","start"],env=env,cwd=root,stdin=slave,stdout=slave,stderr=slave)
+
+    def frame(key="", expected=""):
+        if key:
+            os.write(master,key.encode())
+        buf = b""
+        deadline = time.monotonic()+15
+        while b"\x1b[J" not in buf:
+            assert select.select([master],[],[],max(0,deadline-time.monotonic()))[0], (key,proc.poll(),buf)
+            buf += os.read(master,65536)
+        result = buf.decode()
+        assert expected in result, (expected,result)
+        return result
+
+    answer = 'Hold "fixture-answer" \\ test 語'
+    reviewed = "Q1: "+answer
+    try:
+        frame("", "Synthetic")
+        frame("\r","Q1: Continue?")
+        frame("a","ANSWER QUESTIONS")
+        frame("\r","ANSWER 1/1")
+        frame(answer+"\rsy","UNSENT REPLY")
+        approval = frame("sy","QUEUE IN LOCAL CODEX?")
+        assert thread in approval and turn in approval and reviewed in approval
+        assert not attempts.read_text()
+        if not real and not mode:
+            frame("b","UNSENT REPLY")
+            for bad in ["untrusted","pid","changed","active","old","question","pending","paged"]:
+                setting.write_text(bad)
+                frame("s","unsent")
+            for bad in ["redirect","turn","race","pending"]:
+                setting.write_text("")
+                frame("s","QUEUE IN LOCAL CODEX?")
+                setting.write_text(bad)
+                frame("y","unsent")
+            setting.write_text("")
+            frame("s","QUEUE IN LOCAL CODEX?")
+            assert not attempts.read_text()
+        setting.write_text(mode)
+        frame("yy","QUEUE IN LOCAL CODEX?")
+        assert not attempts.read_text()
+        frame("y","Queue uncertain" if mode else "Reply queued")
+        assert "ANSWER QUESTIONS" not in frame("a")
+        if real:
+            queue = CODEX["exercise"](root/".codex",thread,False)["data"]
+        else:
+            queue = [json.loads(s) for s in attempts.read_text().splitlines()]
+        assert len(queue)==1
+        assert queue[0]["input"] == [dict(type="text",text=reviewed,text_elements=[])]
+        assert uuid.UUID(queue[0]["clientUserMessageId"])
+        assert not (root/"unexpected").exists()
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+        os.close(master)
+        os.close(slave)
+
+
+if __name__ == "__main__":
+    real = "--real-codex" in sys.argv
+    with tempfile.TemporaryDirectory(prefix="bridge-delivery-") as tmp:
+        root = Path(tmp).resolve()
+        thread, turn = prepare(root, real)
+        for mode in ([""] if real else ["","dropped","mismatch","paged-receipt"]):
+            exercise(root,thread,turn,mode,real)
+        print("PASS · approved queue, verified readback and replay guard")
