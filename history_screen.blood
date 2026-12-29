@@ -7,7 +7,7 @@ priv fn history_keys(mut w:Workspace,input:str) -> str
     if input == "h" || input == "r" {
         w.page = "history"
         w.offset = 0
-        w.history = history_view(false)
+        w.history = history_text(history_query(""))
     } else if input == "b" || input == "\x1b" {
         w.page = "list"
         w.offset = 0

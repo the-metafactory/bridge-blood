@@ -193,7 +193,7 @@ priv fn inspect_screen(w: Workspace, width: u64, height: u64, color: bool) -> st
     else if width >= 45 { help.push("o open Rex p pin e evidence b back j/k scroll") }
     else { help.push("o open Rex  p pin  e evidence"); help.push("b back  j/k scroll") }
     if !evidence && w.selected < w.rows.len() && (!w.composer.key.is_empty() ||
-        ((w.rows[w.selected].item.pending_questions || (w.demo && w.rows[w.selected].item.id == "release")) && !handled(w,w.rows[w.selected]) && !direct_pending(w,w.rows[w.selected]))) {
+        ((w.rows[w.selected].item.pending_questions || (w.demo && w.rows[w.selected].item.id == "release")) && !reply_attempted(w,w.rows[w.selected]))) {
         help.push(if w.composer.key.is_empty() { "a answer questions" } else { "a resume saved reply" })
     }
     if !evidence && !w.demo && w.selected < w.rows.len() {

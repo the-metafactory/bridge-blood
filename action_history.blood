@@ -1,11 +1,22 @@
 namespace bridge_blood
 
+@derive(Copy, Eq, std.Json)
+priv enum ActionOutcome { AwaitingReceipt, NotSent, Unconfirmed, Open, Drained, Stopped, Pending, Started, Queued }
+
+priv fn outcome_name(outcome:ActionOutcome) -> str {
+    match outcome {
+        .AwaitingReceipt => "awaiting-receipt", .NotSent => "not-sent", .Unconfirmed => "unconfirmed",
+        .Open => "open", .Drained => "drained", .Stopped => "stopped", .Pending => "pending",
+        .Started => "started", .Queued => "queued",
+    }
+}
+
 // Each write replaces one bounded private snapshot. A crash after reservation
 // leaves an uncertain entry, never an instruction to execute during recovery.
 @derive(std.Json)
 priv struct ActionEntry {
     id:str = "", atMs:i64 = 0, action:str = "", map:str = "",
-    nodeId:str = "", generation:u64 = 0, outcome:str = "awaiting-receipt",
+    nodeId:str = "", generation:u64 = 0, outcome:ActionOutcome = .AwaitingReceipt,
     queuedAt:str = "", pid:u64 = 0,
 }
 
@@ -36,15 +47,15 @@ priv fn valid_action_id(id:str) -> bool {
 priv fn valid_entry(e:ActionEntry) -> bool {
     if !valid_action_id(e.id) || e.atMs <= 0 || e.atMs > std.i64.MAX / 1000000 ||
         history_target(e).is_none() { return false }
-    let uncertain = e.outcome == "awaiting-receipt" || e.outcome == "unconfirmed" || e.outcome == "not-sent"
-    if e.outcome != "started" && e.pid != 0 { return false }
-    if e.outcome != "queued" && !e.queuedAt.is_empty() { return false }
+    let uncertain = e.outcome == .AwaitingReceipt || e.outcome == .Unconfirmed || e.outcome == .NotSent
+    if e.outcome != .Started && e.pid != 0 { return false }
+    if e.outcome != .Queued && !e.queuedAt.is_empty() { return false }
     match e.action {
-        "drain" => uncertain || e.outcome == "drained",
-        "reopen" => uncertain || e.outcome == "open",
-        "stop" => uncertain || e.outcome == "stopped" || e.outcome == "pending",
-        "resume" => uncertain || (e.outcome == "started" && e.pid > 0) ||
-            (e.outcome == "queued" && e.queuedAt.len() <= 32 && clean(e.queuedAt) == e.queuedAt && utc(e.queuedAt) > 0),
+        "drain" => uncertain || e.outcome == .Drained,
+        "reopen" => uncertain || e.outcome == .Open,
+        "stop" => uncertain || e.outcome == .Stopped || e.outcome == .Pending,
+        "resume" => uncertain || (e.outcome == .Started && e.pid > 0) ||
+            (e.outcome == .Queued && e.queuedAt.len() <= 32 && clean(e.queuedAt) == e.queuedAt && utc(e.queuedAt) > 0),
         _ => false,
     }
 }
@@ -88,7 +99,7 @@ priv fn history_reservation_error() -> str needs {std.sys.Fs,std.sys.Env,std.os.
 }
 
 priv fn reserve_row(mut rows:Vec<ActionEntry>,entry:ActionEntry) -> str {
-    if !entry.id.is_empty() || entry.outcome != "awaiting-receipt" { return "" }
+    if !entry.id.is_empty() || entry.outcome != .AwaitingReceipt { return "" }
     let last = if rows.is_empty() { 0 } else { std.num.parse_u64(rows[rows.len()-1].id) ?? return "" }
     if last == std.u64.MAX { return "" }
     let id = "${last+1}"
@@ -100,12 +111,12 @@ priv fn reserve_row(mut rows:Vec<ActionEntry>,entry:ActionEntry) -> str {
 }
 
 priv fn finish_row(mut rows:Vec<ActionEntry>,entry:ActionEntry) -> str {
-    if entry.outcome == "awaiting-receipt" { return "" }
+    if entry.outcome == .AwaitingReceipt { return "" }
     for i in 0..rows.len() {
         if rows[i].id != entry.id { continue }
-        if rows[i].outcome != "awaiting-receipt" { return "" }
+        if rows[i].outcome != .AwaitingReceipt { return "" }
         let updated = rows[i].clone()
-        updated.outcome = entry.outcome.clone()
+        updated.outcome = entry.outcome
         updated.queuedAt = entry.queuedAt.clone()
         updated.pid = entry.pid
         if !valid_entry(updated) { return "" }
@@ -148,13 +159,13 @@ priv fn history_begin(c:Control) -> str needs {std.sys.Clock,std.sys.Fs,std.sys.
     write_action(settings_root(),.Reserve,entry)
 }
 
-priv fn history_finish(ticket:str,outcome:str,reply:str) -> bool needs {std.sys.Fs,std.sys.Env,std.os.Libc} {
+priv fn history_finish(ticket:str,outcome:ActionOutcome,reply:str) -> bool needs {std.sys.Fs,std.sys.Env,std.os.Libc} {
     if ticket.is_empty() || (std.os.env("BRIDGE_DEMO") ?? "") == "1" { return false }
-    let entry = ActionEntry { id:ticket.clone(),outcome:outcome.clone() }
-    if outcome == "queued" || outcome == "started" {
+    let entry = ActionEntry { id:ticket.clone(),outcome }
+    if outcome == .Queued || outcome == .Started {
         if !valid_document(reply) { return false }
         let receipt = std.json.Cursor.new(reply)
-        if outcome == "queued" { entry.queuedAt = jtext(receipt,"queuedAt") }
+        if outcome == .Queued { entry.queuedAt = jtext(receipt,"queuedAt") }
         else { entry.pid = receipt.u64_or("pid",0) ?? 0 }
     }
     write_action(settings_root(),.Finish,entry) == ticket
@@ -198,14 +209,14 @@ priv fn worker_observation(e:ActionEntry,t:RangerTarget,journal:str,dashboard:st
         if row.status == "stop-requested" { return if row.settled { "stopped" } else { "stop-pending" } }
         return if active { "still-active" } else { "unknown" }
     }
-    let queue = if e.outcome == "queued" { queue_state(dashboard,t,e.queuedAt) } else { "unknown" }
+    let queue = if e.outcome == .Queued { queue_state(dashboard,t,e.queuedAt) } else { "unknown" }
     if row.generation == e.generation {
         if queue == "queued" && (row.status == "parked" || row.status == "failed") { return "queued" }
         return "unknown"
     }
     if row.generation-1 != e.generation { return "superseded" }
     if !active || queue == "queued" { return "unknown" }
-    if e.outcome == "started" && row.pid == e.pid { return "started" }
+    if e.outcome == .Started && row.pid == e.pid { return "started" }
     if queue == "absent" && queue_started(journal,t,row,e.queuedAt) { return "started" }
     "next-generation-active"
 }
@@ -216,7 +227,7 @@ priv struct HistoryRead {
 }
 
 priv fn observe_action(e:ActionEntry,mut read:HistoryRead) -> str needs {std.sys.Process,std.sys.Clock} {
-    if e.outcome == "not-sent" { return "not-checked" }
+    if e.outcome == .NotSent { return "not-checked" }
     if read.home.is_empty() { return "unknown" }
     if std.sys.Clock.now() >= read.deadline { return "not-checked" }
     if e.nodeId.is_empty() {
@@ -293,7 +304,7 @@ priv fn history_json(reply:Result<HistoryReport,HistoryError>) -> str {
             obj.push("generation",number_value(e.generation))
         }
         if !e.queuedAt.is_empty() { obj.push("queuedAt",text_value(e.queuedAt)) }
-        obj.push("outcome",text_value(e.outcome))
+        obj.push("outcome",text_value(outcome_name(e.outcome)))
         obj.push("observed",text_value(row.observed))
         entries.push(obj.finish())
     }
@@ -316,15 +327,10 @@ priv fn history_text(reply:Result<HistoryReport,HistoryError>) -> str {
     for row in report.rows {
         let e = row.entry
         let worker = if e.nodeId.is_empty() { "" } else { " #${e.nodeId} gen ${e.generation}" }
-        let result = if e.outcome == "awaiting-receipt" { "no receipt" } else { e.outcome.clone() }
+        let result = if e.outcome == .AwaitingReceipt { "no receipt" } else { outcome_name(e.outcome) }
         lines.push("#${e.id} · ${row.at} · ${e.action} ${e.map}$worker · $result · now ${row.observed}")
     }
     std.text.join(lines,"\n")
-}
-
-priv fn history_view(json:bool) -> str needs {std.sys.Fs,std.sys.Env,std.os.Libc,std.sys.Clock,std.sys.Process} {
-    let result = history_query("")
-    if json { history_json(result) } else { history_text(result) }
 }
 
 priv fn history_cli(args:Vec<str>) -> u8 needs {std.sys.Fs,std.sys.Env,std.os.Libc,std.sys.Clock,std.sys.Process,std.sys.Stdio} {
@@ -352,13 +358,13 @@ test "action receipts update only their own reservation, under an exclusive lock
         let b = ActionEntry { atMs:101,action:"reopen",map:"demo/tool#1" }
         assert write_action(root,.Reserve,a) == "1"
         assert write_action(root,.Reserve,b) == "2"
-        assert write_action(root,.Finish,ActionEntry { id:"2",outcome:"not-sent" }) == "2"
-        assert write_action(root,.Finish,ActionEntry { id:"1",outcome:"started" }).is_empty()
-        assert write_action(root,.Finish,ActionEntry { id:"1",outcome:"drained" }) == "1"
-        assert write_action(root,.Finish,ActionEntry { id:"1",outcome:"unconfirmed" }).is_empty()
+        assert write_action(root,.Finish,ActionEntry { id:"2",outcome:.NotSent }) == "2"
+        assert write_action(root,.Finish,ActionEntry { id:"1",outcome:.Started }).is_empty()
+        assert write_action(root,.Finish,ActionEntry { id:"1",outcome:.Drained }) == "1"
+        assert write_action(root,.Finish,ActionEntry { id:"1",outcome:.Unconfirmed }).is_empty()
         assert private_file("$dir/actions.json",262144)
         let .Ok(saved) = history_entries(root) else { assert false; return }
-        assert saved.len() == 2 && saved[0].outcome == "drained" && saved[1].outcome == "not-sent"
+        assert saved.len() == 2 && saved[0].outcome == .Drained && saved[1].outcome == .NotSent
         let lock = std.os.open(dir,std.os.O_RDONLY,0)?
         defer { std.os.close(move lock) ?? () }
         std.os.flock(lock,.ExclusiveNonBlocking)?
@@ -373,13 +379,13 @@ test "action history refuses unsafe identifiers and raw receipt fields" {
         assert !valid_entry(ActionEntry { map:key.clone(),..entry.clone() })
     }
     assert !valid_entry(ActionEntry { nodeId:"--danger",..entry.clone() })
-    assert !valid_entry(ActionEntry { outcome:"private",..entry.clone() })
+    assert !valid_entry(ActionEntry { outcome:.Queued,..entry.clone() })
     assert !valid_entry(ActionEntry { atMs:std.i64.MAX,..entry.clone() })
 }
 
 test "a new generation alone cannot prove a queued resume started it" {
     let e = ActionEntry { action:"resume",map:"demo/tool#1",nodeId:"7",generation:2,
-        outcome:"queued",queuedAt:"2026-01-01T00:00:00Z" }
+        outcome:.Queued,queuedAt:"2026-01-01T00:00:00Z" }
     let .Some(t) = history_target(e) else { assert false; return }
     let journal = r#"{"workers":[{"repo":"demo/tool","nodeId":"7","root":1,"status":"running","generation":3,"pid":14,"startedAt":"2026-01-01T00:00:01Z"}],"events":[{"at":"2026-01-01T00:00:02Z","kind":"resume-started","repo":"demo/tool","nodeId":"7","detail":"resume-node started; run-node pid 14"},{"at":"2026-01-01T00:00:00Z","kind":"resume-queued","detail":"resume-node queued for the headless implement lane (map root 1)","repo":"demo/tool","nodeId":"7"}]}"#
     let dash = r#"{"resumeQueue":{"headless":{"entries":[]}}}"#

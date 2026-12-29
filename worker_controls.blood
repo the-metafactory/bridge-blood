@@ -154,27 +154,28 @@ priv fn apply_worker(c:Control,body:str,path:str) -> str needs {std.os.Libc,std.
     let after = journal_worker(c)
     let start = now_ms()
     let state = if c.action == .Resume { ranger_document() } else { "" }
-    let outcome = "unconfirmed"
+    let outcome = ActionOutcome.Unconfirmed
     if local_config(path) == c.config {
         if verified_worker(c,reply,after,state) {
-            if c.action == .Stop { outcome = "stopped" }
-            else if after.generation != c.generation { outcome = "started" }
+            if c.action == .Stop { outcome = .Stopped }
+            else if after.generation != c.generation { outcome = .Started }
             else if preview_drain(state,c.target.map,now_ms()) == .Open &&
-                ranger_time(std.json.Cursor.new(state),now_ms()) >= start { outcome = "queued" }
+                ranger_time(std.json.Cursor.new(state),now_ms()) >= start { outcome = .Queued }
         } else if c.action == .Stop && after.generation == c.generation &&
-            after.status == "stop-requested" && !after.settled { outcome = "pending" }
+            after.status == "stop-requested" && !after.settled { outcome = .Pending }
     }
     let result = match outcome {
-        "stopped" => "Verified · worker stopped.",
-        "started" => "Verified · generation ${after.generation} started.",
-        "queued" => "Verified · resume queued. Work has not been verified running.",
-        "pending" => "Stop pending.",
-        _ => "Unconfirmed.",
+        .Stopped => "Verified · worker stopped.",
+        .Started => "Verified · generation ${after.generation} started.",
+        .Queued => "Verified · resume queued. Work has not been verified running.",
+        .Pending => "Stop pending.",
+        .Unconfirmed => "Unconfirmed.",
+        .NotSent | .AwaitingReceipt | .Open | .Drained => "Unexpected worker result.",
     }
     if !history_finish(reservation.ticket,outcome,reply) {
         return "$result History update failed. Check Ranger before retrying."
     }
-    if outcome == "pending" || outcome == "unconfirmed" { return "$result Check Ranger before retrying." }
+    if outcome == .Pending || outcome == .Unconfirmed { return "$result Check Ranger before retrying." }
     result
 }
 

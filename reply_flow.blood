@@ -251,6 +251,10 @@ priv fn handled(w: Workspace, row: Work) -> bool {
     false
 }
 
+priv fn reply_attempted(w: Workspace, row: Work) -> bool {
+    handled(w,row) || direct_pending(w,row)
+}
+
 pub fn open_questions(mut w: Workspace) -> str {
     if !w.composer.key.is_empty() { return "Finish or discard your saved reply first" }
     let .Some(target) = reply_target(w) else { return "Select a verified question · check pin" }
@@ -288,7 +292,7 @@ priv fn next_attention(w: Workspace) -> u64 {
             let idx = (w.selected+step) % w.rows.len()
             let row = w.rows[idx]
             let o = row.item
-            if o.cached || turn_finished(o) || handled(w,row) || direct_pending(w,row) { continue }
+            if o.cached || turn_finished(o) || reply_attempted(w,row) { continue }
             if kind == "review" && o.pane.block.is_empty() && o.source == "rex" { continue }
             if o.state == kind || (kind == "notice" && is_notice(o)) { return idx }
         }

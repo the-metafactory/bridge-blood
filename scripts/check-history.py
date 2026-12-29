@@ -28,7 +28,7 @@ FIXTURE = r'''
             }
             if args[2] == "interrupted" { return 0 }
             let receipt = r#"{"queuedAt":"2026-01-01T00:00:00Z","other":"private-sentinel"}"#
-            let result = match args[1] { "stop" => "pending", "queued" => "queued", _ => "unconfirmed" }
+            let result:ActionOutcome = match args[1] { "stop" => .Pending, "queued" => .Queued, _ => .Unconfirmed }
             return if history_finish(ticket,result,receipt) { 0 } else { 1 }
         }
 '''
