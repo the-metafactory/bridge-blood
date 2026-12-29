@@ -59,6 +59,9 @@ final class Ivy: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelega
         let task = Process()
         let output = Pipe()
         task.executableURL = URL(fileURLWithPath: Bundle.main.infoDictionary!["BridgeBinary"] as! String)
+        var env = ProcessInfo.processInfo.environment
+        env["XDG_STATE_HOME"] = Bundle.main.infoDictionary?["BridgeState"] as? String
+        task.environment = env
         task.arguments = ["inbox"]
         task.standardOutput = output
         do {

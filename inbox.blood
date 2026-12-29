@@ -15,7 +15,8 @@ priv fn inbox_label(body:str,now:i64) -> str {
     if !valid_document(body) { return "i · Invalid inbox" }
     let data = std.json.Cursor.new(body)
     let updated = data.i64_or("updated",0) ?? 0
-    if updated <= 0 || updated > now || now-updated > 150 { return "i · Monitor stale" }
+    let stale_after:i64 = 150 // monitor/policy.py STALE_AFTER
+    if updated <= 0 || updated > now || now-updated > stale_after { return "i · Monitor stale" }
     let banner = clean(jtext(data,"banner"))
     "i inbox · $banner"
 }
@@ -23,6 +24,8 @@ priv fn inbox_label(body:str,now:i64) -> str {
 priv fn read_inbox(mut w:Workspace) needs {std.sys.Env,std.sys.Fs,std.os.Libc,std.sys.Clock} {
     let body = inbox_view()
     w.inbox_banner = inbox_label(body,now_ms()/1000)
+    let old = w.inbox_at
+    let selected = if old < w.inbox_ids.len() { w.inbox_ids[old].split(".")[0].clone() } else { "" }
     w.inbox_rows = []
     w.inbox_ids = []
     w.inbox_at = 0
@@ -45,6 +48,12 @@ priv fn read_inbox(mut w:Workspace) needs {std.sys.Env,std.sys.Fs,std.os.Libc,st
         w.inbox_ids.push(id.clone())
         w.inbox_rows.push("$tag$label · $next")
     }
+    if !w.inbox_ids.is_empty() {
+        w.inbox_at = std.num.min(old,w.inbox_ids.len()-1)
+        for i in 0..w.inbox_ids.len() {
+            if w.inbox_ids[i].starts_with("$selected.") { w.inbox_at = i; break }
+        }
+    }
 }
 
 priv fn inbox_key(mut w:Workspace,input:str) -> str
@@ -62,6 +71,7 @@ priv fn inbox_key(mut w:Workspace,input:str) -> str
         let verb = if input == "a" { "ack" } else if input == "z" { "snooze" } else { "archive" }
         let cmd = monitor_command(["inbox",verb.clone(),w.inbox_ids[w.inbox_at].clone()])
         std.sys.timeout(mut cmd,12000000000)
+        w.inbox_message = "Action unconfirmed · r refresh"
         let result = std.sys.Process.run(cmd) ?? return "draw"
         read_inbox(mut w)
         w.inbox_message = if result.status == (std.sys.Exit.Code {code:0}) { "Saved · $verb" } else { "Unavailable or changed · r refresh" }

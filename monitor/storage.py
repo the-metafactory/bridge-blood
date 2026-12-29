@@ -85,15 +85,15 @@ def transaction(refresh=None):
             publish(view(data, refresh), refresh)
 
 
-def publish(snapshot, now, message=""):
+def publish(snapshot, now):
     rows = snapshot["rows"]
     count = len(snapshot["pending"])
-    if message or not snapshot["fresh"]:
-        banner = message or "Monitor paused or stale"
+    if not snapshot["fresh"]:
+        banner = "Monitor paused or stale"
     elif count:
         banner = f'{count} urgent · {rows[0]["label"].split(" · ")[0]}'
     else:
         banner = f'{len(rows)} open'
     if snapshot["brief"]:
         banner += " · briefing"
-    save("view.json", dict(banner=banner, updated=now, rows=rows, brief=snapshot["brief"]))
+    save("view.json", dict(banner=banner, updated=now, fresh=snapshot["fresh"], rows=rows, brief=snapshot["brief"]))

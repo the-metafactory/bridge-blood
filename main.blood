@@ -63,6 +63,12 @@ priv fn live_command(args:Vec<str>) -> Option<u8> needs {
 } {
     if args.is_empty() { return .None }
     let demo = demo_env()
+    if !(std.os.env("BRIDGE_INSTANCE") ?? "").is_empty() &&
+        (args[0] == "monitor" || args[0] == "inbox" || args[0] == "monitor-sample") {
+        let query = (args[0] == "monitor" && args.len() == 2 && args[1] == "status") ||
+            (args[0] == "inbox" && (args.len() == 1 || (args.len() == 2 && (args[1] == "--brief" || args[1] == "--json"))))
+        if !query { return .Some(2) }
+    }
     match args[0] {
         "monitor" | "inbox" => .Some(if demo { 2 } else { monitor_cli(args) }),
         "monitor-sample" if args.len() == 2 => .Some(if demo { 2 } else { monitor_sample(args[1]) }),

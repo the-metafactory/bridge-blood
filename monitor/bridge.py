@@ -41,9 +41,16 @@ def tick():
                 try:
                     sample, cursor = collector.collect(cursor)
                 except (OSError, ValueError, subprocess.SubprocessError):
-                    sample = dict(sources=[], tracking=False, records=[])
-                with transaction() as state:
+                    sample = None
+                with transaction(int(time.time())) as state:
                     if not state["enabled"] or state["paused"]:
+                        return
+                    if sample is None:
+                        state["failed"] = True
+                        state["coverage"] = []
+                        for item in state["incidents"].values():
+                            if item["open"]:
+                                item["known"] = False
                         return
                     policy.reconcile(state, sample, int(time.time()))
                     state["cursor"] = cursor
@@ -61,7 +68,58 @@ def print_inbox(snapshot, brief=False):
     if not rows:
         print("No current items in this view.")
     for row in rows:
-        print(row["label"], "·", row["next"], "\n ", row["ref"])
+        print(policy.clean(row["label"],300), "·", policy.clean(row["next"]), "\n ", row["ref"])
+
+
+def device_key():
+    if not (ROOT/"device").exists():
+        subprocess.run(["/usr/bin/ssh-keygen","-q","-t","ed25519","-N","","-C","BridgeReceiver",
+                        "-f",ROOT/"device"],check=True)
+    print((ROOT/"device.pub").read_text().strip())
+
+
+def show_status(receiver):
+    now = int(time.time())
+    status = dict(role="receiver" if receiver else "mini", installed=service.PLIST.exists(),
+                  presentation=read("presentation.json", {}).get("status","not requested"))
+    if receiver:
+        status.update(receiver)
+    else:
+        with transaction() as state:
+            status["coverage"] = state.get("coverage",[])
+            status.update({k:state[k] for k in ("enabled","paused","sampled","notify","devices")})
+    panel = read("view.json", {})
+    status.update(lastSync=panel.get("updated",0), banner=panel.get("banner","No sample"),
+                  stale=not panel.get("fresh") or not policy.is_fresh(panel.get("updated",0),now))
+    print(json.dumps(status, indent=2))
+
+
+def set_enrollment(name, args, receiver):
+    if receiver or not re.fullmatch(feed.DEVICE,args.device):
+        raise ValueError("Invalid device")
+    with transaction() as state:
+        if name == "enroll":
+            state["devices"][args.device] = 0
+        else:
+            state["devices"].pop(args.device, None)
+
+
+def update_receiver(name, args, receiver):
+    if name in ("disable","pause","resume"):
+        receiver["enabled"] = name == "resume"
+    if name == "notifications":
+        receiver["notify"] = args.mode == "on"
+    save("receiver.json",receiver)
+
+
+def update_mini(name, args):
+    with transaction() as state:
+        if name in ("enable","disable"):
+            state.update(enabled=name=="enable",paused=False,sampled=0,baseline=int(time.time()))
+        if name in ("pause","resume"):
+            state.update(paused=name=="pause",sampled=0)
+        if name == "notifications":
+            state["notify"] = args.mode == "on"
 
 
 def control(args):
@@ -80,39 +138,15 @@ def control(args):
         return feed.forced(args.device)
     receiver = read("receiver.json", None)
     if name == "device-key":
-        if not (ROOT/"device").exists():
-            subprocess.run(["/usr/bin/ssh-keygen","-q","-t","ed25519","-N","","-C","BridgeReceiver",
-                            "-f",ROOT/"device"],check=True)
-        print((ROOT/"device.pub").read_text().strip())
-        return
+        return device_key()
     if name == "status":
-        now = int(time.time())
-        status = dict(role="receiver" if receiver else "mini", installed=service.PLIST.exists(),
-                      presentation=read("presentation.json", {}).get("status","not requested"))
-        if receiver:
-            status.update(receiver)
-        else:
-            with transaction() as state:
-                status["coverage"] = state.get("coverage",[])
-                status.update({k:state[k] for k in ("enabled","paused","sampled","notify","devices")})
-        panel = read("view.json", {})
-        status.update(lastSync=panel.get("updated",0), banner=panel.get("banner","No sample"),
-                      stale=now-panel.get("updated",0)>150)
-        print(json.dumps(status, indent=2))
-        return
+        return show_status(receiver)
     if name in ("enroll","revoke"):
-        if receiver or not re.fullmatch(feed.DEVICE,args.device):
-            raise ValueError("Invalid device")
-        with transaction() as state:
-            if name == "enroll":
-                state["devices"][args.device] = 0
-            else:
-                state["devices"].pop(args.device, None)
-        return
+        return set_enrollment(name,args,receiver)
     if name == "receive":
         feed.exchange(args.host, dict(action="pull"))
-        receiver = dict(host=args.host, enabled=True, notify=False)
-        save("receiver.json",receiver)
+        prior = receiver or {}
+        receiver = dict(host=args.host, enabled=True, notify=prior.get("host")==args.host and prior.get("notify",False))
     if name == "enable" and (receiver or os.getenv("BRIDGE_LOCAL_ROLE") != "mini"):
         raise ValueError("Set BRIDGE_LOCAL_ROLE=mini on the confirmed Mini only")
     if name == "notifications" and args.mode == "on":
@@ -122,19 +156,9 @@ def control(args):
         save("presentation.json", dict(read("presentation.json",{}),status=result))
     with lock("sample.lock"):
         if receiver:
-            if name in ("disable","pause","resume"):
-                receiver["enabled"] = name == "resume"
-            if name == "notifications":
-                receiver["notify"] = args.mode == "on"
-            save("receiver.json",receiver)
+            update_receiver(name,args,receiver)
         else:
-            with transaction() as state:
-                if name in ("enable","disable"):
-                    state.update(enabled=name=="enable",paused=False,sampled=0,baseline=int(time.time()))
-                if name in ("pause","resume"):
-                    state.update(paused=name=="pause",sampled=0)
-                if name == "notifications":
-                    state["notify"] = args.mode == "on"
+            update_mini(name,args)
         if name in ("pause","disable"):
             save("view.json", dict(banner="Monitor "+name+"d", rows=[],brief=[],updated=int(time.time())))
     if name in ("enable","receive","disable"):

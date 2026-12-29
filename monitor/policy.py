@@ -21,8 +21,15 @@ NEXT = {
 }
 
 
-def clean(value):
-    return " ".join("".join(c if c.isprintable() else " " for c in value).split())[:120]
+STALE_AFTER = 150
+
+
+def is_fresh(at, now):
+    return at > 0 and 0 <= now-at <= STALE_AFTER
+
+
+def clean(value, limit=120):
+    return " ".join("".join(c if c.isprintable() else " " for c in value).split())[:limit]
 
 
 def local(now):
@@ -39,7 +46,8 @@ def token(*parts):
 
 def initial():
     return dict(version=1, sampled=0, incidents={}, watermarks={}, cursor="", digest={},
-                actions={}, devices={}, receipts={}, paused=False, enabled=False, notify=False)
+                actions={}, devices={}, paused=False, enabled=False, notify=False, failed=False,
+                baseline=None, slot="", briefed=0, coverage=[])
 
 
 def source_flow(row, now):
@@ -123,7 +131,10 @@ def reconcile(state, sample, now):
     items = state["incidents"]
     by_subject = {x["subject"]: x for x in items.values() if x["open"]}
     matched = set()
-    baseline = state.setdefault("baseline", previous or now)
+    state["failed"] = False
+    if state.get("baseline") is None:
+        state["baseline"] = previous or now
+    baseline = state["baseline"]
     for subject, kind, occurrence, title in facts(sample, now, baseline):
         prior = by_subject.get(subject)
         identity = token(subject, kind, occurrence)
@@ -197,7 +208,7 @@ def apply(state, request, now):
         raise ValueError("Action unavailable")
     item["generation"] += 1
     item["changed"] = now
-    state["actions"][nonce] = prior or [action, ref]
+    state["actions"][nonce] = [action, ref]
     if len(state["actions"]) > 2048:
         state["actions"].pop(next(iter(state["actions"])))
 
@@ -207,7 +218,7 @@ def reference(item):
 
 
 def view(state, now, remote=False):
-    fresh = state["enabled"] and not state["paused"] and 0 <= now-state["sampled"] <= 150
+    fresh = state["enabled"] and not state["paused"] and not state.get("failed") and is_fresh(state["sampled"],now)
     rows, pending, brief = [], [], []
     digest = state["digest"]
     for i in state["incidents"].values():
@@ -231,4 +242,4 @@ def view(state, now, remote=False):
                          next=NEXT.get(k, "Inspect follow-ups"), at=i["opened"]))
     rows.sort(key=lambda r: (not r["urgent"], -r["at"]))
     return dict(rows=rows, pending=pending, sampled=state["sampled"], fresh=fresh, brief=brief,
-                slot=digest.get("key",""), notify=state["notify"] and fresh and daytime(now))
+                slot=digest.get("key",""), notify=(remote or state["notify"]) and fresh and daytime(now))

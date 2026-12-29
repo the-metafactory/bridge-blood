@@ -9,7 +9,7 @@ import time
 import uuid
 
 from collector import BINARY
-from policy import daytime
+from policy import daytime, is_fresh
 from storage import ROOT, read, save
 
 HERE = Path(__file__).resolve().parent
@@ -28,7 +28,7 @@ def helper():
                         "-o",binary], check=True)
     info = dict(CFBundleIdentifier="org.metafactory.bridge-blood.ivy", CFBundleExecutable="Ivy",
                 CFBundleName="Bridge Ivy", CFBundlePackageType="APPL", CFBundleVersion="1",
-                CFBundleShortVersionString="1.0", LSUIElement=True, BridgeBinary=str(BINARY))
+                CFBundleShortVersionString="1.0", LSUIElement=True, BridgeBinary=str(BINARY), BridgeState=str(ROOT.parent.parent))
     (contents/"Info.plist").write_bytes(plistlib.dumps(info))
     subprocess.run(["/usr/bin/codesign","--force","--sign","-",APP], check=True)
     subprocess.run(["/usr/bin/codesign","--verify","--strict",APP], check=True)
@@ -76,11 +76,7 @@ def late_receipt():
     # A user can take longer than the synchronous wait to answer the OS prompt.
     key = read("last-request.json", "")
     if not key:
-        # Earlier requests may have been made before the service was updated.
-        files = list(ROOT.glob("????????-????-????-????-????????????.result"))
-        if len(files) != 1:
-            return
-        key = files[0].stem
+        return
     path = ROOT/(str(uuid.UUID(key)).upper()+".result")
     if path.exists():
         cache = read("presentation.json", {})
@@ -90,7 +86,7 @@ def late_receipt():
 
 
 def present(snapshot, now):
-    if not snapshot["notify"] or not daytime(now) or not 0 <= now-snapshot["sampled"] <= 150:
+    if not snapshot["notify"] or not daytime(now) or not is_fresh(snapshot["sampled"],now):
         return
     cache = read("presentation.json", {})
     if cache.get("status") == "permission denied" and now-cache.get("at",0) < 900:
@@ -99,7 +95,8 @@ def present(snapshot, now):
     active = {row["ref"] for row in snapshot["rows"]}
     pending = set(snapshot["pending"]) - prior.keys()
     brief = set(snapshot["brief"]) - set(snapshot["pending"])
-    if cache.get("slot") == snapshot["slot"]:
+    prior_slot = cache.get("slot", "")
+    if prior_slot == snapshot["slot"]:
         brief.clear()
     if not (pending or brief):
         return
@@ -109,6 +106,6 @@ def present(snapshot, now):
     save("presentation.json", cache)
     result = native(len(pending), len(brief))
     if result in ("quiet hours", "permission denied", "delivery failed"):
-        cache.update(sent=prior, slot="")
+        cache.update(sent=prior, slot=prior_slot)
     cache["status"] = result
     save("presentation.json", cache)

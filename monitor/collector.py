@@ -23,11 +23,41 @@ def run(args, timeout):
         return json.loads(data)
 
 
+def unchecked(row):
+    return row["eligible"] and not (row["checked"] or row["question"])
+
+
+def retry_rex(sources):
+    # A cold connection can miss the dashboard's short deadline. Keep verified
+    # results, filling only missing Rex evidence within the sample budget.
+    missing = {s["host"]:s for s in sources if s["source"] == "rex" and
+               (s["coverage"] == "unavailable" or any(map(unchecked,s["rows"])))}
+    if not missing:
+        return
+    try:
+        retry = run(["monitor-sample","read"], 15)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return
+    for src in retry["sources"]:
+        old = missing.get(src["host"])
+        if not old or src["source"] != "rex" or src["coverage"] == "unavailable":
+            continue
+        if old["coverage"] == "unavailable":
+            old.update(src)
+            continue
+        verified = {r["id"]:r for r in src["rows"] if r["checked"] or r["question"]}
+        for row in old["rows"]:
+            if unchecked(row) and row["id"] in verified:
+                row.update(verified[row["id"]])
+
+
 def collect(cursor=None):
     start = time.monotonic()
     sample = run(["monitor-sample", "read"], 40)
     if cursor is None:
         return sample, ""
+    if time.monotonic()-start < 25:
+        retry_rex(sample["sources"])
     pending = sorted(x["id"] for x in sample["records"] if x["kind"] == "reply"
                      and x["progress"] in ("queued","active","consumed","uncertain"))
     ordered = [x for x in pending if x > cursor] + [x for x in pending if x <= cursor]

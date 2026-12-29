@@ -13,6 +13,14 @@ DEVICE = r"[a-f0-9]{32}"
 REF = DEVICE + r"\.[1-9][0-9]{0,8}"
 
 
+PROTOCOL = 1
+
+
+def check_version(data):
+    if not isinstance(data,dict) or data.get("protocol") != PROTOCOL:
+        raise ValueError("Feed version mismatch. Update Bridge on both Macs.")
+
+
 def validate(request):
     if request == {"action": "pull"}:
         return
@@ -47,7 +55,11 @@ def forced(device):
     raw = sys.stdin.buffer.readline(1025)
     if len(raw) > 1024 or not raw.endswith(b"\n"):
         raise ValueError("Invalid request")
-    print(json.dumps(serve(device, json.loads(raw), int(time.time()))))
+    request = json.loads(raw)
+    check_version(request)
+    del request["protocol"]
+    result = serve(device, request, int(time.time()))
+    print(json.dumps(dict(result, protocol=PROTOCOL)))
 
 
 def exchange(host, request):
@@ -57,13 +69,22 @@ def exchange(host, request):
     args = ["/usr/bin/ssh", "-F", "/dev/null", "-T", "-a", "-x", "-oBatchMode=yes",
             "-oConnectTimeout=5", "-oStrictHostKeyChecking=yes", "-oClearAllForwardings=yes",
             "-oIdentitiesOnly=yes", "-oIdentityAgent=none", "-i", str(ROOT/"device"), "--", host]
-    raw = subprocess.run(args, input=json.dumps(request)+"\n", text=True, capture_output=True,
+    raw = subprocess.run(args, input=json.dumps(dict(request,protocol=PROTOCOL))+"\n", text=True, capture_output=True,
                          timeout=10, check=True).stdout
     if len(raw) > 4*1024*1024:
         raise ValueError("Oversize feed")
     result = json.loads(raw)
-    if not isinstance(result.get("rows"), list) or not isinstance(result.get("pending"), list):
-        raise ValueError("Invalid feed")
+    check_version(result)
+    for field in ("rows","pending","brief"):
+        if not isinstance(result.get(field), list):
+            raise ValueError("Invalid feed")
+    for row in result["rows"]:
+        if not re.fullmatch(REF,row["ref"]):
+            raise ValueError("Invalid alert reference")
+        row["label"] = policy.clean(row["label"],300)
+        row["next"] = policy.clean(row["next"])
+    if any(not re.fullmatch(REF,ref) for ref in result["pending"] + result["brief"]):
+        raise ValueError("Invalid presentation reference")
     return result
 
 

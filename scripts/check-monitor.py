@@ -47,6 +47,9 @@ def policy_tests():
     now += 60
     for _ in range(100):
         policy.reconcile(state,sample,now)
+    state["notify"] = False
+    assert not policy.view(state,now)["notify"] and policy.view(state,now,True)["notify"]
+    state["notify"] = True
     view = policy.view(state,now)
     ref, = view["pending"]
     assert view["brief"] == [ref]
@@ -105,6 +108,12 @@ def integration():
         state["enabled"] = True
         state["devices"][device] = 0
         policy.reconcile(state,fixture(now),now)
+    with patch.object(bridge.collector,"collect",side_effect=ValueError("missed")), patch.object(bridge.time,"time",return_value=now+60):
+        bridge.tick()
+    assert not storage.read("view.json",{})["fresh"]
+    with storage.transaction() as state:
+        assert state["sampled"]==now and state["failed"]
+        policy.reconcile(state,fixture(now),now)
     with storage.lock("sample.lock"):
         try:
             with storage.lock("sample.lock",False):
@@ -118,6 +127,19 @@ def integration():
     assert "private-title" in run("inbox")
     remote = feed.serve(device,dict(action="pull"),now)
     assert "private-title" not in json.dumps(remote) and remote["pending"] == [ref]
+    forced = [BINARY,"monitor","feed",device]
+    request = '{"protocol":1,"action":"pull"}\n'
+    for command, body in [("true",request),("", "x"*1025+"\n"),("",'{"protocol":2,"action":"pull"}\n')]:
+        assert subprocess.run(forced,input=body,text=True,env=dict(os.environ,SSH_ORIGINAL_COMMAND=command),
+                              capture_output=True).returncode != 0
+    result = subprocess.run(forced,input=request,capture_output=True,text=True,check=True)
+    with patch.object(feed.subprocess,"run",return_value=result) as ssh:
+        assert feed.exchange("mini.local",{"action":"pull"})["pending"] == [ref]
+        argv = ssh.call_args.args[0]
+        assert "-oStrictHostKeyChecking=yes" in argv and "-oIdentitiesOnly=yes" in argv
+    for command in (["monitor","pause"], ["inbox","ack",ref]):
+        assert subprocess.run([BINARY,*command],env=dict(os.environ,BRIDGE_INSTANCE="paired"),
+                              capture_output=True).returncode != 0
     for req in [dict(action="launch"),dict(action="pull",extra="bad"),dict(action="ack")]:
         try:
             feed.serve(device,req,now)
@@ -157,7 +179,7 @@ with tempfile.TemporaryDirectory() as folder:
     os.environ.update(XDG_STATE_HOME=folder,HOME=folder,PATH="/usr/bin:/bin",BRIDGE_DEMO="0")
     for k in ("BRIDGE_INSTANCE","BRIDGE_LAPTOP_REX","SOMA_HOME","BRIDGE_EXPECT_PAIR"):
         os.environ.pop(k,None)
-    import policy, storage, service, feed
+    import policy, storage, service, feed, bridge
     storage.prepare()
     policy_tests()
     integration()
