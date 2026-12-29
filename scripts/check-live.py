@@ -112,7 +112,7 @@ class Fixture:
         self.close()
         assert len(self.starts.read_text().splitlines())==1
 
-    def handoff(self):
+    def propose_and_launch(self):
         self.open("start")
         self.frame("BRIDGE")
         def propose():
@@ -138,21 +138,25 @@ class Fixture:
         assert request==approved and report.stat().st_mode & 0o777 == 0o600
         schema=json.loads(Path(args[args.index("--output-schema")+1]).read_text())
         assert set(schema["required"])=={"revision","tests","correctness","verdict","evidence"}
-        def observe():
-            raw=self.run("followups","--id",request,"--json")
-            assert "sentinel" not in raw
-            row,=json.loads(raw)["items"]
-            assert row["owner"]=="session:"+SERVER and row["revision"]==self.sha
-            return row
-        assert "no report" in observe()["evidence"]
+        return request, report, rows
+
+    def observe(self, request):
+        raw=self.run("followups","--id",request,"--json")
+        assert "sentinel" not in raw
+        row,=json.loads(raw)["items"]
+        assert row["owner"]=="session:"+SERVER and row["revision"]==self.sha
+        return row
+
+    def check_report_states(self, request, report):
+        assert "no report" in self.observe(request)["evidence"]
         record=report.with_suffix(".json")
         data=json.loads(record.read_text())
         data["at"]-=90000000
         record.write_text(json.dumps(data))
-        assert observe()["overdue"]
+        assert self.observe(request)["overdue"]
         result=dict(revision="0"*40,correctness="sentinel",tests="Covered",evidence="src:9",verdict="OK")
         report.write_text(json.dumps(result))
-        assert "mismatch" in observe()["evidence"]
+        assert "mismatch" in self.observe(request)["evidence"]
         self.run("handoff","--verify",request,code=1)
         result["revision"]=self.sha
         report.write_text(json.dumps(result))
@@ -161,7 +165,9 @@ class Fixture:
         self.frame("","q",end=b"\x1b[?1049l")
         self.close()
         assert json.loads(record.read_text())==data
-        assert "unverified" in observe()["status"] and not observe()["overdue"]
+        assert "unverified" in self.observe(request)["status"] and not self.observe(request)["overdue"]
+
+    def check_verification(self, request, report):
         self.commit("Advance HEAD")
         assert "changed or unavailable" in self.run("handoff","--report",request)
         self.open("handoff","--verify",request)
@@ -169,8 +175,13 @@ class Fixture:
         os.write(self.master,b"verify\n")
         self.close()
         report.write_text("replaced")
-        assert observe()["status"]=="verified"
+        assert self.observe(request)["status"]=="verified"
         assert "sentinel" in self.run("handoff","--report",request)
+
+    def handoff(self):
+        request, report, rows = self.propose_and_launch()
+        self.check_report_states(request, report)
+        self.check_verification(request, report)
         assert self.starts.read_text().splitlines()==rows
 
     def remote(self):

@@ -68,6 +68,22 @@ priv fn prepare_job(path:str,revision:str,review:bool) -> Option<JobProposal> ne
 
 priv struct JobResult { ok:bool = false, message:str }
 
+priv fn launch_args(job:JobProposal,program:str,report:str) -> Vec<str> {
+    let args:Vec<str> = ["new","work-${job.id}","--json","--shell=none","--cwd",job.path.clone(),"--",
+        "/usr/bin/env","-u","BRIDGE_INSTANCE","-u","BRIDGE_EXPECT_PAIR",program.clone()]
+    if job.review {
+        for arg in review_args(report,job.revision) { args.push(arg.clone()) }
+    }
+    move args
+}
+
+priv fn record_launch(mut f:Follow,session:str) -> bool
+    needs {std.sys.Fs,std.sys.Env,std.os.Libc,std.sys.Clock} {
+    f.owner = session.clone()
+    if f.kind == .Review { return progress_follow(mut f,.Active,0) }
+    progress_follow(mut f,.Launched,now_ms())
+}
+
 priv fn dispatch_job(job:JobProposal) -> JobResult
     needs {std.sys.Fs,std.os.Libc,std.sys.Env,std.sys.Process,std.sys.Clock} {
     let home = std.os.env("HOME") ?? ""
@@ -81,25 +97,18 @@ priv fn dispatch_job(job:JobProposal) -> JobResult
     let f = Follow {id:id.clone(),kind:if job.review { .Review } else { .Project },repo:job.path.clone(),
         revision:job.revision.clone(),owner:"codex",at:now_ms()}
     if !store_follow(f,.None) { return JobResult {message:"Tracking unavailable. Nothing started."} }
-    let args:Vec<str> = ["new","work-$id","--json","--shell=none","--cwd",job.path.clone(),"--",
-        "/usr/bin/env","-u","BRIDGE_INSTANCE","-u","BRIDGE_EXPECT_PAIR",program.clone()]
     let report = report_path(f.id)
     if (job.review && !prepare_review_files(report)) || std.sys.Clock.now() >= job.expires {
         let _ = progress_follow(mut f,.Failed,now_ms())
         return JobResult {message:"Cannot prepare launch. Nothing started."}
     }
-    if job.review {
-        for arg in review_args(report,f.revision) { args.push(arg.clone()) }
-    }
-    let body = launch_rex(args)
+    let body = launch_rex(launch_args(job,program,report))
     let root = std.json.Cursor.new(body)
     let session = jtext(root,"session_id")
     if !valid_document(body) || !full_id(session,"session:") || !full_id(created_id(root,true),"block:") {
         return JobResult {message:"Session uncertain · $id · check rex ls before retrying."}
     }
-    f.owner = session.clone()
-    let next:Progress = if job.review { .Active } else { .Launched }
-    if !progress_follow(mut f,next,if job.review { 0 } else { now_ms() }) {
+    if !record_launch(mut f,session) {
         return JobResult {message:"Rex created $session. Tracking update failed · $id"}
     }
     JobResult {ok:true,message:"Session created $session · request $id"}
