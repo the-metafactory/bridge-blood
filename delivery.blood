@@ -50,10 +50,7 @@ priv fn direct_screen(c: Composer, width: u64, height: u64) -> str {
 
 priv fn direct_pending(w: Workspace, row: Work) -> bool {
     for watch in w.watches {
-        if !watch.direct || watch.key != row.key { continue }
-        for o in row.observations {
-            if same_worker(o,watch.target) && o.updated_at == watch.target.updated_at { return true }
-        }
+        if watch.direct && watch_matches(watch,row) { return true }
     }
     false
 }

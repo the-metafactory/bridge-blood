@@ -22,7 +22,10 @@ FIXTURE = r'''
                 "stop" => .Stop, "queued" => .Resume, _ => .Drain,
             },generation:if worker { 7 } else { 0 },target:t,config:"private-sentinel" }
             let ticket = history_begin(c)
-            if ticket.is_empty() { return 1 }
+            if ticket.is_empty() {
+                std.sys.Stdio.write_out(history_reservation_error()) ?? return 1
+                return 1
+            }
             if args[2] == "interrupted" { return 0 }
             let receipt = r#"{"queuedAt":"2026-01-01T00:00:00Z","other":"private-sentinel"}"#
             let result = match args[1] { "stop" => "pending", "queued" => "queued", _ => "unconfirmed" }
@@ -159,11 +162,19 @@ def exercise(home):
     assert all(json.loads(line)[0] == "journal" for line in calls.read_text().splitlines())
 
     safe = log.read_text()
+    assert json.loads(safe)["version"] == 1
     before = calls.read_text()
-    for mode,content in ((0o644,safe),(0o600,"bad"),(0o600,safe.replace("acme/tool","--danger/tool"))):
+    future = json.dumps(dict(version=2,actions=[dict(action="future-action")]))
+    log.write_text(future)
+    assert json.loads(run("history","--json",code=1))["error"] == "unsupported-history-version"
+    assert run("history",code=1).strip() == "Unsupported action history version."
+    assert run("seed","drain","gate",code=1) == "Unsupported action history version. No request sent."
+    assert log.read_text() == future
+    for mode,content in ((0o644,safe),(0o600,"bad"),(0o600,"[]"),(0o600,'{"version":1}'),
+                         (0o600,safe.replace("acme/tool","--danger/tool"))):
         log.write_text(content)
         log.chmod(mode)
-        run("history","--json",code=1)
+        assert json.loads(run("history","--json",code=1))["error"] == "history-unavailable"
         run("seed","drain","gate",code=1)
         assert log.read_text() == content
     log.unlink()
@@ -175,18 +186,18 @@ def exercise(home):
     run("seed","drain","gate",code=1)
     assert log.is_symlink() and other.read_text() == safe
     log.unlink()
-    first = json.loads(safe)[0]
-    log.write_text(json.dumps([dict(first,id=str(i)) for i in range(1,257)]))
+    first = json.loads(safe)["actions"][0]
+    log.write_text(json.dumps(dict(version=1,actions=[dict(first,id=str(i)) for i in range(1,257)])))
     log.chmod(0o600)
     run("seed","drain","gate")
-    assert [e["id"] for e in json.loads(log.read_text())] == [str(i) for i in range(2,258)]
+    assert [e["id"] for e in json.loads(log.read_text())["actions"]] == [str(i) for i in range(2,258)]
     del env["XDG_STATE_HOME"]
     log = home / ".local/state/bridge-blood/actions.json"
     assert history() == [] and not log.parent.exists()
     run("seed","drain","gate")
     assert history()[0]["id"] == "1" and stat.S_IMODE(log.stat().st_mode) == 0o600
     assert calls.read_text() == before
-    print("PASS · private history, interrupted actions, stale gates, exact worker generations, queued start, older ID, no replay")
+    print("PASS · versioned private history, interrupted actions, stale gates, exact worker generations, queued start, older ID, no replay")
 
 
 with tempfile.TemporaryDirectory(prefix="bridge-history-") as tmp:

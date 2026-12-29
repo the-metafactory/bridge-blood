@@ -67,6 +67,7 @@ if args[0] == "drain":
 elif args[0] == "stop-node":
     assert args == ["stop-node",node,"--map",key,"--generation","7"]
     if not flag("missing"): Path("stopped").touch()
+    if flag("save-failure"): Path(".local/state/bridge-blood/actions.json").chmod(0o644)
     print(json.dumps(dict(ok=True,state="stopped",nodeId=node,map=key,generation=7,recordedGeneration=7)))
 else:
     assert args == ["resume-node",node,"--map",key,"--when-free"]
@@ -138,7 +139,7 @@ def exercise(home):
         return view
     def confirm(word,want):
         for letter in word: frame(letter)
-        frame("\r",want)
+        return frame("\r",want)
     try:
         frame()
         target = cli("selected")["targetKey"]
@@ -195,6 +196,16 @@ def exercise(home):
         frame("\r")
         worker_proposal("stop")
         confirm("stop","worker stopped")
+        (home/"stopped").unlink()
+        (home/"save-failure").touch()
+        frame("b")
+        frame("r")
+        frame("\r")
+        worker_proposal("stop")
+        view = confirm("stop","worker stopped")
+        assert "History update failed" in " ".join(view.replace("\x1b[K","").split()), view
+        (home/".local/state/bridge-blood/actions.json").chmod(0o600)
+        (home/"save-failure").unlink()
         (home/"parked").touch()
         (home/"stopped").unlink()
         (home/"hold").touch()
@@ -233,7 +244,7 @@ def exercise(home):
                 (home/"queue").unlink()
                 (home/"queued").unlink()
         records = cli("history","--json")["actions"]
-        assert [r["outcome"] for r in records] == ["started","queued","stopped","unconfirmed","open","drained"], records
+        assert [r["outcome"] for r in records] == ["started","queued","awaiting-receipt","stopped","unconfirmed","open","drained"], records
         assert records[0]["observed"] == "started", records
         frame("b")
         frame("h","ACTION HISTORY")
@@ -241,7 +252,7 @@ def exercise(home):
         frame("j")
         frame("k")
         frame("b")
-        assert (home/"calls").read_text().splitlines() == ["drain","drain","stop-node","stop-node","resume-node","resume-node"]
+        assert (home/"calls").read_text().splitlines() == ["drain","drain","stop-node","stop-node","stop-node","resume-node","resume-node"]
         print("PASS · paired pause, resume and stop, pin conflicts, terminal-only approval, gate and worker readback")
     finally:
         os.write(master,b"\x03")

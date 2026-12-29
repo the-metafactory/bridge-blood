@@ -236,12 +236,17 @@ priv fn demo_questions() -> Vec<str> {
     ["Approve the public release?", "Include the migration guide?"]
 }
 
+priv fn watch_matches(watch: ReplyWatch, row: Work) -> bool {
+    if watch.key != row.key { return false }
+    for o in row.observations {
+        if same_worker(o,watch.target) && o.updated_at == watch.target.updated_at { return true }
+    }
+    false
+}
+
 priv fn handled(w: Workspace, row: Work) -> bool {
     for watch in w.watches {
-        if watch.key != row.key || watch.partial || watch.direct { continue }
-        for o in row.observations {
-            if same_worker(o,watch.target) && o.updated_at == watch.target.updated_at { return true }
-        }
+        if !watch.partial && !watch.direct && watch_matches(watch,row) { return true }
     }
     false
 }

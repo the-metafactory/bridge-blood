@@ -49,27 +49,76 @@ priv fn valid_entry(e:ActionEntry) -> bool {
     }
 }
 
-priv fn history_entries(root:str) -> Option<Vec<ActionEntry>> needs {std.sys.Fs,std.os.Libc} {
-    if root.is_empty() { return .None }
+@derive(std.Json)
+priv struct ActionLog { version:u64, actions:Vec<ActionEntry> }
+
+@derive(Copy, Eq)
+priv enum HistoryError { Unavailable, UnsupportedVersion, UnknownAction }
+
+priv fn history_entries(root:str) -> Result<Vec<ActionEntry>,HistoryError> needs {std.sys.Fs,std.os.Libc} {
+    if root.is_empty() { return .Err(.Unavailable) }
     let dir = "$root/bridge-blood"
     let path = "$dir/actions.json"
-    if absent_state(dir) { return .Some([]) }
-    if !private_dir(dir) { return .None }
-    if absent_state(path) { return .Some([]) }
-    if !private_file(path,262144) { return .None }
-    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path,262144) ?? return .None
-    let rows = std.json.decode<Vec<ActionEntry>>(bytes.to_str() ?? return .None) ?? return .None
-    if rows.len() > 256 { return .None }
+    if absent_state(dir) { return .Ok([]) }
+    if !private_dir(dir) { return .Err(.Unavailable) }
+    if absent_state(path) { return .Ok([]) }
+    if !private_file(path,262144) { return .Err(.Unavailable) }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path,262144) ?? return .Err(.Unavailable)
+    let body = bytes.to_str() ?? return .Err(.Unavailable)
+    if !valid_document(body) { return .Err(.Unavailable) }
+    let header = std.json.Cursor.new(body)
+    if !has(header,"version") { return .Err(.Unavailable) }
+    if (header.u64_or("version",0) ?? return .Err(.Unavailable)) != 1 { return .Err(.UnsupportedVersion) }
+    let log = std.json.decode<ActionLog>(body) ?? return .Err(.Unavailable)
+    if log.version != 1 || log.actions.len() > 256 { return .Err(.Unavailable) }
     let last:u64 = 0
-    for row in rows {
-        let id = std.num.parse_u64(row.id) ?? return .None
-        if !valid_entry(row) || id <= last { return .None }
+    for row in log.actions {
+        let id = std.num.parse_u64(row.id) ?? return .Err(.Unavailable)
+        if !valid_entry(row) || id <= last { return .Err(.Unavailable) }
         last = id
     }
-    .Some(rows)
+    .Ok(move log.actions)
 }
 
-priv fn write_action(root:str,entry:ActionEntry) -> str needs {std.sys.Fs,std.os.Libc} {
+priv fn history_reservation_error() -> str needs {std.sys.Fs,std.sys.Env,std.os.Libc} {
+    if history_entries(settings_root()) is .Err(.UnsupportedVersion) {
+        return "Unsupported action history version. No request sent."
+    }
+    "Cannot save action history. No request sent."
+}
+
+priv fn reserve_row(mut rows:Vec<ActionEntry>,entry:ActionEntry) -> str {
+    if !entry.id.is_empty() || entry.outcome != "awaiting-receipt" { return "" }
+    let last = if rows.is_empty() { 0 } else { std.num.parse_u64(rows[rows.len()-1].id) ?? return "" }
+    if last == std.u64.MAX { return "" }
+    let id = "${last+1}"
+    let reserved = ActionEntry { id:id.clone(),..entry.clone() }
+    if !valid_entry(reserved) { return "" }
+    if rows.len() == 256 { rows = rows.slice(1,rows.len()) }
+    rows.push(move reserved)
+    id
+}
+
+priv fn finish_row(mut rows:Vec<ActionEntry>,entry:ActionEntry) -> str {
+    if entry.outcome == "awaiting-receipt" { return "" }
+    for i in 0..rows.len() {
+        if rows[i].id != entry.id { continue }
+        if rows[i].outcome != "awaiting-receipt" { return "" }
+        let updated = rows[i].clone()
+        updated.outcome = entry.outcome.clone()
+        updated.queuedAt = entry.queuedAt.clone()
+        updated.pid = entry.pid
+        if !valid_entry(updated) { return "" }
+        let _ = rows.replace(i,move updated) ?? return ""
+        return entry.id.clone()
+    }
+    ""
+}
+
+@derive(Copy)
+priv enum HistoryWrite { Reserve, Finish }
+
+priv fn write_action(root:str,op:HistoryWrite,entry:ActionEntry) -> str needs {std.sys.Fs,std.os.Libc} {
     if root.is_empty() { return "" }
     std.sys.Fs.make_dir_all(root) ?? return ""
     let dir = "$root/bridge-blood"
@@ -77,33 +126,14 @@ priv fn write_action(root:str,entry:ActionEntry) -> str needs {std.sys.Fs,std.os
     let lock = std.os.open(dir,std.os.O_RDONLY,0) ?? return ""
     defer { std.os.close(move lock) ?? () }
     std.os.flock(lock,.ExclusiveNonBlocking) ?? return ""
-    let .Some(rows) = history_entries(root) else { return "" }
-    let id = entry.id.clone()
-    if entry.outcome == "awaiting-receipt" {
-        if !id.is_empty() { return "" }
-        let last = if rows.is_empty() { 0 } else { std.num.parse_u64(rows[rows.len()-1].id) ?? return "" }
-        if last == std.u64.MAX { return "" }
-        id = "${last+1}"
-        let reserved = ActionEntry { id:id.clone(),..entry.clone() }
-        if !valid_entry(reserved) { return "" }
-        if rows.len() == 256 { rows = rows.slice(1,rows.len()) }
-        rows.push(move reserved)
-    } else {
-        let matched = for i in 0..rows.len() {
-            if rows[i].id != entry.id { continue }
-            if rows[i].outcome != "awaiting-receipt" { return "" }
-            let updated = rows[i].clone()
-            updated.outcome = entry.outcome.clone()
-            updated.queuedAt = entry.queuedAt.clone()
-            updated.pid = entry.pid
-            if !valid_entry(updated) { return "" }
-            let _ = rows.replace(i,move updated) ?? return ""
-            break true
-        } else { false }
-        if !matched { return "" }
+    let .Ok(rows) = history_entries(root) else { return "" }
+    let id = match op {
+        .Reserve => reserve_row(mut rows,entry),
+        .Finish => finish_row(mut rows,entry),
     }
+    if id.is_empty() { return "" }
     let path = "$dir/actions.json"
-    let encoded = std.json.encode(rows)
+    let encoded = std.json.encode(ActionLog { version:1,actions:move rows })
     if encoded.len() > 262144 { return "" }
     std.os.save_atomic(path,encoded) ?? return ""
     if private_file(path,262144) { id } else { "" }
@@ -115,7 +145,7 @@ priv fn history_begin(c:Control) -> str needs {std.sys.Clock,std.sys.Fs,std.sys.
     let worker = c.action == .Stop || c.action == .Resume
     let entry = ActionEntry { atMs,action:action_name(c.action),map:c.target.map.clone(),
         nodeId:if worker { c.target.node.clone() } else { "" }, generation:if worker { c.generation } else { 0 } }
-    write_action(settings_root(),entry)
+    write_action(settings_root(),.Reserve,entry)
 }
 
 priv fn history_finish(ticket:str,outcome:str,reply:str) -> bool needs {std.sys.Fs,std.sys.Env,std.os.Libc} {
@@ -127,7 +157,7 @@ priv fn history_finish(ticket:str,outcome:str,reply:str) -> bool needs {std.sys.
         if outcome == "queued" { entry.queuedAt = jtext(receipt,"queuedAt") }
         else { entry.pid = receipt.u64_or("pid",0) ?? 0 }
     }
-    write_action(settings_root(),entry) == ticket
+    write_action(settings_root(),.Finish,entry) == ticket
 }
 
 // A replacement generation alone does not prove a queued resume started it.
@@ -209,29 +239,22 @@ priv fn observe_action(e:ActionEntry,mut read:HistoryRead) -> str needs {std.sys
     value
 }
 
-priv fn history_error(json:bool) -> str {
-    if json { r#"{"ok":false,"error":"history-unavailable"}"# } else { "Private action history unavailable." }
-}
+priv struct HistoryRow { entry:ActionEntry, observed:str, at:str }
+priv struct HistoryReport { checkedAtMs:i64, rows:Vec<HistoryRow> = [] }
 
-priv fn history_view(json:bool) -> str needs {std.sys.Fs,std.sys.Env,std.os.Libc,std.sys.Clock,std.sys.Process} {
-    history_query(json,"")
-}
-
-priv fn history_missing(json:bool) -> str {
-    if json { r#"{"ok":false,"error":"unknown-action"}"# } else { "No recorded action with that ID." }
-}
-
-priv fn history_query(json:bool,id:str) -> str needs {std.sys.Fs,std.sys.Env,std.os.Libc,std.sys.Clock,std.sys.Process} {
-    if (std.os.env("BRIDGE_DEMO") ?? "") == "1" { return history_error(json) }
-    let .Some(rows) = history_entries(settings_root()) else { return history_error(json) }
+priv fn history_query(id:str) -> Result<HistoryReport,HistoryError> needs {std.sys.Fs,std.sys.Env,std.os.Libc,std.sys.Clock,std.sys.Process} {
+    if (std.os.env("BRIDGE_DEMO") ?? "") == "1" { return .Err(.Unavailable) }
+    let rows = match history_entries(settings_root()) {
+        .Ok(entries) => entries,
+        .Err(reason) => return .Err(reason),
+    }
     if !id.is_empty() {
         rows = rows.filter { row => row.id == id }
-        if rows.is_empty() { return history_missing(json) }
-    }
-    if rows.is_empty() {
-        return if json { r#"{"ok":true,"actions":[]}"# } else { "No recorded actions." }
+        if rows.is_empty() { return .Err(.UnknownAction) }
     }
     let start = now_ms()
+    let report = HistoryReport { checkedAtMs:start }
+    if rows.is_empty() { return .Ok(move report) }
     let read = HistoryRead { home:default_ranger_home(), deadline:std.sys.Clock.now()+2500000000 }
     if !read.home.is_empty() {
         let body = ranger_document()
@@ -242,39 +265,68 @@ priv fn history_query(json:bool,id:str) -> str needs {std.sys.Fs,std.sys.Env,std
             }
         }
     }
-    let entries:Vec<std.json.Value> = []
-    let lines:Vec<str> = []
     for i in 0..rows.len() {
         let e = rows[rows.len()-1-i]
-        let now = observe_action(e,mut read)
+        let observed = observe_action(e,mut read)
         let at = std.time.format_rfc3339(std.time.Timestamp { ns:e.atMs*1000000 })
-        if json {
-            let obj = std.json.object()
-            obj.push("id",text_value(e.id))
-            obj.push("at",text_value(at))
-            obj.push("atMs",std.json.Value.from_i64(e.atMs))
-            obj.push("action",text_value(e.action))
-            obj.push("map",text_value(e.map))
-            if !e.nodeId.is_empty() {
-                obj.push("nodeId",text_value(e.nodeId))
-                obj.push("generation",number_value(e.generation))
-            }
-            if !e.queuedAt.is_empty() { obj.push("queuedAt",text_value(e.queuedAt)) }
-            obj.push("outcome",text_value(e.outcome))
-            obj.push("observed",text_value(now))
-            entries.push(obj.finish())
-        } else {
-            let worker = if e.nodeId.is_empty() { "" } else { " #${e.nodeId} gen ${e.generation}" }
-            let result = if e.outcome == "awaiting-receipt" { "no receipt" } else { e.outcome.clone() }
-            lines.push("#${e.id} · $at · ${e.action} ${e.map}$worker · $result · now $now")
-        }
+        report.rows.push(HistoryRow { entry:e.clone(),observed,at })
     }
-    if !json { return std.text.join(lines,"\n") }
+    .Ok(move report)
+}
+
+priv fn history_json(reply:Result<HistoryReport,HistoryError>) -> str {
+    let report = match reply {
+        .Ok(data) => data,
+        .Err(.UnsupportedVersion) => return r#"{"ok":false,"error":"unsupported-history-version"}"#,
+        .Err(.UnknownAction) => return r#"{"ok":false,"error":"unknown-action"}"#,
+        .Err(.Unavailable) => return r#"{"ok":false,"error":"history-unavailable"}"#,
+    }
+    let entries:Vec<std.json.Value> = []
+    for row in report.rows {
+        let e = row.entry
+        let obj = std.json.object()
+        obj.push("id",text_value(e.id))
+        obj.push("at",text_value(row.at))
+        obj.push("atMs",std.json.Value.from_i64(e.atMs))
+        obj.push("action",text_value(e.action))
+        obj.push("map",text_value(e.map))
+        if !e.nodeId.is_empty() {
+            obj.push("nodeId",text_value(e.nodeId))
+            obj.push("generation",number_value(e.generation))
+        }
+        if !e.queuedAt.is_empty() { obj.push("queuedAt",text_value(e.queuedAt)) }
+        obj.push("outcome",text_value(e.outcome))
+        obj.push("observed",text_value(row.observed))
+        entries.push(obj.finish())
+    }
     let obj = std.json.object()
     obj.push("ok",.Bool(true))
-    obj.push("checkedAtMs",std.json.Value.from_i64(start))
+    obj.push("checkedAtMs",std.json.Value.from_i64(report.checkedAtMs))
     obj.push("actions",list_value(move entries))
     obj.finish().encode()
+}
+
+priv fn history_text(reply:Result<HistoryReport,HistoryError>) -> str {
+    let report = match reply {
+        .Ok(data) => data,
+        .Err(.UnsupportedVersion) => return "Unsupported action history version.",
+        .Err(.UnknownAction) => return "No recorded action with that ID.",
+        .Err(.Unavailable) => return "Private action history unavailable.",
+    }
+    if report.rows.is_empty() { return "No recorded actions." }
+    let lines:Vec<str> = []
+    for row in report.rows {
+        let e = row.entry
+        let worker = if e.nodeId.is_empty() { "" } else { " #${e.nodeId} gen ${e.generation}" }
+        let result = if e.outcome == "awaiting-receipt" { "no receipt" } else { e.outcome.clone() }
+        lines.push("#${e.id} · ${row.at} · ${e.action} ${e.map}$worker · $result · now ${row.observed}")
+    }
+    std.text.join(lines,"\n")
+}
+
+priv fn history_view(json:bool) -> str needs {std.sys.Fs,std.sys.Env,std.os.Libc,std.sys.Clock,std.sys.Process} {
+    let result = history_query("")
+    if json { history_json(result) } else { history_text(result) }
 }
 
 priv fn history_cli(args:Vec<str>) -> u8 needs {std.sys.Fs,std.sys.Env,std.os.Libc,std.sys.Clock,std.sys.Process,std.sys.Stdio} {
@@ -286,9 +338,10 @@ priv fn history_cli(args:Vec<str>) -> u8 needs {std.sys.Fs,std.sys.Env,std.os.Li
         std.sys.Stdio.write_out("$msg\n") ?? return 1
         return 2
     }
-    let reply = if single { history_query(json,args[2]) } else { history_view(json) }
+    let result = history_query(if single { args[2] } else { "" })
+    let reply = if json { history_json(result) } else { history_text(result) }
     std.sys.Stdio.write_out("$reply\n") ?? return 1
-    if reply == history_error(json) || reply == history_missing(json) { 1 } else { 0 }
+    if result.is_ok() { 0 } else { 1 }
 }
 
 test "action receipts update only their own reservation, under an exclusive lock" {
@@ -299,19 +352,19 @@ test "action receipts update only their own reservation, under an exclusive lock
         let dir = "$root/bridge-blood"
         let a = ActionEntry { atMs:100,action:"drain",map:"demo/tool#1" }
         let b = ActionEntry { atMs:101,action:"reopen",map:"demo/tool#1" }
-        assert write_action(root,a) == "1"
-        assert write_action(root,b) == "2"
-        assert write_action(root,ActionEntry { id:"2",outcome:"not-sent" }) == "2"
-        assert write_action(root,ActionEntry { id:"1",outcome:"started" }).is_empty()
-        assert write_action(root,ActionEntry { id:"1",outcome:"drained" }) == "1"
-        assert write_action(root,ActionEntry { id:"1",outcome:"unconfirmed" }).is_empty()
+        assert write_action(root,.Reserve,a) == "1"
+        assert write_action(root,.Reserve,b) == "2"
+        assert write_action(root,.Finish,ActionEntry { id:"2",outcome:"not-sent" }) == "2"
+        assert write_action(root,.Finish,ActionEntry { id:"1",outcome:"started" }).is_empty()
+        assert write_action(root,.Finish,ActionEntry { id:"1",outcome:"drained" }) == "1"
+        assert write_action(root,.Finish,ActionEntry { id:"1",outcome:"unconfirmed" }).is_empty()
         assert private_file("$dir/actions.json",262144)
-        let .Some(saved) = history_entries(root) else { assert false; return }
+        let .Ok(saved) = history_entries(root) else { assert false; return }
         assert saved.len() == 2 && saved[0].outcome == "drained" && saved[1].outcome == "not-sent"
         let lock = std.os.open(dir,std.os.O_RDONLY,0)?
         defer { std.os.close(move lock) ?? () }
         std.os.flock(lock,.ExclusiveNonBlocking)?
-        assert write_action(root,a).is_empty()
+        assert write_action(root,.Reserve,a).is_empty()
     }
 }
 

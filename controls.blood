@@ -212,13 +212,24 @@ priv struct GateResult {
     verified:bool = false,
 }
 
-priv fn execute_gate(c:Control) -> GateResult needs {std.sys.Process,std.sys.Clock,std.sys.Fs,std.sys.Env,std.os.Libc} {
+priv struct Reservation {
+    ticket:str = "",
+    refusal:str = "",
+}
+
+priv fn reserve_action(c:Control) -> Reservation needs {std.sys.Clock,std.sys.Fs,std.sys.Env,std.os.Libc} {
     let ticket = history_begin(c)
-    if ticket.is_empty() { return GateResult { message:"Cannot save action history. No request sent." } }
+    if ticket.is_empty() { return Reservation { refusal:history_reservation_error() } }
     if std.sys.Clock.now() >= c.deadline {
         let _ = history_finish(ticket,"not-sent","")
-        return GateResult { message:"Approval expired. No request sent." }
+        return Reservation { refusal:"Approval expired. No request sent." }
     }
+    Reservation { ticket }
+}
+
+priv fn execute_gate(c:Control) -> GateResult needs {std.sys.Process,std.sys.Clock,std.sys.Fs,std.sys.Env,std.os.Libc} {
+    let reservation = reserve_action(c)
+    if reservation.ticket.is_empty() { return GateResult { message:reservation.refusal.clone() } }
     let off = c.action == .Reopen
     let path = ranger_config(c.home)
     let accepted = send_drain(c.home,path,c.target.map,off)
@@ -226,7 +237,7 @@ priv fn execute_gate(c:Control) -> GateResult needs {std.sys.Process,std.sys.Clo
     let verified = accepted && local_config(path) == c.config && after == (if off { .Open } else { .Drained })
     let observed = match after { .Open => "open", .Drained => "drained", _ => "unknown" }
     let outcome = if verified { observed.clone() } else { "unconfirmed" }
-    if !history_finish(ticket,outcome,"") {
+    if !history_finish(reservation.ticket,outcome,"") {
         return GateResult { message:"History update failed. Observed gate: $observed. Check Ranger before retrying." }
     }
     if verified { return GateResult { verified:true, message:"Verified · map $observed." } }
