@@ -60,6 +60,9 @@ priv fn valid_entry(e:ActionEntry) -> bool {
     }
 }
 
+priv fn history_max_bytes() -> u64 { 262144 }
+priv fn history_max_rows() -> u64 { 256 }
+
 @derive(std.Json)
 priv struct ActionLog { version:u64, actions:Vec<ActionEntry> }
 
@@ -73,15 +76,15 @@ priv fn history_entries(root:str) -> Result<Vec<ActionEntry>,HistoryError> needs
     if absent_state(dir) { return .Ok([]) }
     if !private_dir(dir) { return .Err(.Unavailable) }
     if absent_state(path) { return .Ok([]) }
-    if !private_file(path,262144) { return .Err(.Unavailable) }
-    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path,262144) ?? return .Err(.Unavailable)
+    if !private_file(path,history_max_bytes()) { return .Err(.Unavailable) }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path,history_max_bytes()) ?? return .Err(.Unavailable)
     let body = bytes.to_str() ?? return .Err(.Unavailable)
     if !valid_document(body) { return .Err(.Unavailable) }
     let header = std.json.Cursor.new(body)
     if !has(header,"version") { return .Err(.Unavailable) }
     if (header.u64_or("version",0) ?? return .Err(.Unavailable)) != 1 { return .Err(.UnsupportedVersion) }
     let log = std.json.decode<ActionLog>(body) ?? return .Err(.Unavailable)
-    if log.version != 1 || log.actions.len() > 256 { return .Err(.Unavailable) }
+    if log.version != 1 || log.actions.len() > history_max_rows() { return .Err(.Unavailable) }
     let last:u64 = 0
     for row in log.actions {
         let id = std.num.parse_u64(row.id) ?? return .Err(.Unavailable)
@@ -105,7 +108,7 @@ priv fn reserve_row(mut rows:Vec<ActionEntry>,entry:ActionEntry) -> str {
     let id = "${last+1}"
     let reserved = ActionEntry { id:id.clone(),..entry.clone() }
     if !valid_entry(reserved) { return "" }
-    if rows.len() == 256 { rows = rows.slice(1,rows.len()) }
+    if rows.len() == history_max_rows() { rows = rows.slice(1,rows.len()) }
     rows.push(move reserved)
     id
 }
@@ -145,9 +148,9 @@ priv fn write_action(root:str,op:HistoryWrite,entry:ActionEntry) -> str needs {s
     if id.is_empty() { return "" }
     let path = "$dir/actions.json"
     let encoded = std.json.encode(ActionLog { version:1,actions:move rows })
-    if encoded.len() > 262144 { return "" }
+    if encoded.len() > history_max_bytes() { return "" }
     std.os.save_atomic(path,encoded) ?? return ""
-    if private_file(path,262144) { id } else { "" }
+    if private_file(path,history_max_bytes()) { id } else { "" }
 }
 
 priv fn history_begin(c:Control) -> str needs {std.sys.Clock,std.sys.Fs,std.sys.Env,std.os.Libc} {
@@ -362,7 +365,7 @@ test "action receipts update only their own reservation, under an exclusive lock
         assert write_action(root,.Finish,ActionEntry { id:"1",outcome:.Started }).is_empty()
         assert write_action(root,.Finish,ActionEntry { id:"1",outcome:.Drained }) == "1"
         assert write_action(root,.Finish,ActionEntry { id:"1",outcome:.Unconfirmed }).is_empty()
-        assert private_file("$dir/actions.json",262144)
+        assert private_file("$dir/actions.json",history_max_bytes())
         let .Ok(saved) = history_entries(root) else { assert false; return }
         assert saved.len() == 2 && saved[0].outcome == .Drained && saved[1].outcome == .NotSent
         let lock = std.os.open(dir,std.os.O_RDONLY,0)?
