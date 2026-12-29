@@ -169,7 +169,7 @@ priv fn control_lines(c: Control, width: u64) -> Vec<str> {
     let origin = if c.paired { "Ivy proposal" } else { "Local Ranger" }
     detail_wrap(mut rows,"$origin · ${action_name(c.action)}",width)
     detail_wrap(mut rows,"Map ${c.target.map}",width)
-    if c.paired { detail_wrap(mut rows,"Local Ranger · node #${c.target.node}",width) }
+    if c.paired && c.generation == 0 { detail_wrap(mut rows,"Local Ranger · node #${c.target.node}",width) }
     if c.generation > 0 {
         detail_wrap(mut rows,"Node #${c.target.node} · generation ${c.generation}",width)
     }
