@@ -385,6 +385,7 @@ priv fn client_screen(w: Workspace, width: u64, height: u64, color: bool) -> str
 priv fn screen(w: Workspace, columns: u64, height: u64, color: bool) -> str {
     if columns < 36 || height < 10 { return fit_cell("Bridge · enlarge terminal", if columns > 0 { columns - 1 } else { 0 }) }
     let width = columns - 1
+    if w.page == "history" { return history_screen(w,width,height,color) }
     if w.page == "control" { return control_screen(w.control,width,height,color) }
     if w.page == "compose" { return compose_screen(w,width,height,color) }
     if w.page == "clients" { return client_screen(w, width, height, color) }
@@ -523,6 +524,9 @@ priv fn screen(w: Workspace, columns: u64, height: u64, color: bool) -> str {
         "filters" => "↑↓ field  Space change  Enter save  b back",
         "search" => "Enter save   Ctrl-U clear   Esc cancel",
         "list" if !w.composer.key.is_empty() => "a resume reply  Enter view  q quit",
+        "list" if !w.demo && width >= 76 => "↑↓ Enter view f filter / find p pin s info c sleep h history r reload q quit",
+        "list" if !w.demo && width >= 45 => "f filter / find s info c sleep h history q",
+        "list" if !w.demo => "f filter / find h history s info q",
         "list" if width >= 76 => "↑↓ Enter view f filter / search x clear p pin s info c sleep r reload q quit",
         "list" if width >= 45 => "f filter / find x clear s info c sleep q quit",
         "list" => "f filter / find s info c sleep q",

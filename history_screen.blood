@@ -1,0 +1,60 @@
+namespace bridge_blood
+
+priv fn history_keys(mut w:Workspace,input:str) -> str
+    needs {std.sys.Fs,std.sys.Env,std.os.Libc,std.sys.Clock,std.sys.Process} {
+    if input == "q" || input == "\x03" || input == "\x04" { return "quit" }
+    if w.demo { return "draw" }
+    if input == "h" || input == "r" {
+        w.page = "history"
+        w.offset = 0
+        w.history = history_view(false)
+    } else if input == "b" || input == "\x1b" {
+        w.page = "list"
+        w.offset = 0
+        w.history = ""
+        w.history_limit = 0
+    } else if (input == "j" || input == "\x1b[B") && w.offset < w.history_limit {
+        w.offset += 1
+    } else if (input == "k" || input == "\x1b[A") && w.offset > 0 {
+        w.offset -= 1
+    }
+    "draw"
+}
+
+priv fn history_lines(text:str,width:u64) -> Vec<str> {
+    let rows:Vec<str> = []
+    for line in text.lines() {
+        if !rows.is_empty() { rows.push("") }
+        detail_wrap(mut rows,line,width)
+    }
+    rows
+}
+
+priv fn history_limit(text:str,cols:u64,height:u64) -> u64 {
+    if cols < 36 || height < 10 { return 0 }
+    let n = history_lines(text,cols-1).len()
+    if n > height-2 { n-(height-2) } else { 0 }
+}
+
+priv fn history_screen(w:Workspace,width:u64,height:u64,color:bool) -> str {
+    let lines = history_lines(w.history,width)
+    let out:Vec<str> = [decorate("BRIDGE / ACTION HISTORY",115,color)]
+    for i in 0..height-2 {
+        let at = i+w.offset
+        out.push(if at < lines.len() { lines[at].clone() } else { "" })
+    }
+    out.push(decorate("↑↓ scroll  r recheck  b back",115,color))
+    std.text.join(out,"\n")
+}
+
+test "action history wraps long targets and retains its last observation at narrow widths" {
+    let w = Workspace { page:"history" }
+    for i in 0..4 {
+        w.history.push("2026-12-29T11:00:00Z · stop acme/long-name-for-a-service#5 #42 gen 3 · pending · now stopped\n")
+    }
+    w.offset = history_limit(w.history,36,10)
+    assert w.offset > 0
+    let page = screen(w,36,10,false)
+    assert page.contains("stopped") && page.contains("r recheck")
+    assert history_limit(w.history,12,5) == 0
+}

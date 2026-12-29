@@ -91,7 +91,7 @@ priv fn confirm_drain(key: str, config: str, off: bool) -> bool needs {std.sys.S
     true
 }
 
-priv fn change_gate(key: str, off: bool, before: DrainPreview) -> u8 needs {std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Env, std.sys.Fs} {
+priv fn change_gate(key: str, off: bool, before: DrainPreview) -> u8 needs {std.os.Libc,std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Env, std.sys.Fs} {
     let desired: DrainPreview = if off { .Open } else { .Drained }
     if before == desired {
         std.sys.Stdio.write_out("Local map $key already has the requested gate. No changes made.\n") ?? return 1
@@ -118,19 +118,19 @@ priv fn change_gate(key: str, off: bool, before: DrainPreview) -> u8 needs {std.
         std.sys.Stdio.eprintln("Approval expired or Ranger state changed. No changes made.")
         return 1
     }
-    let accepted = send_drain(home,config,key,off)
-    let after = current_gate(key)
-    if after == desired && accepted && local_config(config) == original {
+    let request = Control { action:if off { .Reopen } else { .Drain }, target:RangerTarget { map:key.clone() },
+        home, config:original, deadline }
+    let result = execute_gate(request)
+    if result.verified {
         let gate = if off { "open" } else { "drained" }
         std.sys.Stdio.write_out("Verified local map $key is $gate.\n") ?? return 1
         return 0
     }
-    let observed = match after { .Open => "open", .Drained => "drained", _ => "unknown" }
-    std.sys.Stdio.eprintln("Unconfirmed request for $key. Observed gate: $observed. Check Ranger before retrying.")
+    std.sys.Stdio.eprintln(result.message)
     1
 }
 
-pub fn drain_cli(args: Vec<str>) -> u8 needs {std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Env, std.sys.Fs} {
+pub fn drain_cli(args: Vec<str>) -> u8 needs {std.os.Libc,std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Env, std.sys.Fs} {
     if args.len() != 3 || (args[1] != "--preview" && args[1] != "--apply" && args[1] != "--off") || (std.os.env("BRIDGE_DEMO") ?? "") == "1" {
         std.sys.Stdio.eprintln("Usage: bridge_blood drain (--preview|--apply|--off) <exact-local-map-key> (live only)")
         return 2

@@ -232,6 +232,15 @@ def exercise(home):
             if queued:
                 (home/"queue").unlink()
                 (home/"queued").unlink()
+        records = cli("history","--json")["actions"]
+        assert [r["outcome"] for r in records] == ["started","queued","stopped","unconfirmed","open","drained"], records
+        assert records[0]["observed"] == "started", records
+        frame("b")
+        frame("h","ACTION HISTORY")
+        frame("r","started")
+        frame("j")
+        frame("k")
+        frame("b")
         assert (home/"calls").read_text().splitlines() == ["drain","drain","stop-node","stop-node","resume-node","resume-node"]
         print("PASS · paired pause, resume and stop, pin conflicts, terminal-only approval, gate and worker readback")
     finally:

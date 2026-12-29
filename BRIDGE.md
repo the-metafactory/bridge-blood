@@ -35,6 +35,10 @@ Use one command below. Pass the exact returned `targetKey` as a single argument 
 
 A successful response has `state: awaiting-operator` and `sent: false`. Report that the proposal awaits approval and name the map. For worker proposals also report the returned `action`, `nodeId` and `generation`. If any of these conflict with the request, advise cancelling. The operator has 60 seconds and can press Escape to cancel. Never type the confirmation yourself. A proposal is no evidence of execution. Explain any refusal, never substitute a different target and never replay an uncertain request.
 
+## Command history
+
+For an explicit live question about past controls, use `./bridge_blood history --json`. Check the map, node and generation and translate UTC to the operator’s local date. Quote the ID, recorded outcome and current observation separately. Use `history --id <id> --json` for an older entry marked `not-checked`. An outstanding receipt, missing evidence or later change does not prove a command succeeded or failed. Never replay a command from history.
+
 ## Drafting a reply for a selected agent
 
 Draft only on the operator’s explicit request. A question in a terminal, a pin or a selection never initiates drafting. Keep every draft unsent. In a live pair, the operator can press **a** in task details, choose **i** and tell you “draft it”. Do not poll for requests. In demo mode the editor supplies synthetic text. Never invoke the paired draft commands in a simulation.

@@ -194,7 +194,7 @@ priv fn control_screen(c: Control, width:u64, height:u64, color:bool) -> str {
     std.text.join(lines,"\n")
 }
 
-priv fn commit_control(c: Control) -> str needs {std.sys.Clock,std.sys.Process,std.sys.Fs} {
+priv fn commit_control(c: Control) -> str needs {std.os.Libc,std.sys.Env,std.sys.Clock,std.sys.Process,std.sys.Fs} {
     if c.action == .Gate || c.step != .Confirm { return "Incomplete approval. No request sent." }
     let path = ranger_config(c.home)
     let .Some(check) = observe_target(c.target) else { return "Target changed. No request sent." }
@@ -204,16 +204,36 @@ priv fn commit_control(c: Control) -> str needs {std.sys.Clock,std.sys.Process,s
         return "Expired or changed target. No request sent."
     }
     if c.action == .Resume || c.action == .Stop { return apply_worker(c,check.body,path) }
-    let off = c.action == .Reopen
-    let ok = send_drain(c.home,path,c.target.map,off)
-    let after = current_gate(c.target.map)
-    if ok && local_config(path) == c.config && after == (if off { .Open } else { .Drained }) {
-        return if off { "Verified · map open." } else { "Verified · map drained." }
-    }
-    "Unconfirmed. Check Ranger before retrying."
+    execute_gate(c).message
 }
 
-priv fn advance_approval(mut c:Control) needs {std.sys.Process,std.sys.Clock,std.sys.Fs} {
+priv struct GateResult {
+    message:str,
+    verified:bool = false,
+}
+
+priv fn execute_gate(c:Control) -> GateResult needs {std.sys.Process,std.sys.Clock,std.sys.Fs,std.sys.Env,std.os.Libc} {
+    let ticket = history_begin(c)
+    if ticket.is_empty() { return GateResult { message:"Cannot save action history. No request sent." } }
+    if std.sys.Clock.now() >= c.deadline {
+        let _ = history_finish(ticket,"not-sent","")
+        return GateResult { message:"Approval expired. No request sent." }
+    }
+    let off = c.action == .Reopen
+    let path = ranger_config(c.home)
+    let accepted = send_drain(c.home,path,c.target.map,off)
+    let after = current_gate(c.target.map)
+    let verified = accepted && local_config(path) == c.config && after == (if off { .Open } else { .Drained })
+    let observed = match after { .Open => "open", .Drained => "drained", _ => "unknown" }
+    let outcome = if verified { observed.clone() } else { "unconfirmed" }
+    if !history_finish(ticket,outcome,"") {
+        return GateResult { message:"History update failed. Observed gate: $observed. Check Ranger before retrying." }
+    }
+    if verified { return GateResult { verified:true, message:"Verified · map $observed." } }
+    GateResult { message:"Unconfirmed request for ${c.target.map}. Observed gate: $observed. Check Ranger before retrying." }
+}
+
+priv fn advance_approval(mut c:Control) needs {std.os.Libc,std.sys.Env,std.sys.Process,std.sys.Clock,std.sys.Fs} {
     if c.step == .Clearance {
         c.step = .Confirm
         c.presented = false
@@ -226,7 +246,7 @@ priv fn advance_approval(mut c:Control) needs {std.sys.Process,std.sys.Clock,std
     c.config = ""
 }
 
-priv fn control_input(mut w: Workspace, input:str) -> str needs {std.sys.Process,std.sys.Clock,std.sys.Fs} {
+priv fn control_input(mut w: Workspace, input:str) -> str needs {std.os.Libc,std.sys.Env,std.sys.Process,std.sys.Clock,std.sys.Fs} {
     if input == "\x1b" || input == "b" || input == "q" {
         let changed = !w.control.result.is_empty()
         w.page = w.control.back.clone()

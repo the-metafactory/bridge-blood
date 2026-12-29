@@ -53,6 +53,15 @@ The controls use the local Ranger installation described below. An exact Ranger 
 
 A stop needs both a successful receipt and a matching, settled journal row. A pending or unconfirmed result requires checking Ranger. Bridge never retries automatically. Run `python3 scripts/check-controls.py` for a terminal and paired socket walkthrough using isolated fixtures.
 
+### What happened to a command?
+
+Press **h** on the live list, **r** to check again and **b** to return. Or run `bridge_blood history` from a shell. Use `bridge_blood history --id 12 --json` to check one entry, replacing 12 with its ID.
+
+Each row separates the result recorded at the time from what Ranger reports now. A queued resume can later show a verified start. A newer generation can supersede a stopped worker. A current gate state alone cannot tell you who changed it. Bridge checks up to four distinct workers per view, newest first, within a time limit. Use the ID for a skipped entry. Missing or stale evidence can leave the result unknown. If Bridge closed before recording a receipt, check Ranger before acting again. History never replays a command.
+
+Bridge reserves a record before dispatching a drain, reopen, resume or stop. If it cannot save the record, it refuses the command. The last 256 attempts live in a private file at `$XDG_STATE_HOME/bridge-blood/actions.json` (default `~/.local/state/bridge-blood/actions.json`). It contains target identifiers, timing and outcome data. Drafts, terminal excerpts and raw receipts stay out of this file.
+
+
 ## Drain or reopen one local Ranger map
 
 Use the exact headless map key shown by the local Ranger dashboard. Replace the example key below. Preview is read-only.
