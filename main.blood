@@ -57,10 +57,6 @@ pub fn main() -> u8 {
     }
 }
 
-priv fn demo_env() -> bool needs {std.sys.Env} {
-    (std.os.env("BRIDGE_DEMO") ?? "") == "1"
-}
-
 priv fn live_command(args:Vec<str>) -> Option<u8> needs {
     std.sys.Stdio, std.sys.Tty, std.sys.Poll, std.sys.Signals, std.sys.Clock, std.sys.Fs,
     std.sys.Process, std.sys.Env, std.sys.Unix, std.os.Libc

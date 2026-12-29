@@ -1,19 +1,14 @@
 """End-to-end operator approval against isolated fixtures. No live Rex, agent, or model."""
 import datetime
-import fcntl
+from pty_harness import REDRAW, open_terminal, read_frame
 import json
 import os
 from pathlib import Path
-import pty
 import runpy
-import select
 import shutil
-import struct
 import subprocess
 import sys
 import tempfile
-import termios
-import time
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -145,22 +140,12 @@ def exercise(root, thread, turn, mode, real):
     setting.write_text("")
     attempts = root/"attempts"
     attempts.write_text("")
-    master, slave = pty.openpty()
-    fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack("HHHH",28,80,0,0))
+    master, slave = open_terminal(28, 80)
     launch = ["remote-start","11111111-1111-4111-8111-111111111111"] if mode=="mismatch" else ["start"]
     proc = subprocess.Popen([root/"bridge_blood",*launch],env=env,cwd=root,stdin=slave,stdout=slave,stderr=slave)
 
-    def frame(key="", expected="", end=b"\x1b[J"):
-        if key:
-            os.write(master,key.encode())
-        buf = b""
-        deadline = time.monotonic()+15
-        while end not in buf:
-            assert select.select([master],[],[],max(0,deadline-time.monotonic()))[0], (key,proc.poll(),buf)
-            buf += os.read(master,65536)
-        result = buf.decode()
-        assert expected in result, (expected,result)
-        return result
+    def frame(key="", expected="", end=REDRAW):
+        return read_frame(master, expected, key, end)
 
     answer = 'Hold "fixture-answer" \\ test 語'
     reviewed = "Q1: "+answer

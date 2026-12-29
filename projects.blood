@@ -112,28 +112,45 @@ priv fn start_job(path:str,revision:str,review:bool) -> u8
     0
 }
 
+priv fn physical_dir(path:str) -> Result<str,str> needs {std.sys.Process} {
+    let pwd = std.sys.command("/bin/pwd")
+    pwd.cwd = path.clone()
+    std.sys.arg(mut pwd,"-P")
+    std.sys.timeout(mut pwd,1500000000)
+    let output = std.sys.Process.run(pwd) ?? return .Err("Cannot resolve project directory.")
+    let dir = output.stdout.trim()
+    if output.status != (std.sys.Exit.Code {code:0}) || !dir.starts_with("/") || dir == "/" ||
+        output.stdout != "$dir\n" || clean(dir) != dir { return .Err("Invalid project directory.") }
+    .Ok(move dir)
+}
+
+priv fn discover_projects(dir:str) -> Result<Vec<LocalProject>,str>
+    needs {std.sys.Process,std.sys.Fs,std.sys.Clock} {
+    let entries = std.sys.Fs.list(dir) ?? return .Err("Cannot read project directory.")
+    let results:Vec<LocalProject> = []
+    let deadline = std.sys.Clock.now()+10000000000
+    for entry in entries {
+        if entry.kind != .Dir || entry.name.starts_with(".") { continue }
+        if std.sys.Clock.now() >= deadline { return .Err("Project scan timed out. Try a smaller directory.") }
+        if local_project("$dir/${entry.name}") is .Some(project) { results.push(move project) }
+    }
+    results.sort_by { a,b => timestamp(b.committedAt).cmp(timestamp(a.committedAt)) }
+    .Ok(move results)
+}
+
 priv fn projects_cli(args:Vec<str>) -> u8
     needs {std.sys.Fs,std.os.Libc,std.sys.Env,std.sys.Process,std.sys.Clock,std.sys.Stdio} {
     if args.len() == 4 && args[1] == "--start" { return start_job(args[2],args[3],false) }
     let json = args.len() == 3 && args[2] == "--json"
     if !(args.len() == 2 || json) || !args[1].starts_with("/") || args[1] == "/" { return 2 }
-    let pwd = std.sys.command("/bin/pwd")
-    pwd.cwd = args[1].clone()
-    std.sys.arg(mut pwd,"-P")
-    std.sys.timeout(mut pwd,1500000000)
-    let output = std.sys.Process.run(pwd) ?? return operation_error("Cannot resolve project directory.")
-    let dir = output.stdout.trim()
-    if output.status != (std.sys.Exit.Code {code:0}) || !dir.starts_with("/") || dir == "/" ||
-        output.stdout != "$dir\n" || clean(dir) != dir { return operation_error("Invalid project directory.") }
-    let entries = std.sys.Fs.list(dir) ?? return operation_error("Cannot read project directory.")
-    let results:Vec<LocalProject> = []
-    let deadline = std.sys.Clock.now()+10000000000
-    for entry in entries {
-        if entry.kind != .Dir || entry.name.starts_with(".") { continue }
-        if std.sys.Clock.now() >= deadline { return operation_error("Project scan timed out. Try a smaller directory.") }
-        if local_project("$dir/${entry.name}") is .Some(project) { results.push(move project) }
+    let dir = match physical_dir(args[1]) {
+        .Ok(path) => move path,
+        .Err(message) => return operation_error(message),
     }
-    results.sort_by { a,b => timestamp(b.committedAt).cmp(timestamp(a.committedAt)) }
+    let results = match discover_projects(dir) {
+        .Ok(rows) => move rows,
+        .Err(message) => return operation_error(message),
+    }
     if json {
         let data = std.json.encode(results)
         std.sys.Stdio.write_out("$data\n") ?? return 1

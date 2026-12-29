@@ -7,3 +7,4 @@
 *.o
 *.obj
 /bridge_blood
+__pycache__/

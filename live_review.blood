@@ -22,6 +22,10 @@ priv fn report_path(id:str) -> str needs {std.sys.Env} {
     "${follow_dir()}/$id.report"
 }
 
+priv fn verified_path(id:str) -> str needs {std.sys.Env} {
+    "${report_path(id)}.verified"
+}
+
 priv fn review_args(mut args:Vec<str>,f:Follow) -> bool needs {std.sys.Env,std.os.Libc} {
     let path = report_path(f.id)
     if !absent_state(path) { return false }
@@ -40,7 +44,7 @@ priv fn review_args(mut args:Vec<str>,f:Follow) -> bool needs {std.sys.Env,std.o
 
 priv fn report_body(f:Follow) -> str needs {std.sys.Env,std.sys.Fs,std.os.Libc} {
     if f.kind != .Review || !valid_follow(f) { return "" }
-    let path = if f.progress == .Verified { "${report_path(f.id)}.verified" } else { report_path(f.id) }
+    let path = if f.progress == .Verified { verified_path(f.id) } else { report_path(f.id) }
     if !private_file(path,262144) { return "" }
     let data = std.sys.Fs.read_regular_bounded_nofollow(path,262144) ?? return ""
     data.to_str() ?? ""
@@ -82,7 +86,7 @@ priv fn inspect_review(id:str,verify:bool) -> u8
     }
     if f.progress != .Returned || !operator_confirm("$summary\nConfirm only after independently checking the evidence for both areas. No merge or deployment.","verify") ||
         report_body(f) != body { return operation_error("Verification cancelled or report changed.") }
-    let snapshot = "${report_path(f.id)}.verified"
+    let snapshot = verified_path(f.id)
     std.os.save_atomic(snapshot,body) ?? return operation_error("Verification could not be saved.")
     if !private_file(snapshot,262144) || !progress_follow(mut f,.Verified,f.finished) { return operation_error("Verification could not be saved.") }
     std.sys.Stdio.write_out("Operator verified review $id.\n") ?? return 1

@@ -1,16 +1,11 @@
 """Isolated Git projects, live review lifecycle, paired proposals and SSH transport."""
-import fcntl
+from pty_harness import REDRAW, open_terminal, read_frame
 import json
 import os
 from pathlib import Path
-import pty
-import select
-import struct
 import subprocess
 import sys
 import tempfile
-import termios
-import time
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -86,20 +81,12 @@ class Fixture:
         return r.stdout
 
     def open(self,*args):
-        self.master,slave=pty.openpty()
-        fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack("HHHH",26,110,0,0))
+        self.master,slave=open_terminal(26, 110)
         self.proc=subprocess.Popen(["./probe",*args],cwd=self.home,env=self.env,stdin=slave,stdout=slave,stderr=slave)
         os.close(slave)
 
-    def frame(self,expected,key="",end=b"\x1b[J"):
-        if key: os.write(self.master,key.encode())
-        buf=b""
-        until=time.monotonic()+10
-        while end not in buf:
-            assert select.select([self.master],[],[],max(0,until-time.monotonic()))[0],(expected,buf)
-            buf+=os.read(self.master,65536)
-        assert expected in buf.decode(),(expected,buf)
-        return buf.decode()
+    def frame(self,expected,key="",end=REDRAW):
+        return read_frame(self.master, expected, key, end)
 
     def close(self,code=0):
         try: assert self.proc.wait(timeout=5)==code

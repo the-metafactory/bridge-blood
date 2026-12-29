@@ -99,3 +99,7 @@ test "saved searches reveal matching older turns" {
         assert restored.rows.len() == 1 && restored.show_finished
     }
 }
+
+priv fn demo_env() -> bool needs {std.sys.Env} {
+    (std.os.env("BRIDGE_DEMO") ?? "") == "1"
+}
