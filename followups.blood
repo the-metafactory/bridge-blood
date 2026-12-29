@@ -93,10 +93,8 @@ priv fn add_attention(mut result:FollowList,rows:Vec<Work>,now:i64) {
 }
 
 priv fn load_follows(mut warnings:Vec<str>) -> Option<Vec<Follow>> needs {std.sys.Env,std.sys.Fs,std.os.Libc} {
-    let dir = follow_dir()
-    if dir.is_empty() { return .None }
-    if absent_state(dir) { return .Some([]) }
-    if !private_dir("${settings_root()}/bridge-blood") || !private_dir(dir) { return .None }
+    let dir = readable_follow_dir() ?? return .None
+    if dir.is_empty() { return .Some([]) }
     let names = std.sys.Fs.list(dir) ?? return .None
     let records:Vec<Follow> = []
     for file in names {

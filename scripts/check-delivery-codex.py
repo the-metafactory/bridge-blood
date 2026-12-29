@@ -1,4 +1,7 @@
-"""Exercise Codex queue persistence with a temporary synthetic rollout, without starting a turn."""
+"""Exercise Codex queue persistence with a temporary synthetic rollout, optionally resuming against localhost."""
+from contextlib import contextmanager
+import http.server
+import threading
 import datetime
 import json
 import os
@@ -11,7 +14,7 @@ import time
 import uuid
 
 
-def seed(home: Path) -> tuple[str, str]:
+def seed(home: Path, provider="openai") -> tuple[str, str]:
     thread, turn = str(uuid.uuid4()), str(uuid.uuid4())
     now = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
     stamp = now.isoformat().replace("+00:00", "Z")
@@ -21,7 +24,7 @@ def seed(home: Path) -> tuple[str, str]:
     question = "Q1: Continue?"
     events = [
         ("session_meta", dict(id=thread, timestamp=stamp, cwd=str(home.parent),
-                              originator="codex_cli_rs", cli_version="0.180.0", source="cli", model_provider="openai")),
+                              originator="codex_cli_rs", cli_version="0.180.0", source="cli", model_provider=provider)),
         ("event_msg", dict(type="task_started", turn_id=turn, started_at=int(now.timestamp()))),
         ("event_msg", dict(type="user_message", message="Test question", images=[], local_images=[], text_elements=[])),
         ("event_msg", dict(type="agent_message", message=question, phase="final_answer")),
@@ -34,7 +37,63 @@ def seed(home: Path) -> tuple[str, str]:
     return thread, turn
 
 
-def exercise(home, thread, add):
+class Stub(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        n = int(self.headers.get("content-length", "0"))
+        self.rfile.read(n)
+        self.server.posts += 1
+        self.send_response(200)
+        self.send_header("Content-Type","text/event-stream")
+        self.end_headers()
+        msg = dict(id="msg_fixture", type="message", role="assistant", phase="final_answer",
+                   content=[dict(type="output_text", text="Acknowledged")])
+        events = [
+            dict(type="response.created", response=dict(id="resp_1")),
+            dict(type="response.output_item.done", item=msg),
+            dict(type="response.completed", response=dict(id="resp_1", status="completed", output=[msg])),
+        ]
+        for event in events:
+            self.wfile.write(("data: " + json.dumps(event) + "\n\n").encode())
+
+    def log_message(self, *args):
+        pass
+
+
+@contextmanager
+def local_responder(home):
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Stub) as server:
+        server.posts = 0
+        (home/"config.toml").write_text(f'''model_provider = "fixture"
+model = "gpt-5"
+[model_providers.fixture]
+name = "fixture"
+base_url = "http://127.0.0.1:{server.server_port}/v1"
+wire_api = "responses"
+request_max_retries = 0
+stream_max_retries = 0
+''')
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            yield server
+        finally:
+            server.shutdown()
+
+
+def resume_fixture(rpc, thread, queued):
+    expected = queued["data"][0]["clientUserMessageId"]
+    rpc(5, "thread/resume", threadId=thread, approvalPolicy="never", sandbox="read-only",
+        modelProvider="fixture", model="gpt-5")
+    for n in range(6, 56):
+        time.sleep(.1)
+        turns = rpc(n, "thread/turns/list", threadId=thread, limit=8, itemsView="full")["data"]
+        if len(turns) > 1 and turns[0]["status"] == "completed":
+            assert any(item["type"] == "userMessage" and item.get("clientId") == expected
+                       for item in turns[0]["items"])
+            return
+    raise AssertionError("Local fixture turn did not complete")
+
+
+def exercise(home, thread, add, *, consume=False):
     env = dict(HOME=str(home.parent), CODEX_HOME=str(home), PATH=os.environ["PATH"])
     with subprocess.Popen([shutil.which("codex"), "app-server", "--stdio"], cwd=home.parent,
                           env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0) as proc:
@@ -76,6 +135,9 @@ def exercise(home, thread, add):
                              input=[dict(type="text",text="Synthetic reply",text_elements=[])])
                 assert result["queuedSubmission"]["input"][0]["text"] == "Synthetic reply"
                 return result
+            if consume:
+                assert 'base_url = "http://127.0.0.1:' in (home/"config.toml").read_text()
+                resume_fixture(rpc, thread, queued)
             return queued
         finally:
             proc.stdin.close()

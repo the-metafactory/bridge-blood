@@ -19,6 +19,17 @@ priv fn follow_dir() -> str needs {std.sys.Env} {
     "$root/bridge-blood/followups"
 }
 
+priv fn readable_follow_dir() -> Option<str> needs {std.sys.Env,std.os.Libc} {
+    let dir = follow_dir()
+    if dir.is_empty() { return .None }
+    let parent = "${settings_root()}/bridge-blood"
+    if absent_state(parent) { return .Some("") }
+    if !private_dir(parent) { return .None }
+    if absent_state(dir) { return .Some("") }
+    if !private_dir(dir) { return .None }
+    .Some(move dir)
+}
+
 priv fn follow_name(f:Follow) -> str {
     if f.kind == .Reply { "reply-${f.owner}-${f.turn}.json" } else { "${f.id}.json" }
 }

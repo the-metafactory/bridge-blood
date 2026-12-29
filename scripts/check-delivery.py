@@ -114,7 +114,7 @@ for raw in sys.stdin:
 
 def prepare(root, real):
     home = root/".codex"
-    thread, turn = CODEX["seed"](home)
+    thread, turn = CODEX["seed"](home, "fixture" if real else "openai")
     stamp = json.loads(next(home.rglob("*.jsonl")).read_text().splitlines()[0])["timestamp"]
     epoch = int(datetime.datetime.fromisoformat(stamp.replace("Z","+00:00")).timestamp())
     for src in ROOT.glob("*.blood"):
@@ -213,6 +213,9 @@ def exercise(root, thread, turn, mode, real):
             return item
         if real:
             assert observe()["evidence"] == "checked" and observe()["status"] == "queued"
+            CODEX["exercise"](root/".codex", thread, False, consume=True)
+            assert observe()["status"] == "consumed · turn completed"
+            assert observe()["evidence"] == "recorded"
         elif not mode:
             setting.write_text("unrelated")
             assert observe()["evidence"] == "unknown"
@@ -251,6 +254,11 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="bridge-delivery-") as tmp:
         root = Path(tmp).resolve()
         thread, turn = prepare(root, real)
-        for mode in ([""] if real else ["","dropped","mismatch","paged-receipt"]):
-            exercise(root,thread,turn,mode,real)
+        if real:
+            with CODEX["local_responder"](root/".codex") as responder:
+                exercise(root,thread,turn,"",True)
+                assert responder.posts == 1
+        else:
+            for mode in ["","dropped","mismatch","paged-receipt"]:
+                exercise(root,thread,turn,mode,False)
         print("PASS · approved queue, verified readback and replay guard")

@@ -73,7 +73,6 @@ pub struct Workspace {
     pub job: JobProposal = JobProposal {},
     pub remote_server: str = "",
     pub review_alert: str = "",
-    pub following: bool = false,
     pub history: str = "",
     pub history_limit: u64 = 0,
     pub control: Control = Control {},

@@ -422,7 +422,7 @@ priv fn screen(w: Workspace, columns: u64, height: u64, color: bool) -> str {
     if !terminal_fits(columns,height) { return fit_cell("Bridge · enlarge terminal", if columns > 0 { columns - 1 } else { 0 }) }
     let width = columns - 1
     if w.page == "job" { return job_screen(w.job,width,height) }
-    if w.page == "history" { return history_screen(w,width,height,color) }
+    if history_page(w.page) { return history_screen(w,width,height,color) }
     if w.page == "control" { return control_screen(w.control,width,height,color) }
     if w.page == "compose" { return compose_screen(w,width,height,color) }
     if w.page == "clients" { return client_screen(w, width, height, color) }

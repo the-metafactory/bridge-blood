@@ -14,7 +14,7 @@ priv fn terminal_keys(mut w: Workspace, input: str) -> str needs {std.sys.Fs, st
         return "draw"
     }
     if w.page == "job" { return job_key(mut w,input) }
-    if w.page == "history" || ((input == "u" || input == "h") && w.page == "list" && !w.demo) {
+    if history_page(w.page) || ((input == "u" || input == "h") && w.page == "list" && !w.demo) {
         return history_keys(mut w,input)
     }
     if w.page == "control" {
@@ -117,21 +117,21 @@ priv fn interact(mut w: Workspace, pair: Pair, listener: i32) needs {
         let size = std.sys.Tty.winsize(stdin)?
         let remote = !w.remote_server.is_empty()
         let height = size.rows.to_u64()
+        let columns = size.cols.to_u64()
         if remote && height > 0 { height -= 1 }
-        let dims = size.cols.to_u64() * 65536 + height
+        let dims = columns * 65536 + height
         if pending || dims != previous {
-            if w.page == "history" {
-                w.history_limit = history_limit(w.history,size.cols.to_u64(),height)
+            if history_page(w.page) {
+                w.history_limit = history_limit(w.history,columns,height)
                 w.offset = std.num.min(w.offset,w.history_limit)
             }
-            let columns = size.cols.to_u64()
             let heading = if remote && columns > 0 { "${fit_cell("REMOTE · ${w.remote_server}",columns-1)}\x1b[K\r\n" } else { "" }
-            let frame = screen(w, size.cols.to_u64(), height, color).replace("\n", "\x1b[K\r\n")
+            let frame = screen(w, columns, height, color).replace("\n", "\x1b[K\r\n")
             std.sys.Stdio.write_out("\x1b[H${heading}${frame}\x1b[K\x1b[J")?
             w.job.shown = w.page == "job" && terminal_fits(columns,height) && job_lines(w.job,columns-1).len() <= height
-            w.control.presented = w.page == "control" && control_fits(w.control,size.cols.to_u64(),height)
-            w.nav_presented = w.page == "clients" && terminal_fits(size.cols.to_u64(),height)
-            w.composer.presented = w.page == "compose" && composer_fits(w,size.cols.to_u64(),height)
+            w.control.presented = w.page == "control" && control_fits(w.control,columns,height)
+            w.nav_presented = w.page == "clients" && terminal_fits(columns,height)
+            w.composer.presented = w.page == "compose" && composer_fits(w,columns,height)
             previous = dims
             pending = false
         }

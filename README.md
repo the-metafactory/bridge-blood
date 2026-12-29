@@ -161,7 +161,7 @@ On a verified question, press **Enter** for details, then **a**. Try this on the
 
 Direct delivery requires a trusted local Rex binding to the foreground Codex process, `~/.local/bin/codex` with app-server queue support (tested with 0.180.0), and the default `~/.codex` home. Bridge checks the latest completed turn, its closing questions and an empty queue again on approval. Codex cannot atomically bind an add to the last observed turn. Avoid concurrent changes. Use manual delivery for Claude and unsupported installations. For remote workers, [open Bridge on the execution host](docs/live-work.md#work-on-another-host).
 
-Run `python3 scripts/check-delivery.py` for isolated interface tests. Add `--real-codex` to check persistence with the installed CLI and a temporary synthetic thread.
+Run `python3 scripts/check-delivery.py` for isolated interface tests. Add `--real-codex` to check queue persistence and consumption with the installed CLI, a temporary synthetic thread and a localhost model stub.
 
 After manual confirmation, a fully answered turn shows **Replied** in the list. A partial reply leaves the row open. In details, the source’s status remains visible alongside your delivery report. A fresh report from the same worker can show that work resumed or that a later turn appeared. Neither proves what the agent received. **Ctrl-C** exits even during editing and clears unsaved text.
 
