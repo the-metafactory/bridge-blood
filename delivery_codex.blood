@@ -1,0 +1,125 @@
+namespace bridge_blood
+
+// One private app-server per check. No inherited credentials, shell, terminal
+// writes, model calls, or message bodies in command arguments.
+priv fn codex_server() -> Option<std.sys.IoChild> needs {std.sys.Process,std.sys.Env} {
+    let home = std.os.env("HOME") ?? ""
+    let root = "$home/.codex"
+    if !home.starts_with("/") || (std.os.env("CODEX_HOME") ?? root.clone()) != root { return .None }
+    let cmd = std.sys.command("$home/.local/bin/codex")
+    cmd.cwd = home.clone()
+    cmd.env = .Some(["HOME=$home","CODEX_HOME=$root","PATH=$home/.local/bin:/usr/bin:/bin"])
+    std.sys.arg(mut cmd,"app-server")
+    std.sys.arg(mut cmd,"--stdio")
+    std.sys.timeout(mut cmd,10000000000)
+    let child = std.sys.spawn_io(cmd,std.sys.SpawnOptions {stdin:.Pipe,stdout:.Capture,stderr:.Null,
+        own_group:true,reset_sigpipe:true}) ?? return .None
+    .Some(move child)
+}
+
+priv fn queue_rpc(mut child: std.sys.IoChild, id: u64, method: str, params: str) -> str needs {std.sys.Clock} {
+    let line = "{\"id\":$id,\"method\":\"$method\",\"params\":$params}\n"
+    child.write_all(std.bytes.of_str(line)) ?? return ""
+    let deadline = std.sys.Clock.now()+3000000000
+    let bytes = std.bytes.Bytes.new()
+    loop {
+        let now = std.sys.Clock.now()
+        if now >= deadline || bytes.len() > 4194304 { return "" }
+        let n = child.read_stdout_within(mut bytes,deadline-now) ?? 0
+        if n == 0 { return "" }
+        if bytes.view_of()[bytes.len()-1] != 10 { continue }
+        let body = bytes.to_str() ?? return ""
+        for response in body.lines() {
+            let obj = std.json.Cursor.new(response)
+            if (obj.u64_or("id",0) ?? 0) == id {
+                if !valid_document(response) || (obj.opt_field("error") ?? return "").is_some() { return "" }
+                let _ = obj.field("result") ?? return ""
+                return response.clone()
+            }
+        }
+    }
+}
+
+priv fn latest_turn(reply: str, c: Composer) -> str {
+    let result = std.json.Cursor.new(reply).field("result") ?? return ""
+    let rows = result.field("data") ?? return ""
+    let .Some(turn) = rows.next_elem() ?? return "" else { return "" }
+    let id = jtext(turn,"id")
+    if !full_id(id,"") || (rows.next_elem() ?? return "").is_some() || jtext(turn,"status") != "completed" ||
+        jtext(turn,"itemsView") != "full" || !json_null(turn,"error") { return "" }
+    let completed = turn.u64_or("completedAt",0) ?? 0
+    let reported = timestamp(c.target.updated_at)
+    if completed == 0 || completed > 99999999999 { return "" }
+    let delta = reported - completed.to_i64()*1000
+    if delta < -10000 || delta > 10000 { return "" }
+    let items = turn.field("items") ?? return ""
+    let answer = ""
+    loop {
+        let .Some(item) = items.next_elem() ?? return "" else { break }
+        answer = if jtext(item,"type") == "agentMessage" && jtext(item,"phase") == "final_answer" {
+            jtext(item,"text")
+        } else { "" }
+    }
+    if answer.is_empty() || closing_questions(recent_text("$answer\n›")) != c.questions { return "" }
+    id
+}
+
+priv fn queue_target(mut child: std.sys.IoChild, c: Composer, thread: str) -> str needs {std.sys.Clock} {
+    let init = r#"{"clientInfo":{"name":"bridge","version":"1"},"capabilities":{"experimentalApi":true}}"#
+    if queue_rpc(mut child,1,"initialize",init).is_empty() { return "" }
+    child.write_all(std.bytes.of_str("{\"method\":\"initialized\",\"params\":{}}\n")) ?? return ""
+    let read = queue_rpc(mut child,2,"thread/read","{\"threadId\":\"$thread\",\"includeTurns\":false}")
+    let result = std.json.Cursor.new(read).field("result") ?? return ""
+    let meta = result.field("thread") ?? return ""
+    let status = meta.field("status") ?? return ""
+    let kind = jtext(status,"type")
+    if jtext(meta,"id") != thread || jtext(meta,"source") != "cli" || (kind != "notLoaded" && kind != "idle") { return "" }
+    queue_ready(mut child,c,thread,3)
+}
+
+priv fn queue_ready(mut child: std.sys.IoChild, c: Composer, thread: str, id: u64) -> str needs {std.sys.Clock} {
+    let turns = queue_rpc(mut child,id,"thread/turns/list","{\"threadId\":\"$thread\",\"limit\":1,\"itemsView\":\"full\"}")
+    let turn = latest_turn(turns,c)
+    if turn.is_empty() { return "" }
+    let list = queue_rpc(mut child,id+1,"thread/queue/list","{\"threadId\":\"$thread\"}")
+    let page = std.json.Cursor.new(list).field("result") ?? return ""
+    let rows = page.field("data") ?? return ""
+    if !json_null(page,"nextCursor") || (rows.next_elem() ?? return "").is_some() { return "" }
+    turn
+}
+
+priv fn queue_receipt(row: std.json.Cursor, request: str, message: str) -> str {
+    let id = jtext(row,"id")
+    if !full_id(id,"") || jtext(row,"clientUserMessageId") != request { return "" }
+    let items = row.field("input") ?? return ""
+    let .Some(item) = items.next_elem() ?? return "" else { return "" }
+    let elements = item.field("text_elements") ?? return ""
+    if jtext(item,"type") != "text" || jtext(item,"text") != message ||
+        (elements.next_elem() ?? return "").is_some() || (items.next_elem() ?? return "").is_some() { return "" }
+    id
+}
+
+// After the add begins, even a timeout may have written to the thread. Never retry.
+priv fn queue_once(mut child: std.sys.IoChild, d: DirectApproval, request: str) -> QueueResult needs {std.sys.Clock} {
+    let body = std.json.encode(d.message)
+    let input = "[{\"type\":\"text\",\"text\":$body,\"text_elements\":[]}]"
+    let params = "{\"threadId\":\"${d.thread}\",\"clientUserMessageId\":\"$request\",\"input\":$input}"
+    let added = queue_rpc(mut child,5,"thread/queue/add",params)
+    let result = std.json.Cursor.new(added).field("result") ?? return .Uncertain
+    let entry = result.field("queuedSubmission") ?? return .Uncertain
+    let id = queue_receipt(entry,request,d.message)
+    if id.is_empty() { return .Uncertain }
+    let list = queue_rpc(mut child,6,"thread/queue/list","{\"threadId\":\"${d.thread}\"}")
+    let page = std.json.Cursor.new(list).field("result") ?? return .Uncertain
+    let rows = page.field("data") ?? return .Uncertain
+    let .Some(row) = rows.next_elem() ?? return .Uncertain else { return .Uncertain }
+    if !json_null(page,"nextCursor") || (rows.next_elem() ?? return .Uncertain).is_some() ||
+        queue_receipt(row,request,d.message) != id { return .Uncertain }
+    .Queued
+}
+
+priv fn close_codex(move child: std.sys.IoChild) needs {std.sys.Process} {
+    child.close_stdin()
+    let _ = child.wait_within(300000000) ?? .None
+    child.abort()
+}

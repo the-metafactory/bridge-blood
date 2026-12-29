@@ -86,6 +86,12 @@ priv fn delivery_status(w: Workspace, row: Work) -> str {
         if watch.key != row.key { continue }
         for o in row.observations {
             if !same_worker(o,watch.target) { continue }
+            if watch.direct {
+                if watch.uncertain { return "Queue uncertain · check thread first" }
+                if watch.newer_turn { return "Reply queued · later turn observed" }
+                if watch.resumed { return "Reply queued · activity observed" }
+                return "Reply queued · reading unconfirmed"
+            }
             let report = if w.demo { "Simulated reply" } else { "You reported delivery" }
             if watch.partial { report.push(" · partial reply, question left open") }
             if watch.resumed { report.push(" · activity resumed") }
@@ -187,7 +193,7 @@ priv fn inspect_screen(w: Workspace, width: u64, height: u64, color: bool) -> st
     else if width >= 45 { help.push("o open Rex p pin e evidence b back j/k scroll") }
     else { help.push("o open Rex  p pin  e evidence"); help.push("b back  j/k scroll") }
     if !evidence && w.selected < w.rows.len() && (!w.composer.key.is_empty() ||
-        ((w.rows[w.selected].item.pending_questions || (w.demo && w.rows[w.selected].item.id == "release")) && !handled(w,w.rows[w.selected]))) {
+        ((w.rows[w.selected].item.pending_questions || (w.demo && w.rows[w.selected].item.id == "release")) && !handled(w,w.rows[w.selected]) && !direct_pending(w,w.rows[w.selected]))) {
         help.push(if w.composer.key.is_empty() { "a answer questions" } else { "a resume saved reply" })
     }
     if !evidence && !w.demo && w.selected < w.rows.len() {

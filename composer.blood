@@ -16,6 +16,7 @@ pub struct Composer {
     pub approved: bool = false,
     pub presented: bool = false,
     pub deferred: Vec<bool> = [],
+    pub delivery: DirectApproval = DirectApproval {},
     pub from_list: bool = false,
 }
 
@@ -108,7 +109,7 @@ priv fn compose_key(mut w: Workspace, k: str) -> bool needs {std.sys.Clock, std.
             let empty = w.composer.answers.filter { a => !a.trim().is_empty() }.is_empty()
             exit_composer(mut w,empty)
         }
-        else if stage == "confirm" { compose_stage(mut w,"review") }
+        else if stage == "confirm" || stage == "direct" { w.composer.delivery = DirectApproval {}; compose_stage(mut w,"review") }
         else {
             cancel_draft(mut w)
             w.composer.approved = false
@@ -150,6 +151,16 @@ priv fn compose_key(mut w: Workspace, k: str) -> bool needs {std.sys.Clock, std.
         exit_composer(mut w,true)
     } else if stage == "review" {
         if k == "e" { begin_answers(mut w) }
+        if k == "s" && !w.demo && w.composer.target.foreground_name == "codex" {
+            w.composer.approved = false
+            compose_stage(mut w,"review")
+            let .Some(proposal) = prepare_delivery(w) else {
+                w.notice = "Cannot verify empty queue and turn · unsent"
+                return true
+            }
+            w.composer.delivery = move proposal
+            compose_stage(mut w,"direct")
+        }
         if k == "o" && !w.demo {
             w.composer.approved = false
             let failure = recheck_questions(w)
@@ -173,6 +184,12 @@ priv fn compose_key(mut w: Workspace, k: str) -> bool needs {std.sys.Clock, std.
             }
             compose_stage(mut w,"confirm")
         }
+    } else if stage == "direct" && k == "y" {
+        let outcome = submit_delivery(w)
+        compose_stage(mut w,"review")
+        w.composer.delivery = DirectApproval {}
+        if outcome == .Blocked { w.notice = "Turn or queue changed or expired · unsent" }
+        else { watch_delivery(mut w,outcome == .Uncertain) }
     } else if stage == "confirm" && k == "y" && w.composer.approved {
         let notice = confirm_delivery(mut w)
         w.notice = move notice
@@ -184,6 +201,7 @@ priv fn compose_screen(w: Workspace, width: u64, height: u64, color: bool) -> st
     let c = w.composer
     let demo = w.demo
     let stage = c.stage
+    if stage == "direct" { return direct_screen(c,width,height) }
     let heading = if demo { "DEMO · " } else { "LIVE · " }
     let lines: Vec<str> = []
     let help: Vec<str> = []
@@ -216,15 +234,13 @@ priv fn compose_screen(w: Workspace, width: u64, height: u64, color: bool) -> st
                 else { "Did you deliver this exact message to this agent?" },width)
             help.push(if demo { "y simulate · b back · j/k scroll" } else { "y I delivered · b back · j/k scroll" })
         } else {
-            detail_wrap(mut lines,if demo { "Simulation only" } else { "Copy manually. Bridge sends nothing." },width)
+            detail_wrap(mut lines,if demo { "Simulation only" } else { "Copy manually in Rex." },width)
             help.push(if demo { "d simulate approval" } else if c.approved { "d I delivered · o open Rex" } else { "o open Rex for manual delivery" })
+            if !demo && target.foreground_name == "codex" { help.push("s check local Codex queue") }
             help.push("e edit · b back · j/k scroll")
         }
         lines.push("")
-        for i in 0..c.answers.len() {
-            let label = answer_label(c.questions[i],i)
-            detail_wrap(mut lines,"$label: ${c.answers[i]}",width)
-        }
+        for line in reviewed_message(c).lines() { detail_wrap(mut lines,line,width) }
     } else if stage == "discard" {
         heading.push("DISCARD REPLY?")
         help.push("y discard · b back")

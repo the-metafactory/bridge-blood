@@ -22,6 +22,10 @@ priv fn terminal_keys(mut w: Workspace, input: str) -> str needs {std.sys.Fs, st
         if !reason.is_empty() { w.notice = move reason }
         return "draw"
     }
+    if w.page == "compose" && w.composer.stage == "direct" &&
+        input != "y" && input != "b" && input != "\x1b" && input != "\x03" && input != "\x04" {
+        return "draw"
+    }
     let i: u64 = 0
     while i < input.len() {
         let start = i
@@ -115,7 +119,7 @@ priv fn interact(mut w: Workspace, pair: Pair, listener: i32) needs {
             std.sys.Stdio.write_out("\x1b[H${frame}\x1b[K\x1b[J")?
             w.control.presented = w.page == "control" && control_fits(w.control,size.cols.to_u64(),size.rows.to_u64())
             w.nav_presented = w.page == "clients" && size.cols >= 36 && size.rows >= 10
-            w.composer.presented = w.page == "compose" && size.cols >= 36 && size.rows >= 10
+            w.composer.presented = w.page == "compose" && composer_fits(w,size.cols.to_u64(),size.rows.to_u64())
             previous = dims
             pending = false
         }

@@ -5,6 +5,8 @@ pub struct ReplyWatch {
     pub target: Obs,
     pub resumed: bool = false,
     pub newer_turn: bool = false,
+    pub direct: bool = false,
+    pub uncertain: bool = false,
     pub partial: bool = false,
 }
 
@@ -236,7 +238,7 @@ priv fn demo_questions() -> Vec<str> {
 
 priv fn handled(w: Workspace, row: Work) -> bool {
     for watch in w.watches {
-        if watch.key != row.key || watch.partial { continue }
+        if watch.key != row.key || watch.partial || watch.direct { continue }
         for o in row.observations {
             if same_worker(o,watch.target) && o.updated_at == watch.target.updated_at { return true }
         }
@@ -248,6 +250,7 @@ pub fn open_questions(mut w: Workspace) -> str {
     if !w.composer.key.is_empty() { return "Finish or discard your saved reply first" }
     let .Some(target) = reply_target(w) else { return "Select a verified question · check pin" }
     let key = highlighted(w)
+    if direct_pending(w,w.rows[w.selected]) { return "Queue attempted · check thread first" }
     if handled(w,w.rows[w.selected]) { return "Already recorded · refresh with r" }
     if !w.demo && w.recent_key != key { return "Enter to inspect this turn first" }
     let questions = if w.demo { demo_questions() } else { closing_questions(w.recent) }
@@ -280,7 +283,7 @@ priv fn next_attention(w: Workspace) -> u64 {
             let idx = (w.selected+step) % w.rows.len()
             let row = w.rows[idx]
             let o = row.item
-            if o.cached || turn_finished(o) || handled(w,row) { continue }
+            if o.cached || turn_finished(o) || handled(w,row) || direct_pending(w,row) { continue }
             if kind == "review" && o.pane.block.is_empty() && o.source == "rex" { continue }
             if o.state == kind || (kind == "notice" && is_notice(o)) { return idx }
         }
