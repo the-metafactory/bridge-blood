@@ -1,0 +1,55 @@
+namespace bridge_blood
+
+// SSH transports the operator's terminal. No worker command, input text or
+// repository path is constructed as a shell command on the originating host.
+priv fn remote_workspace(alias:str,server:str) -> u8 needs {std.sys.Process,std.sys.Stdio} {
+    if !valid_rex_label(alias) || !full_id(server,"") || !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(1) {
+        return operation_error("Use a terminal, an SSH host alias and the expected Rex host UUID.")
+    }
+    let cmd = std.sys.command("/usr/bin/ssh")
+    let entry = r#"exec /usr/bin/env -u BRIDGE_INSTANCE -u BRIDGE_EXPECT_PAIR -u REX_SERVER -u BRIDGE_LAPTOP_REX PATH="$HOME/.local/bin:/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin" "$HOME/.local/bin/bridge_blood" remote-start"#
+    for arg in ["-t","-x","-a","-oBatchMode=yes","-oStrictHostKeyChecking=yes","-oClearAllForwardings=yes",
+        "-oConnectTimeout=8","--",alias.clone(),"$entry $server"] { std.sys.arg(mut cmd,arg) }
+    let child = std.sys.spawn_io(cmd,std.sys.SpawnOptions {stdin:.Inherit,stdout:.Inherit,stderr:.Inherit,
+        own_group:false,reset_sigpipe:true}) ?? return operation_error("SSH unavailable.")
+    let status = child.wait() ?? return operation_error("Remote connection lost. Check remote history before retrying.")
+    if status == (std.sys.Exit.Code {code:0}) { 0 } else { operation_error("Remote workspace unavailable or disconnected. No automatic retry.") }
+}
+
+priv fn matches_server(server:str) -> bool needs {std.sys.Process,std.sys.Clock} {
+    if !full_id(server,"") { return false }
+    let body = rex_request(["whoami","--json"],std.sys.Clock.now())
+    valid_document(body) && jtext(std.json.Cursor.new(body),"host_id") == server
+}
+
+priv fn confirms_action(w:Workspace,input:str) -> bool {
+    match w.page {
+        "control" => w.control.result.is_empty() && (input == "\r" || input == "\n"),
+        "compose" => w.composer.stage == "direct" && input.contains("y"),
+        "job" => input == "y",
+        _ => false,
+    }
+}
+
+priv fn refuse_remote(mut w:Workspace) {
+    let reason = "Rex identity check failed · nothing sent"
+    if w.page == "control" {
+        w.control.result = reason.clone()
+        w.control.config = ""
+    } else if w.page == "compose" {
+        w.composer.delivery = DirectApproval {}
+        compose_stage(mut w,"review")
+    } else {
+        w.job = JobProposal {}
+        w.page = "list"
+    }
+    w.notice = reason
+}
+
+test "remote refusal retains the draft and clears direct approval" {
+    let w = Workspace { page:"compose",composer:Composer {stage:"direct",answers:["draft"],delivery:DirectApproval {thread:"example"}} }
+    assert confirms_action(w,"jy") && confirms_action(w,"y")
+    refuse_remote(mut w)
+    assert w.composer.answers[0] == "draft" && w.composer.stage == "review"
+    assert w.composer.delivery.thread.is_empty() && w.notice.contains("nothing sent")
+}

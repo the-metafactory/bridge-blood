@@ -68,7 +68,7 @@ priv fn latest_turn(reply: str, c: Composer) -> str {
     id
 }
 
-priv fn queue_target(mut child: CodexSession, c: Composer, thread: str) -> str needs {std.sys.Clock} {
+priv fn thread_state(mut child: CodexSession, thread: str) -> str needs {std.sys.Clock} {
     let init = r#"{"clientInfo":{"name":"bridge","version":"1"},"capabilities":{"experimentalApi":true}}"#
     if queue_rpc(mut child,"initialize",init).is_empty() { return "" }
     child.process.write_all(std.bytes.of_str("{\"method\":\"initialized\",\"params\":{}}\n")) ?? return ""
@@ -77,7 +77,13 @@ priv fn queue_target(mut child: CodexSession, c: Composer, thread: str) -> str n
     let meta = result.field("thread") ?? return ""
     let status = meta.field("status") ?? return ""
     let kind = jtext(status,"type")
-    if jtext(meta,"id") != thread || jtext(meta,"source") != "cli" || (kind != "notLoaded" && kind != "idle") { return "" }
+    if jtext(meta,"id") != thread || jtext(meta,"source") != "cli" { return "" }
+    kind
+}
+
+priv fn queue_target(mut child: CodexSession, c: Composer, thread: str) -> str needs {std.sys.Clock} {
+    let kind = thread_state(mut child,thread)
+    if kind != "notLoaded" && kind != "idle" { return "" }
     queue_ready(mut child,c,thread)
 }
 

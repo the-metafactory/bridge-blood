@@ -8,7 +8,7 @@ pub struct DirectApproval {
 }
 
 @derive(Copy, Eq)
-priv enum QueueResult { Blocked, Uncertain, Queued }
+priv enum QueueResult { Duplicate, Blocked, Uncertain, Queued }
 
 priv fn reviewed_message(c: Composer) -> str {
     let lines: Vec<str> = []
@@ -93,7 +93,7 @@ priv fn resume_thread(body: str, pid: u64) -> str {
 priv fn bound_thread(w: Workspace) -> str needs {std.sys.Clock,std.sys.Process,std.sys.Env} {
     let c = w.composer
     let o = c.target
-    if w.demo || (std.os.env("BRIDGE_DEMO") ?? "") == "1" || o.foreground_name != "codex" ||
+    if w.demo || demo_env() || o.foreground_name != "codex" ||
         c.answers.is_empty() || c.questions.len() != c.answers.len() || c.deferred.len() != c.answers.len() ||
         !c.deferred.contains(false) || !fresh_composer(w) || direct_pending(w,w.rows[w.selected]) { return "" }
     for a in c.answers { if a.is_empty() || clean(a) != a { return "" } }
@@ -112,19 +112,23 @@ priv fn prepare_delivery(w: Workspace) -> Option<DirectApproval> needs {std.sys.
     .Some(DirectApproval {thread,turn,message:reviewed_message(w.composer),expires:std.sys.Clock.now()+60000000000})
 }
 
-priv fn submit_delivery(w: Workspace) -> QueueResult needs {std.sys.Clock,std.sys.Process,std.sys.Env} {
+priv fn submit_delivery(w: Workspace) -> QueueResult needs {std.sys.Clock,std.sys.Process,std.sys.Env,std.sys.Fs,std.os.Libc} {
     let c = w.composer
     let d = c.delivery
     if !c.presented || c.stage != "direct" || d.thread.is_empty() || d.turn.is_empty() ||
         std.sys.Clock.now() >= d.expires || bound_thread(w) != d.thread || reviewed_message(c) != d.message { return .Blocked }
-    let request = std.text.lower(run_capture("/usr/bin/uuidgen",[],1000000000).trim())
+    let request = follow_id()
     if !full_id(request,"") { return .Blocked }
     let child = codex_server() ?? return .Blocked
     let outcome = QueueResult.Blocked
     // The queue API has no compare-and-add. Check again after the slower Rex lookup.
     if queue_target(mut child,c,d.thread) == d.turn && bound_thread(w) == d.thread &&
         queue_ready(mut child,c,d.thread) == d.turn && std.sys.Clock.now() < d.expires {
-        outcome = queue_once(mut child,d,request)
+        let watch = Follow { id:request.clone(),kind:.Reply,at:now_ms(),owner:d.thread.clone(),turn:d.turn.clone() }
+        if store_follow(watch,.None) {
+            outcome = queue_once(mut child,d,request)
+            if outcome == .Queued { let _ = progress_follow(mut watch,.Queued,0) }
+        } else { outcome = .Duplicate }
     }
     close_codex(move child)
     outcome

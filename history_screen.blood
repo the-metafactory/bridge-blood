@@ -1,13 +1,21 @@
 namespace bridge_blood
 
+priv fn history_page(page:str) -> bool {
+    page == "history" || page == "followups"
+}
+
 priv fn history_keys(mut w:Workspace,input:str) -> str
     needs {std.sys.Fs,std.sys.Env,std.os.Libc,std.sys.Clock,std.sys.Process} {
     if input == "q" || input == "\x03" || input == "\x04" { return "quit" }
     if w.demo { return "draw" }
-    if input == "h" || input == "r" {
-        w.page = "history"
+    if input == "h" || input == "u" || input == "r" {
+        if input == "u" { w.page = "followups" }
+        if input == "h" { w.page = "history" }
         w.offset = 0
-        w.history = history_text(history_query(""))
+        if w.page == "followups" {
+            if input == "r" { refresh(mut w,read_pair()) }
+            w.history = follow_text(follow_list(w.all,"",w.data))
+        } else { w.history = history_text(history_query("")) }
     } else if input == "b" || input == "\x1b" {
         w.page = "list"
         w.offset = 0
@@ -38,12 +46,13 @@ priv fn history_limit(text:str,cols:u64,height:u64) -> u64 {
 
 priv fn history_screen(w:Workspace,width:u64,height:u64,color:bool) -> str {
     let lines = history_lines(w.history,width)
-    let out:Vec<str> = [decorate("BRIDGE / ACTION HISTORY",115,color)]
+    let title = if w.page == "followups" { "BRIDGE / FOLLOW-UPS" } else { "BRIDGE / ACTION HISTORY" }
+    let out:Vec<str> = [decorate(title,115,color)]
     for i in 0..height-2 {
         let at = i+w.offset
         out.push(if at < lines.len() { lines[at].clone() } else { "" })
     }
-    out.push(decorate("↑↓ scroll  r recheck  b back",115,color))
+    out.push(decorate("r recheck  u follow-ups  b back",115,color))
     std.text.join(out,"\n")
 }
 

@@ -1,19 +1,14 @@
 """End-to-end operator approval against isolated fixtures. No live Rex, agent, or model."""
 import datetime
-import fcntl
+from pty_harness import REDRAW, open_terminal, read_frame
 import json
 import os
 from pathlib import Path
-import pty
 import runpy
-import select
 import shutil
-import struct
 import subprocess
 import sys
 import tempfile
-import termios
-import time
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -78,6 +73,14 @@ for raw in sys.stdin:
     elif method == "thread/read":
         result = dict(thread=dict(id=thread,source="cli",status=dict(type="notLoaded")))
     elif method == "thread/turns/list":
+        if p["limit"] == 8:
+            sent = json.loads(Path("attempts").read_text().splitlines()[0])
+            client = sent["clientUserMessageId"] if mode != "unrelated" else host
+            item = dict(type="userMessage",clientId=client)
+            status = "inProgress" if mode == "active-reply" else "completed"
+            result = dict(data=[dict(id=host,status=status,items=[item])])
+            print(json.dumps(dict(id=req["id"],result=result)),flush=True)
+            continue
         turn_reads += 1
         assert p["limit"] == 1 and p["itemsView"] == "full"
         result = dict(data=[dict(id=host if mode=="turn" or (mode=="race" and turn_reads==2) else turn,
@@ -106,7 +109,7 @@ for raw in sys.stdin:
 
 def prepare(root, real):
     home = root/".codex"
-    thread, turn = CODEX["seed"](home)
+    thread, turn = CODEX["seed"](home, "fixture" if real else "openai")
     stamp = json.loads(next(home.rglob("*.jsonl")).read_text().splitlines()[0])["timestamp"]
     epoch = int(datetime.datetime.fromisoformat(stamp.replace("Z","+00:00")).timestamp())
     for src in ROOT.glob("*.blood"):
@@ -130,36 +133,71 @@ def prepare(root, real):
     return thread, turn
 
 
+def check_consumption(root, env, thread, request, real):
+    setting = root/"mode"
+
+    def observe():
+        out = subprocess.check_output([root/"bridge_blood","followups","--id",request,"--json"],
+                                      cwd=root,env=env,text=True,timeout=15)
+        assert "fixture-answer" not in out
+        item, = json.loads(out)["items"]
+        assert item["target"]==thread and item["id"]==request
+        return item
+    if real:
+        assert observe()["evidence"] == "checked" and observe()["status"] == "queued"
+        CODEX["exercise"](root/".codex", thread, False, consume=True)
+        assert observe()["status"] == "consumed · turn completed"
+        assert observe()["evidence"] == "recorded"
+    else:
+        setting.write_text("unrelated")
+        assert observe()["evidence"] == "unknown"
+        setting.write_text("active-reply")
+        assert observe()["status"] == "consumed · work resumed"
+        setting.write_text("completed-reply")
+        assert observe()["status"] == "consumed · turn completed"
+        assert observe()["evidence"] == "recorded"
+
+
 def exercise(root, thread, turn, mode, real):
     env = dict(PATH=str(root), HOME=str(root), CODEX_HOME=str(root/".codex"),
-               XDG_STATE_HOME=str(root), NO_COLOR="1", SECRET="private", BRIDGE_DEMO="0")
+               XDG_STATE_HOME=str(root/("state-"+mode)), NO_COLOR="1", SECRET="private", BRIDGE_DEMO="0")
     setting = root/"mode"
     setting.write_text("")
     attempts = root/"attempts"
     attempts.write_text("")
-    master, slave = pty.openpty()
-    fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack("HHHH",28,80,0,0))
-    proc = subprocess.Popen([root/"bridge_blood","start"],env=env,cwd=root,stdin=slave,stdout=slave,stderr=slave)
+    master, slave = open_terminal(28, 80)
+    launch = ["remote-start","11111111-1111-4111-8111-111111111111"] if mode=="mismatch" else ["start"]
+    proc = subprocess.Popen([root/"bridge_blood",*launch],env=env,cwd=root,stdin=slave,stdout=slave,stderr=slave)
 
-    def frame(key="", expected=""):
-        if key:
-            os.write(master,key.encode())
-        buf = b""
-        deadline = time.monotonic()+15
-        while b"\x1b[J" not in buf:
-            assert select.select([master],[],[],max(0,deadline-time.monotonic()))[0], (key,proc.poll(),buf)
-            buf += os.read(master,65536)
-        result = buf.decode()
-        assert expected in result, (expected,result)
-        return result
+    def frame(key="", expected="", end=REDRAW):
+        return read_frame(master, expected, key, end)
 
-    answer = 'Hold "fixture-answer" \\ test 語'
-    reviewed = "Q1: "+answer
-    try:
-        frame("", "Synthetic")
+    def open_answer():
         frame("\r","Q1: Continue?")
         frame("a","ANSWER QUESTIONS")
         frame("\r","ANSWER 1/1")
+
+    answer = 'Hold "fixture-answer" \\ test 語'
+    reviewed = "Q1: "+answer
+
+    def check_restart_guard():
+        nonlocal proc
+        # New Bridge process and an empty queue cannot authorize a second send.
+        setting.write_text("")
+        frame("\x03",end=b"\x1b[?1049l")
+        assert proc.wait(timeout=3) == 0
+        proc = subprocess.Popen([root/"bridge_blood","start"],env=env,cwd=root,stdin=slave,stdout=slave,stderr=slave)
+        frame("", "Synthetic")
+        open_answer()
+        frame(answer+"\r","UNSENT REPLY")
+        frame("s","QUEUE IN LOCAL CODEX?")
+        frame("y","Already attempted")
+        assert len(attempts.read_text().splitlines())==1
+
+    try:
+        first = frame("", "Synthetic")
+        if mode=="mismatch": assert "REMOTE" in first
+        open_answer()
         frame(answer+"\rsy","UNSENT REPLY")
         approval = frame("sy","QUEUE IN LOCAL CODEX?")
         assert thread in approval and turn in approval and reviewed in approval
@@ -189,6 +227,15 @@ def exercise(root, thread, turn, mode, real):
         assert len(queue)==1
         assert queue[0]["input"] == [dict(type="text",text=reviewed,text_elements=[])]
         assert uuid.UUID(queue[0]["clientUserMessageId"])
+        request = queue[0]["clientUserMessageId"]
+        state = Path(env["XDG_STATE_HOME"])/"bridge-blood/followups"
+        saved, = state.glob("*.json")
+        assert saved.stat().st_mode & 0o777 == 0o600
+        assert "fixture-answer" not in saved.read_text()
+        if not mode:
+            check_consumption(root, env, thread, request, real)
+            if not real:
+                check_restart_guard()
         assert not (root/"unexpected").exists()
     finally:
         proc.terminate()
@@ -206,6 +253,11 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="bridge-delivery-") as tmp:
         root = Path(tmp).resolve()
         thread, turn = prepare(root, real)
-        for mode in ([""] if real else ["","dropped","mismatch","paged-receipt"]):
-            exercise(root,thread,turn,mode,real)
+        if real:
+            with CODEX["local_responder"](root/".codex") as responder:
+                exercise(root,thread,turn,"",True)
+                assert responder.posts == 1
+        else:
+            for mode in ["","dropped","mismatch","paged-receipt"]:
+                exercise(root,thread,turn,mode,False)
         print("PASS · approved queue, verified readback and replay guard")

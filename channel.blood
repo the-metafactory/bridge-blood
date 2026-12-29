@@ -105,6 +105,13 @@ pub fn serve_query(mut w: Workspace, listener: i32) -> bool
         return before != w.composer.stage
     }
     if line.len() >= 16384 { return false }
+    if job_command(args[0]) {
+        let ok = propose_job(mut w,args)
+        let reply = if ok { "{\"ok\":true,\"sent\":false,\"state\":\"awaiting-operator\",\"requestId\":\"${w.job.id}\"}" }
+            else { r#"{"ok":false,"error":"busy-or-invalid-project"}"# }
+        transmit(fd,"$reply\n") ?? ()
+        return ok
+    }
     if paired_action(args[0]) is .Some(action) {
         let reason = propose_control(mut w,args,action)
         let obj = std.json.object()

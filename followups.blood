@@ -1,0 +1,218 @@
+namespace bridge_blood
+
+// An empty queue, a newer turn, or a similar message cannot prove consumption.
+// Only a user item with the original client message ID can advance the watch.
+priv fn observed_reply(reply:str,f:Follow) -> Option<Progress> {
+    let result = std.json.Cursor.new(reply).field("result") ?? return .None
+    let turns = result.field("data") ?? return .None
+    loop {
+        let .Some(turn) = turns.next_elem() ?? return .None else { break }
+        let id = jtext(turn,"id")
+        if !full_id(id,"") || id == f.turn { break }
+        let items = turn.field("items") ?? return .None
+        loop {
+            let .Some(item) = items.next_elem() ?? return .None else { break }
+            if jtext(item,"type") != "userMessage" || jtext(item,"clientId") != f.id { continue }
+            return .Some(match jtext(turn,"status") {
+                "completed" => .Returned, "inProgress" => .Active,
+                "failed" | "interrupted" => .Failed, _ => .Consumed,
+            })
+        }
+    }
+    .None
+}
+
+priv fn check_reply(mut child:CodexSession,f:Follow) -> Option<Progress> needs {std.sys.Clock} {
+    if thread_state(mut child,f.owner).is_empty() { return .None }
+    let data = queue_page(mut child,f.owner) ?? return .None
+    let rows = std.json.Cursor.new(data)
+    loop {
+        let .Some(row) = rows.next_elem() ?? return .None else { break }
+        if jtext(row,"clientUserMessageId") == f.id && full_id(jtext(row,"id"),"") { return .Some(.Queued) }
+    }
+    let reply = queue_rpc(mut child,"thread/turns/list","{\"threadId\":\"${f.owner}\",\"limit\":8,\"itemsView\":\"full\"}")
+    observed_reply(reply,f)
+}
+
+priv fn progress_text(f:Follow) -> str {
+    match f.progress {
+        .Uncertain => "uncertain", .Queued => "queued", .Consumed => "consumed",
+        .Active => if f.kind == .Review { "review session created" } else { "consumed · work resumed" },
+        .Returned => if f.kind == .Review { "report ready · unverified" } else { "consumed · turn completed" },
+        .Failed => match f.kind {
+            .Project => "launch failed", .Review => "review failed", .Reply => "consumed · turn failed",
+        },
+        .Launched => "session created", .Verified => "verified",
+    }
+}
+
+priv fn pending_reply(f:Follow) -> bool {
+    f.kind == .Reply && f.progress != .Returned && f.progress != .Failed
+}
+
+priv fn recheck_reply(mut f:Follow) -> str needs {std.sys.Clock,std.sys.Process,std.sys.Env,std.sys.Fs,std.os.Libc} {
+    let child = codex_server() ?? return "unavailable"
+    let observed = check_reply(mut child,f)
+    close_codex(move child)
+    let .Some(next) = observed else { return "unknown" }
+    if (f.progress == .Active || f.progress == .Consumed) && next == .Queued { return "conflicting evidence" }
+    let finished = if next == .Returned || next == .Failed { now_ms() } else { 0 }
+    if !progress_follow(mut f,next,finished) { return "update failed" }
+    "checked"
+}
+
+@derive(std.Json)
+priv struct FollowItem {
+    id:str, kind:str, target:str, status:str, evidence:str, atMs:i64,
+    revision:str = "", owner:str = "", overdue:bool = false, finishedMs:i64 = 0,
+}
+
+@derive(std.Json)
+priv struct FollowList { ok:bool = true, items:Vec<FollowItem> = [], warnings:Vec<str> = [] }
+
+priv fn review_overdue(f:Follow,now:i64) -> bool {
+    f.kind == .Review && (f.progress == .Active || f.progress == .Uncertain) && now-f.at >= 86400000
+}
+
+priv fn follow_item(f:Follow,now:i64,evidence:str) -> FollowItem {
+    let kind = match f.kind { .Reply => "reply", .Review => "review", .Project => "project" }
+    let overdue = review_overdue(f,now)
+    FollowItem { id:f.id.clone(),kind,atMs:f.at,owner:f.owner.clone(),status:progress_text(f),
+        target:if f.kind == .Reply { f.owner.clone() } else { f.repo.clone() },evidence:evidence.clone(),
+        revision:f.revision.clone(),overdue,finishedMs:f.finished }
+}
+
+priv fn add_attention(mut result:FollowList,rows:Vec<Work>,now:i64) {
+    for row in rows {
+        let o = row.item
+        if o.cached { continue }
+        let stamp = timestamp(o.updated_at)
+        let stalled = (o.state == "working" || o.state == "dormant") && stamp > 0 && now-stamp >= 1800000
+        let waiting = o.pending_questions || o.state == "decision" || o.state == "review" || is_notice(o)
+        if !waiting && !stalled { continue }
+        let status = if o.pending_questions { "unanswered question" } else if waiting { "needs attention" } else { "no update for 30m+ · check worker" }
+        result.items.push(FollowItem { id:row.key.clone(),kind:"worker",target:clean(o.title),
+            owner:clean(o.host),status,evidence:"inventory",atMs:stamp })
+    }
+}
+
+priv fn load_follows(mut warnings:Vec<str>) -> Option<Vec<Follow>> needs {std.sys.Env,std.sys.Fs,std.os.Libc} {
+    let dir = readable_follow_dir() ?? return .None
+    if dir.is_empty() { return .Some([]) }
+    let names = std.sys.Fs.list(dir) ?? return .None
+    let records:Vec<Follow> = []
+    for file in names {
+        if !file.name.ends_with(".json") { continue }
+        let .Some(f) = read_follow(dir,file.name) else {
+            warnings.push("Unreadable private tracking record.")
+            continue
+        }
+        records.push(move f)
+    }
+    .Some(move records)
+}
+
+priv fn add_coverage(mut result:FollowList,data:Vec<Reading>) {
+    for source in data {
+        if source.coverage == "unavailable" || source.coverage == "partial" {
+            result.warnings.push(clean("${source.host} ${source.source} ${source.coverage}"))
+        }
+    }
+}
+
+priv fn follow_list(rows:Vec<Work>,id:str,data:Vec<Reading>) -> FollowList needs {std.sys.Clock,std.sys.Process,std.sys.Env,std.sys.Fs,std.os.Libc} {
+    let result = FollowList {}
+    let now = now_ms()
+    if id.is_empty() {
+        add_attention(mut result,rows,now)
+        add_coverage(mut result,data)
+    }
+    let .Some(records) = load_follows(mut result.warnings) else { return FollowList {ok:false} }
+    if !id.is_empty() {
+        records = records.filter { item => item.id == id }
+        if records.len() != 1 { return FollowList {ok:false} }
+    }
+    records.sort_by { a,b => b.at.cmp(a.at) }
+    let budget:u64 = 3
+    for f in records {
+        let item = f.clone()
+        let evidence = "recorded"
+        if item.kind == .Review && item.progress != .Failed { evidence = review_observation(mut item) }
+        if pending_reply(item) {
+            evidence = "not checked · use --id"
+            if budget > 0 {
+                budget -= 1
+                evidence = recheck_reply(mut item)
+            }
+        }
+        result.items.push(follow_item(item,now,evidence))
+    }
+    result
+}
+
+priv fn review_alert() -> str needs {std.sys.Clock,std.sys.Env,std.sys.Fs,std.os.Libc} {
+    let warnings:Vec<str> = []
+    let .Some(records) = load_follows(mut warnings) else { return "u · check tracking" }
+    if !warnings.is_empty() { return "u · check tracking" }
+    let ready:u64 = 0
+    let late:u64 = 0
+    let now = now_ms()
+    for item in records {
+        if item.kind != .Review || item.progress == .Verified || item.progress == .Failed { continue }
+        if valid_report(report_body(item),item).is_some() { ready += 1 }
+        else if review_overdue(item,now) { late += 1 }
+    }
+    if ready == 0 && late == 0 { return "" }
+    "u · reviews ready $ready · overdue $late"
+}
+
+priv fn follow_text(result:FollowList) -> str {
+    if !result.ok { return "Tracking unavailable or unknown request." }
+    let lines:Vec<str> = result.warnings.clone()
+    for item in result.items {
+        let alert = if item.overdue { "OVERDUE · " } else { "" }
+        let stamp = if item.atMs > 0 && item.atMs <= std.i64.MAX/1000000 {
+            std.time.format_rfc3339(std.time.Timestamp { ns:item.atMs*1000000 })
+        } else { "time unknown" }
+        let detail = if item.kind == "worker" { item.owner.clone() } else if item.kind == "reply" { item.id.clone() }
+            else { "${item.owner} · ${item.revision} · ${item.id}" }
+        lines.push("$alert${item.kind} · ${item.status} · ${item.target} · $detail · $stamp · ${item.evidence}")
+    }
+    if lines.is_empty() { "No follow-ups recorded or observed." } else { std.text.join(lines,"\n") }
+}
+
+priv fn follow_cli(args:Vec<str>) -> u8 needs {std.sys.Stdio,std.sys.Clock,std.sys.Process,std.sys.Env,std.sys.Fs,std.os.Libc} {
+    let json = args[args.len()-1] == "--json"
+    let n = if json { args.len()-1 } else { args.len() }
+    if n != 1 && !(n == 3 && args[1] == "--id" && full_id(args[2],"")) { return 2 }
+    let id = if n == 3 { args[2].clone() } else { "" }
+    let data = if id.is_empty() { live(Pair {}) } else { [] }
+    let result = follow_list(reconcile(data,now_ms()),id,data)
+    let output = if json { std.json.encode(result) } else { follow_text(result) }
+    std.sys.Stdio.write_out("$output\n") ?? return 1
+    if result.ok { 0 } else { 1 }
+}
+
+test "follow-ups retain old questions, flag silent workers and exclude cached guesses" {
+    let list = FollowList {}
+    let stamp = "2026-01-01T00:00:00Z"
+    let worker = Obs {state:"working",updated_at:stamp.clone()}
+    let now = timestamp(stamp)+1800000
+    add_attention(mut list,[Work {item:worker.clone()},Work {item:Obs {cached:true,..worker.clone()}},
+        Work {item:Obs {state:"archived",pending_questions:true}},
+        Work {item:Obs {state:"working",updated_at:"invalid"}}],now)
+    assert list.items.len() == 2
+    assert list.items[0].status.contains("no update") && list.items[1].status == "unanswered question"
+    let f = Follow {id:"demo",at:now,owner:"codex",kind:.Review,progress:.Active}
+    assert !follow_item(f,now+86399999,"").overdue
+    assert follow_item(f,now+86400000,"").overdue
+}
+
+test "missing sources prevent a false all-clear and failed launches are not replies" {
+    let result = FollowList {}
+    add_coverage(mut result,[Reading {source:"rex",coverage:"unavailable"},Reading {source:"ranger",coverage:"partial"}])
+    let text = follow_text(result)
+    assert text.contains("rex unavailable") && text.contains("ranger partial") && !text.contains("No follow-ups")
+    let failed = Follow {id:"sample",kind:.Project,owner:"codex",at:1,progress:.Failed}
+    assert progress_text(failed) == "launch failed"
+}

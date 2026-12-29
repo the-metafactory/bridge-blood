@@ -77,7 +77,7 @@ priv fn next_answer(mut w: Workspace) {
 }
 
 // Return true at page boundaries to ignore buffered keys intended for the previous page.
-priv fn compose_key(mut w: Workspace, k: str) -> bool needs {std.sys.Clock, std.sys.Env, std.sys.Process} {
+priv fn compose_key(mut w: Workspace, k: str) -> bool needs {std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Fs, std.os.Libc} {
     let enter = k == "\r" || k == "\n"
     let stage = w.composer.stage.clone()
     if stage == "edit" {
@@ -188,7 +188,8 @@ priv fn compose_key(mut w: Workspace, k: str) -> bool needs {std.sys.Clock, std.
         let outcome = submit_delivery(w)
         compose_stage(mut w,"review")
         w.composer.delivery = DirectApproval {}
-        if outcome == .Blocked { w.notice = "Turn or queue changed or expired · unsent" }
+        if outcome == .Duplicate { w.notice = "Already attempted or tracking unavailable · check followups" }
+        else if outcome == .Blocked { w.notice = "Turn or queue changed or expired · unsent" }
         else { watch_delivery(mut w,outcome == .Uncertain) }
     } else if stage == "confirm" && k == "y" && w.composer.approved {
         let notice = confirm_delivery(mut w)
