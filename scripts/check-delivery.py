@@ -85,7 +85,8 @@ for raw in sys.stdin:
             completedAt=epoch-(60 if mode=="old" else 0),items=[dict(type="agentMessage",
                 phase="final_answer",text="Q1: Other?" if mode=="question" else "Q1: Continue?")])])
     elif method == "thread/queue/list":
-        result = dict(data=queue,nextCursor=None)
+        more = mode=="paged" or (mode=="paged-receipt" and queue)
+        result = dict(data=queue,nextCursor="later" if more else None)
     elif method == "thread/queue/add":
         with Path("attempts").open("a") as log:
             print(json.dumps(p),file=log)
@@ -165,7 +166,7 @@ def exercise(root, thread, turn, mode, real):
         assert not attempts.read_text()
         if not real and not mode:
             frame("b","UNSENT REPLY")
-            for bad in ["untrusted","pid","changed","active","old","question","pending"]:
+            for bad in ["untrusted","pid","changed","active","old","question","pending","paged"]:
                 setting.write_text(bad)
                 frame("s","unsent")
             for bad in ["redirect","turn","race","pending"]:
@@ -205,6 +206,6 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="bridge-delivery-") as tmp:
         root = Path(tmp).resolve()
         thread, turn = prepare(root, real)
-        for mode in ([""] if real else ["","dropped","mismatch"]):
+        for mode in ([""] if real else ["","dropped","mismatch","paged-receipt"]):
             exercise(root,thread,turn,mode,real)
         print("PASS · approved queue, verified readback and replay guard")

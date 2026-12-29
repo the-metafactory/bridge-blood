@@ -85,11 +85,19 @@ priv fn queue_ready(mut child: CodexSession, c: Composer, thread: str) -> str ne
     let turns = queue_rpc(mut child,"thread/turns/list","{\"threadId\":\"$thread\",\"limit\":1,\"itemsView\":\"full\"}")
     let turn = latest_turn(turns,c)
     if turn.is_empty() { return "" }
-    let list = queue_rpc(mut child,"thread/queue/list","{\"threadId\":\"$thread\"}")
-    let page = std.json.Cursor.new(list).field("result") ?? return ""
-    let rows = page.field("data") ?? return ""
-    if !json_null(page,"nextCursor") || (rows.next_elem() ?? return "").is_some() { return "" }
+    let data = queue_page(mut child,thread) ?? return ""
+    let rows = std.json.Cursor.new(data)
+    if (rows.next_elem() ?? return "").is_some() { return "" }
     turn
+}
+
+priv fn queue_page(mut child: CodexSession, thread: str) -> Option<str> needs {std.sys.Clock} {
+    let list = queue_rpc(mut child,"thread/queue/list","{\"threadId\":\"$thread\"}")
+    let page = std.json.Cursor.new(list).field("result") ?? return .None
+    if !json_null(page,"nextCursor") { return .None }
+    let rows = page.field("data") ?? return .None
+    let raw = rows.raw() ?? return .None
+    .Some((raw.to_str() ?? return .None).clone())
 }
 
 priv fn queue_receipt(row: std.json.Cursor, request: str, message: str) -> str {
@@ -113,11 +121,10 @@ priv fn queue_once(mut child: CodexSession, d: DirectApproval, request: str) -> 
     let entry = result.field("queuedSubmission") ?? return .Uncertain
     let id = queue_receipt(entry,request,d.message)
     if id.is_empty() { return .Uncertain }
-    let list = queue_rpc(mut child,"thread/queue/list","{\"threadId\":\"${d.thread}\"}")
-    let page = std.json.Cursor.new(list).field("result") ?? return .Uncertain
-    let rows = page.field("data") ?? return .Uncertain
+    let data = queue_page(mut child,d.thread) ?? return .Uncertain
+    let rows = std.json.Cursor.new(data)
     let .Some(row) = rows.next_elem() ?? return .Uncertain else { return .Uncertain }
-    if !json_null(page,"nextCursor") || (rows.next_elem() ?? return .Uncertain).is_some() ||
+    if (rows.next_elem() ?? return .Uncertain).is_some() ||
         queue_receipt(row,request,d.message) != id { return .Uncertain }
     .Queued
 }

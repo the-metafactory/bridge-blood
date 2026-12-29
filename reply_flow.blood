@@ -1,12 +1,14 @@
 namespace bridge_blood
 
+@derive(Copy, Eq)
+pub enum WatchDelivery { Manual, Queued, QueueUncertain }
+
 pub struct ReplyWatch {
     pub key: str,
     pub target: Obs,
     pub resumed: bool = false,
     pub newer_turn: bool = false,
-    pub direct: bool = false,
-    pub uncertain: bool = false,
+    pub delivery: WatchDelivery = .Manual,
     pub partial: bool = false,
 }
 
@@ -246,7 +248,7 @@ priv fn watch_matches(watch: ReplyWatch, row: Work) -> bool {
 
 priv fn handled(w: Workspace, row: Work) -> bool {
     for watch in w.watches {
-        if !watch.partial && !watch.direct && watch_matches(watch,row) { return true }
+        if !watch.partial && watch.delivery == .Manual && watch_matches(watch,row) { return true }
     }
     false
 }

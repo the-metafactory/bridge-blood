@@ -34,7 +34,7 @@ priv fn direct_lines(c: Composer, width: u64) -> Vec<str> {
 }
 
 priv fn composer_fits(w: Workspace, columns: u64, height: u64) -> bool {
-    columns >= 36 && height >= 10 && (w.composer.stage != "direct" ||
+    terminal_fits(columns,height) && (w.composer.stage != "direct" ||
         direct_lines(w.composer,columns-1).len() <= height)
 }
 
@@ -50,7 +50,7 @@ priv fn direct_screen(c: Composer, width: u64, height: u64) -> str {
 
 priv fn direct_pending(w: Workspace, row: Work) -> bool {
     for watch in w.watches {
-        if watch.direct && watch_matches(watch,row) { return true }
+        if watch.delivery != .Manual && watch_matches(watch,row) { return true }
     }
     false
 }
@@ -59,7 +59,7 @@ priv fn watch_delivery(mut w: Workspace, uncertain: bool) {
     let c = w.composer
     w.watches = w.watches.filter { old => old.key != c.key || !same_worker(old.target,c.target) }
     w.watches.push(ReplyWatch {key:c.key.clone(),target:c.target.clone(),partial:c.deferred.contains(true),
-        direct:true,uncertain})
+        delivery:if uncertain { .QueueUncertain } else { .Queued }})
     w.composer = Composer {}
     clear_recent(mut w)
     w.page = "detail"

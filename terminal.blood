@@ -118,7 +118,7 @@ priv fn interact(mut w: Workspace, pair: Pair, listener: i32) needs {
             let frame = screen(w, size.cols.to_u64(), size.rows.to_u64(), color).replace("\n", "\x1b[K\r\n")
             std.sys.Stdio.write_out("\x1b[H${frame}\x1b[K\x1b[J")?
             w.control.presented = w.page == "control" && control_fits(w.control,size.cols.to_u64(),size.rows.to_u64())
-            w.nav_presented = w.page == "clients" && size.cols >= 36 && size.rows >= 10
+            w.nav_presented = w.page == "clients" && terminal_fits(size.cols.to_u64(),size.rows.to_u64())
             w.composer.presented = w.page == "compose" && composer_fits(w,size.cols.to_u64(),size.rows.to_u64())
             previous = dims
             pending = false

@@ -31,7 +31,7 @@ priv fn history_lines(text:str,width:u64) -> Vec<str> {
 }
 
 priv fn history_limit(text:str,cols:u64,height:u64) -> u64 {
-    if cols < 36 || height < 10 { return 0 }
+    if !terminal_fits(cols,height) { return 0 }
     let n = history_lines(text,cols-1).len()
     if n > height-2 { n-(height-2) } else { 0 }
 }

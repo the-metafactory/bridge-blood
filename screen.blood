@@ -86,11 +86,14 @@ priv fn delivery_status(w: Workspace, row: Work) -> str {
         if watch.key != row.key { continue }
         for o in row.observations {
             if !same_worker(o,watch.target) { continue }
-            if watch.direct {
-                if watch.uncertain { return "Queue uncertain · check thread first" }
-                if watch.newer_turn { return "Reply queued · later turn observed" }
-                if watch.resumed { return "Reply queued · activity observed" }
-                return "Reply queued · reading unconfirmed"
+            match watch.delivery {
+                .Manual => (),
+                .QueueUncertain => return "Queue uncertain · check thread first",
+                .Queued => {
+                    if watch.newer_turn { return "Reply queued · later turn observed" }
+                    if watch.resumed { return "Reply queued · activity observed" }
+                    return "Reply queued · reading unconfirmed"
+                },
             }
             let report = if w.demo { "Simulated reply" } else { "You reported delivery" }
             if watch.partial { report.push(" · partial reply, question left open") }
@@ -388,8 +391,12 @@ priv fn client_screen(w: Workspace, width: u64, height: u64, color: bool) -> str
     std.text.join(out, "\n")
 }
 
+priv fn terminal_fits(columns:u64,height:u64) -> bool {
+    columns >= 36 && height >= 10
+}
+
 priv fn screen(w: Workspace, columns: u64, height: u64, color: bool) -> str {
-    if columns < 36 || height < 10 { return fit_cell("Bridge · enlarge terminal", if columns > 0 { columns - 1 } else { 0 }) }
+    if !terminal_fits(columns,height) { return fit_cell("Bridge · enlarge terminal", if columns > 0 { columns - 1 } else { 0 }) }
     let width = columns - 1
     if w.page == "history" { return history_screen(w,width,height,color) }
     if w.page == "control" { return control_screen(w.control,width,height,color) }

@@ -184,7 +184,7 @@ priv fn control_lines(c: Control, width: u64) -> Vec<str> {
 }
 
 priv fn control_fits(c: Control, columns:u64, height:u64) -> bool {
-    columns >= 36 && height >= 10 && control_lines(c,columns-1).len() <= height
+    terminal_fits(columns,height) && control_lines(c,columns-1).len() <= height
 }
 
 priv fn control_screen(c: Control, width:u64, height:u64, color:bool) -> str {
