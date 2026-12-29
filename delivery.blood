@@ -123,7 +123,7 @@ priv fn submit_delivery(w: Workspace) -> QueueResult needs {std.sys.Clock,std.sy
     let outcome = QueueResult.Blocked
     // The queue API has no compare-and-add. Check again after the slower Rex lookup.
     if queue_target(mut child,c,d.thread) == d.turn && bound_thread(w) == d.thread &&
-        queue_ready(mut child,c,d.thread,7) == d.turn && std.sys.Clock.now() < d.expires {
+        queue_ready(mut child,c,d.thread) == d.turn && std.sys.Clock.now() < d.expires {
         outcome = queue_once(mut child,d,request)
     }
     close_codex(move child)

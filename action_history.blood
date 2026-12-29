@@ -221,9 +221,7 @@ priv fn observe_action(e:ActionEntry,mut read:HistoryRead) -> str needs {std.sys
     if std.sys.Clock.now() >= read.deadline { return "not-checked" }
     if e.nodeId.is_empty() {
         if read.gates.lookup(e.map) is .Some(value) { return value }
-        let value = match preview_drain(read.dashboard,e.map,now_ms()) {
-            .Open => "open", .Drained => "drained", _ => "unknown",
-        }
+        let value = gate_name(preview_drain(read.dashboard,e.map,now_ms()))
         read.gates.insert(e.map.clone(),value.clone())
         return value
     }

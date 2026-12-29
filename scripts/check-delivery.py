@@ -60,8 +60,13 @@ assert sys.argv[1:] == ["app-server","--stdio"]
 assert os.environ["CODEX_HOME"] == str(Path.cwd()/".codex")
 assert "SECRET" not in os.environ
 queue = [{}] if mode=="pending" else []
+turn_reads = 0
+seen = set()
 for raw in sys.stdin:
     req = json.loads(raw)
+    if "id" in req:
+        assert req["id"] not in seen
+        seen.add(req["id"])
     method = req["method"]
     p = req["params"]
     if method.startswith("thread/"):
@@ -73,8 +78,9 @@ for raw in sys.stdin:
     elif method == "thread/read":
         result = dict(thread=dict(id=thread,source="cli",status=dict(type="notLoaded")))
     elif method == "thread/turns/list":
+        turn_reads += 1
         assert p["limit"] == 1 and p["itemsView"] == "full"
-        result = dict(data=[dict(id=host if mode=="turn" or (mode=="race" and req["id"]==7) else turn,
+        result = dict(data=[dict(id=host if mode=="turn" or (mode=="race" and turn_reads==2) else turn,
             status="inProgress" if mode=="active" else "completed",error=None,itemsView="full",
             completedAt=epoch-(60 if mode=="old" else 0),items=[dict(type="agentMessage",
                 phase="final_answer",text="Q1: Other?" if mode=="question" else "Q1: Continue?")])])

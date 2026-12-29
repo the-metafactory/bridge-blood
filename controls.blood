@@ -235,7 +235,7 @@ priv fn execute_gate(c:Control) -> GateResult needs {std.sys.Process,std.sys.Clo
     let accepted = send_drain(c.home,path,c.target.map,off)
     let after = current_gate(c.target.map)
     let verified = accepted && local_config(path) == c.config && after == (if off { .Open } else { .Drained })
-    let observed = match after { .Open => "open", .Drained => "drained", _ => "unknown" }
+    let observed = gate_name(after)
     let outcome = if verified { observed.clone() } else { "unconfirmed" }
     if !history_finish(reservation.ticket,outcome,"") {
         return GateResult { message:"History update failed. Observed gate: $observed. Check Ranger before retrying." }

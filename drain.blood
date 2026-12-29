@@ -3,6 +3,10 @@ namespace bridge_blood
 @derive(Copy, Eq)
 priv enum DrainPreview { Unknown, Visual, Inactive, Open, Drained }
 
+priv fn gate_name(gate:DrainPreview) -> str {
+    match gate { .Open => "open", .Drained => "drained", _ => "unknown" }
+}
+
 priv fn preview_drain(body: str, key: str, now: i64) -> DrainPreview {
     if key.trim() == "" || clean(key) != key || !valid_document(body) { return .Unknown }
     let root = std.json.Cursor.new(body)
