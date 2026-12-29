@@ -147,14 +147,17 @@ def exercise(root, thread, turn, mode, real):
     def frame(key="", expected="", end=REDRAW):
         return read_frame(master, expected, key, end)
 
+    def open_answer():
+        frame("\r","Q1: Continue?")
+        frame("a","ANSWER QUESTIONS")
+        frame("\r","ANSWER 1/1")
+
     answer = 'Hold "fixture-answer" \\ test 語'
     reviewed = "Q1: "+answer
     try:
         first = frame("", "Synthetic")
         if mode=="mismatch": assert "REMOTE" in first
-        frame("\r","Q1: Continue?")
-        frame("a","ANSWER QUESTIONS")
-        frame("\r","ANSWER 1/1")
+        open_answer()
         frame(answer+"\rsy","UNSENT REPLY")
         approval = frame("sy","QUEUE IN LOCAL CODEX?")
         assert thread in approval and turn in approval and reviewed in approval
@@ -215,9 +218,7 @@ def exercise(root, thread, turn, mode, real):
             assert proc.wait(timeout=3) == 0
             proc = subprocess.Popen([root/"bridge_blood","start"],env=env,cwd=root,stdin=slave,stdout=slave,stderr=slave)
             frame("", "Synthetic")
-            frame("\r","Q1: Continue?")
-            frame("a","ANSWER QUESTIONS")
-            frame("\r","ANSWER 1/1")
+            open_answer()
             frame(answer+"\r","UNSENT REPLY")
             frame("s","QUEUE IN LOCAL CODEX?")
             frame("y","Already attempted")

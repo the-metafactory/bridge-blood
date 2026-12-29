@@ -70,9 +70,13 @@ priv struct FollowItem {
 @derive(std.Json)
 priv struct FollowList { ok:bool = true, items:Vec<FollowItem> = [], warnings:Vec<str> = [] }
 
+priv fn review_overdue(f:Follow,now:i64) -> bool {
+    f.kind == .Review && (f.progress == .Active || f.progress == .Uncertain) && now-f.at >= 86400000
+}
+
 priv fn follow_item(f:Follow,now:i64,evidence:str) -> FollowItem {
     let kind = match f.kind { .Reply => "reply", .Review => "review", .Project => "project" }
-    let overdue = f.kind == .Review && (f.progress == .Active || f.progress == .Uncertain) && now-f.at >= 86400000
+    let overdue = review_overdue(f,now)
     FollowItem { id:f.id.clone(),kind,atMs:f.at,owner:f.owner.clone(),status:progress_text(f),
         target:if f.kind == .Reply { f.owner.clone() } else { f.repo.clone() },evidence:evidence.clone(),
         revision:f.revision.clone(),overdue,finishedMs:f.finished }
@@ -156,7 +160,7 @@ priv fn review_alert() -> str needs {std.sys.Clock,std.sys.Env,std.sys.Fs,std.os
     for item in records {
         if item.kind != .Review || item.progress == .Verified || item.progress == .Failed { continue }
         if valid_report(report_body(item),item).is_some() { ready += 1 }
-        else if follow_item(item,now,"").overdue { late += 1 }
+        else if review_overdue(item,now) { late += 1 }
     }
     if ready == 0 && late == 0 { return "" }
     "u · reviews ready $ready · overdue $late"
