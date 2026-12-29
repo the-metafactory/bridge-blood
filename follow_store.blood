@@ -13,6 +13,12 @@ priv struct Follow {
     progress:Progress = .Uncertain, finished:i64 = 0,
 }
 
+priv fn save_private(path:str,body:str,limit:u64) -> bool needs {std.os.Libc} {
+    if body.len() > limit { return false }
+    std.os.save_atomic(path,body) ?? return false
+    private_file(path,limit)
+}
+
 priv fn follow_dir() -> str needs {std.sys.Env} {
     let root = settings_root()
     if root.is_empty() || demo_env() { return "" }
@@ -68,10 +74,7 @@ priv fn store_follow(f:Follow,prior:Option<Progress>) -> bool needs {std.sys.Fs,
         let old = read_follow(dir,name) ?? return false
         if old.id != f.id || old.progress != expected || old.kind != f.kind { return false }
     } else if !absent_state(path) { return false }
-    let encoded = std.json.encode(f)
-    if encoded.len() > 16384 { return false }
-    std.os.save_atomic(path,encoded) ?? return false
-    private_file(path,16384)
+    save_private(path,std.json.encode(f),16384)
 }
 
 priv fn progress_follow(mut f:Follow,next:Progress,at:i64) -> bool needs {std.sys.Fs,std.sys.Env,std.os.Libc} {

@@ -27,13 +27,7 @@ priv fn verified_path(id:str) -> str needs {std.sys.Env} {
 }
 
 priv fn prepare_review_files(path:str) -> bool needs {std.os.Libc} {
-    if !absent_state(path) { return false }
-    std.os.save_atomic(path,"") ?? return false
-    if !private_file(path,0) { return false }
-    let schema = review_schema()
-    let contract = "$path.schema"
-    std.os.save_atomic(contract,schema) ?? return false
-    private_file(contract,2048)
+    absent_state(path) && save_private(path,"",0) && save_private("$path.schema",review_schema(),2048)
 }
 
 priv fn review_args(path:str,revision:str) -> Vec<str> {
@@ -87,8 +81,7 @@ priv fn inspect_review(id:str,verify:bool) -> u8
     if f.progress != .Returned || !operator_confirm("$summary\nConfirm only after independently checking the evidence for both areas. No merge or deployment.","verify") ||
         report_body(f) != body { return operation_error("Verification cancelled or report changed.") }
     let snapshot = verified_path(f.id)
-    std.os.save_atomic(snapshot,body) ?? return operation_error("Verification could not be saved.")
-    if !private_file(snapshot,262144) || !progress_follow(mut f,.Verified,f.finished) { return operation_error("Verification could not be saved.") }
+    if !save_private(snapshot,body,262144) || !progress_follow(mut f,.Verified,f.finished) { return operation_error("Verification could not be saved.") }
     std.sys.Stdio.write_out("Operator verified review $id.\n") ?? return 1
     0
 }
