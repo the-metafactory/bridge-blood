@@ -67,7 +67,7 @@ class Fixture:
                 assert '"/usr/bin/ssh"' in text
                 text=text.replace('"/usr/bin/ssh"',json.dumps(str(self.home/"ssh")))
             if src.name=="terminal.blood":
-                text=text.replace("else { live(pair) }",'else { let fixtures:Vec<Reading> = []; fixtures }')
+                text=text.replace("else { live(pair) }",'else { let fixtures:Vec<Reading> = [Reading {source:"rex",coverage:"unavailable"}]; fixtures }')
             (self.home/src.name).write_text(text)
         subprocess.run(["blood","build","-o","probe"],cwd=self.home,check=True)
 
@@ -139,7 +139,7 @@ class Fixture:
         assert len(self.starts.read_text().splitlines())==1
         approved = propose()
         self.frame("Session created","y")
-        self.frame("FOLLOW-UPS","u")
+        assert "rex unavailable" in self.frame("FOLLOW-UPS","u")
         self.frame("","q",end=b"\x1b[?1049l")
         self.close()
         rows=self.starts.read_text().splitlines()

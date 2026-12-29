@@ -10,7 +10,7 @@ priv fn history_keys(mut w:Workspace,input:str) -> str
         w.offset = 0
         if w.following {
             if input == "r" { refresh(mut w,read_pair()) }
-            w.history = follow_text(follow_list(w.all,""))
+            w.history = follow_text(follow_list(w.all,"",w.data))
         } else { w.history = history_text(history_query("")) }
     } else if input == "b" || input == "\x1b" {
         w.page = "list"

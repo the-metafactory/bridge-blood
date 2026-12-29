@@ -43,11 +43,11 @@ priv fn valid_report(body:str,f:Follow) -> Option<LiveReport> {
     .Some(move report)
 }
 
-priv fn review_observation(mut f:Follow,monitor:bool = false) -> str needs {std.sys.Env,std.sys.Fs,std.os.Libc,std.sys.Clock} {
+priv fn review_observation(mut f:Follow) -> str needs {std.sys.Env,std.sys.Fs,std.os.Libc,std.sys.Clock} {
     let body = report_body(f)
     if body.is_empty() { return "no report observed · check Rex" }
     if valid_report(body,f).is_none() { return "incomplete report or revision mismatch" }
-    if !monitor && f.progress != .Verified && f.progress != .Returned && !progress_follow(mut f,.Returned,now_ms()) {
+    if f.progress != .Verified && f.progress != .Returned && !progress_follow(mut f,.Returned,now_ms()) {
         return "report present · tracking update failed"
     }
     "report present"

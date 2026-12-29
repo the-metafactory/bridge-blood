@@ -39,7 +39,9 @@ priv fn progress_text(f:Follow) -> str {
         .Uncertain => "uncertain", .Queued => "queued", .Consumed => "consumed",
         .Active => if f.kind == .Review { "review session created" } else { "consumed · work resumed" },
         .Returned => if f.kind == .Review { "report ready · unverified" } else { "consumed · turn completed" },
-        .Failed => if f.kind == .Review { "review failed" } else { "consumed · turn failed" },
+        .Failed => match f.kind {
+            .Project => "launch failed", .Review => "review failed", .Reply => "consumed · turn failed",
+        },
         .Launched => "session created", .Verified => "verified",
     }
 }
@@ -90,34 +92,51 @@ priv fn add_attention(mut result:FollowList,rows:Vec<Work>,now:i64) {
     }
 }
 
-priv fn follow_list(rows:Vec<Work>,id:str,monitor:bool = false) -> FollowList needs {std.sys.Clock,std.sys.Process,std.sys.Env,std.sys.Fs,std.os.Libc} {
-    let result = FollowList {}
-    let now = now_ms()
-    if id.is_empty() { add_attention(mut result,rows,now) }
+priv fn load_follows(mut warnings:Vec<str>) -> Option<Vec<Follow>> needs {std.sys.Env,std.sys.Fs,std.os.Libc} {
     let dir = follow_dir()
-    if dir.is_empty() { return FollowList {ok:false} }
-    if absent_state(dir) { result.ok = id.is_empty(); return result }
-    if !private_dir("${settings_root()}/bridge-blood") || !private_dir(dir) { return FollowList {ok:false} }
-    let names = std.sys.Fs.list(dir) ?? return FollowList {ok:false}
+    if dir.is_empty() { return .None }
+    if absent_state(dir) { return .Some([]) }
+    if !private_dir("${settings_root()}/bridge-blood") || !private_dir(dir) { return .None }
+    let names = std.sys.Fs.list(dir) ?? return .None
     let records:Vec<Follow> = []
     for file in names {
-        if !file.name.ends_with(".json") || (monitor && file.name.starts_with("reply-")) { continue }
+        if !file.name.ends_with(".json") { continue }
         let .Some(f) = read_follow(dir,file.name) else {
-            result.warnings.push("Unreadable private tracking record.")
+            warnings.push("Unreadable private tracking record.")
             continue
         }
-        if !id.is_empty() && id != f.id { continue }
-        if monitor && (f.kind != .Review || f.progress == .Verified || f.progress == .Failed) { continue }
         records.push(move f)
     }
-    if !id.is_empty() && records.len() != 1 { return FollowList {ok:false} }
+    .Some(move records)
+}
+
+priv fn add_coverage(mut result:FollowList,data:Vec<Reading>) {
+    for source in data {
+        if source.coverage == "unavailable" || source.coverage == "partial" {
+            result.warnings.push(clean("${source.host} ${source.source} ${source.coverage}"))
+        }
+    }
+}
+
+priv fn follow_list(rows:Vec<Work>,id:str,data:Vec<Reading>) -> FollowList needs {std.sys.Clock,std.sys.Process,std.sys.Env,std.sys.Fs,std.os.Libc} {
+    let result = FollowList {}
+    let now = now_ms()
+    if id.is_empty() {
+        add_attention(mut result,rows,now)
+        add_coverage(mut result,data)
+    }
+    let .Some(records) = load_follows(mut result.warnings) else { return FollowList {ok:false} }
+    if !id.is_empty() {
+        records = records.filter { item => item.id == id }
+        if records.len() != 1 { return FollowList {ok:false} }
+    }
     records.sort_by { a,b => b.at.cmp(a.at) }
     let budget:u64 = 3
     for f in records {
         let item = f.clone()
         let evidence = "recorded"
-        if item.kind == .Review && item.progress != .Failed { evidence = review_observation(mut item,monitor) }
-        if !monitor && pending_reply(item) {
+        if item.kind == .Review && item.progress != .Failed { evidence = review_observation(mut item) }
+        if pending_reply(item) {
             evidence = "not checked · use --id"
             if budget > 0 {
                 budget -= 1
@@ -129,14 +148,17 @@ priv fn follow_list(rows:Vec<Work>,id:str,monitor:bool = false) -> FollowList ne
     result
 }
 
-priv fn review_alert() -> str needs {std.sys.Clock,std.sys.Process,std.sys.Env,std.sys.Fs,std.os.Libc} {
-    let result = follow_list([],"",true)
-    if !result.ok || !result.warnings.is_empty() { return "u · check tracking" }
+priv fn review_alert() -> str needs {std.sys.Clock,std.sys.Env,std.sys.Fs,std.os.Libc} {
+    let warnings:Vec<str> = []
+    let .Some(records) = load_follows(mut warnings) else { return "u · check tracking" }
+    if !warnings.is_empty() { return "u · check tracking" }
     let ready:u64 = 0
     let late:u64 = 0
-    for item in result.items {
-        if item.evidence == "report present" { ready += 1 }
-        else if item.overdue { late += 1 }
+    let now = now_ms()
+    for item in records {
+        if item.kind != .Review || item.progress == .Verified || item.progress == .Failed { continue }
+        if valid_report(report_body(item),item).is_some() { ready += 1 }
+        else if follow_item(item,now,"").overdue { late += 1 }
     }
     if ready == 0 && late == 0 { return "" }
     "u · reviews ready $ready · overdue $late"
@@ -163,10 +185,7 @@ priv fn follow_cli(args:Vec<str>) -> u8 needs {std.sys.Stdio,std.sys.Clock,std.s
     if n != 1 && !(n == 3 && args[1] == "--id" && full_id(args[2],"")) { return 2 }
     let id = if n == 3 { args[2].clone() } else { "" }
     let data = if id.is_empty() { live(Pair {}) } else { [] }
-    let result = follow_list(reconcile(data,now_ms()),id)
-    for source in data {
-        if source.coverage == "unavailable" { result.warnings.push("${source.source} unavailable") }
-    }
+    let result = follow_list(reconcile(data,now_ms()),id,data)
     let output = if json { std.json.encode(result) } else { follow_text(result) }
     std.sys.Stdio.write_out("$output\n") ?? return 1
     if result.ok { 0 } else { 1 }
@@ -185,4 +204,13 @@ test "follow-ups retain old questions, flag silent workers and exclude cached gu
     let f = Follow {id:"demo",at:now,owner:"codex",kind:.Review,progress:.Active}
     assert !follow_item(f,now+86399999,"").overdue
     assert follow_item(f,now+86400000,"").overdue
+}
+
+test "missing sources prevent a false all-clear and failed launches are not replies" {
+    let result = FollowList {}
+    add_coverage(mut result,[Reading {source:"rex",coverage:"unavailable"},Reading {source:"ranger",coverage:"partial"}])
+    let text = follow_text(result)
+    assert text.contains("rex unavailable") && text.contains("ranger partial") && !text.contains("No follow-ups")
+    let failed = Follow {id:"sample",kind:.Project,owner:"codex",at:1,progress:.Failed}
+    assert progress_text(failed) == "launch failed"
 }

@@ -15,7 +15,7 @@ priv struct Follow {
 
 priv fn follow_dir() -> str needs {std.sys.Env} {
     let root = settings_root()
-    if root.is_empty() || (std.os.env("BRIDGE_DEMO") ?? "") == "1" { return "" }
+    if root.is_empty() || demo_env() { return "" }
     "$root/bridge-blood/followups"
 }
 

@@ -9,9 +9,9 @@ priv fn refresh(mut w: Workspace, pair: Pair) needs {std.sys.Clock, std.sys.Env,
 }
 
 priv fn terminal_keys(mut w: Workspace, input: str) -> str needs {std.sys.Fs, std.sys.Env, std.os.Libc, std.sys.Clock, std.sys.Process} {
-    if !w.remote_server.is_empty() && ((w.page == "control" && (input.contains("\r") || input.contains("\n"))) ||
-        (w.page == "compose" && w.composer.stage == "direct" && input == "y") || (w.page == "job" && input == "y")) && !matches_server(w.remote_server) {
-        return "quit"
+    if !w.remote_server.is_empty() && confirms_action(w,input) && !matches_server(w.remote_server) {
+        refuse_remote(mut w)
+        return "draw"
     }
     if w.page == "job" { return job_key(mut w,input) }
     if w.page == "history" || ((input == "u" || input == "h") && w.page == "list" && !w.demo) {

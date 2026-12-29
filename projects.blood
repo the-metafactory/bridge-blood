@@ -30,7 +30,7 @@ priv fn local_project(path:str) -> Option<LocalProject> needs {std.sys.Process,s
 
 priv fn operator_confirm(summary:str,verb:str) -> bool needs {std.sys.Env,std.sys.Stdio,std.sys.Clock} {
     if !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(1) ||
-        (std.os.env("BRIDGE_DEMO") ?? "") == "1" { return false }
+        demo_env() { return false }
     let deadline = std.sys.Clock.now()+60000000000
     std.sys.Stdio.write_out("$summary\nType $verb within 60 seconds to approve, or Enter to cancel: ") ?? return false
     let input = std.bytes.Bytes.new()
@@ -73,7 +73,7 @@ priv fn dispatch_job(job:JobProposal) -> JobResult
     let home = std.os.env("HOME") ?? ""
     let program = "$home/.local/bin/codex"
     if !home.starts_with("/") || !(std.sys.Fs.exists(program) ?? false) ||
-        (std.os.env("BRIDGE_DEMO") ?? "") == "1" { return JobResult {message:"Local Codex unavailable."} }
+        demo_env() { return JobResult {message:"Local Codex unavailable."} }
     let id = job.id
     if !full_id(id,"") || !verified_project(job.path,job.revision) || std.sys.Clock.now() >= job.expires {
         return JobResult {message:"Project changed or approval expired. Nothing started."}

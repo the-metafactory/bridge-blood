@@ -93,7 +93,7 @@ priv fn resume_thread(body: str, pid: u64) -> str {
 priv fn bound_thread(w: Workspace) -> str needs {std.sys.Clock,std.sys.Process,std.sys.Env} {
     let c = w.composer
     let o = c.target
-    if w.demo || (std.os.env("BRIDGE_DEMO") ?? "") == "1" || o.foreground_name != "codex" ||
+    if w.demo || demo_env() || o.foreground_name != "codex" ||
         c.answers.is_empty() || c.questions.len() != c.answers.len() || c.deferred.len() != c.answers.len() ||
         !c.deferred.contains(false) || !fresh_composer(w) || direct_pending(w,w.rows[w.selected]) { return "" }
     for a in c.answers { if a.is_empty() || clean(a) != a { return "" } }

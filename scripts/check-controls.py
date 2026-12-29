@@ -150,6 +150,16 @@ def exercise(home):
         first = frame()
         if remote: assert "REMOTE" in first
         target = cli("selected")["targetKey"]
+        if remote:
+            assert cli("request-pause",target)["ok"]
+            frame(want="Ivy proposal")
+            valid = rex.read_text()
+            rex.write_text(valid.replace(server,str(uuid.uuid4())))
+            confirm("drain","nothing sent")
+            assert not (home/"calls").exists()
+            rex.write_text(valid)
+            frame("b")
+            frame("r")
         assert not cli("request-pause","wrong")["ok"]
         proposal = cli("request-pause",target)
         assert proposal == dict(ok=True,sent=False,map="acme/tool#1",state="awaiting-operator"), proposal
