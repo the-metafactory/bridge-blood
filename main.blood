@@ -3,6 +3,26 @@ namespace bridge_blood
 pub fn main() -> u8 {
     provide { std.sys.Host, std.os.Libc } {
         let args = std.os.args()
+        if !args.is_empty() && (job_command(args[0]) || args[0] == "projects" || args[0] == "remote" ||
+            args[0] == "remote-start" || (args[0] == "handoff" && args.len() > 1 &&
+            (args[1] == "--review" || args[1] == "--report" || args[1] == "--verify"))) {
+            if (std.os.env("BRIDGE_DEMO") ?? "") == "1" { return 2 }
+            if args[0] == "projects" { return projects_cli(args) }
+            if job_command(args[0]) && args.len() == 3 { return query_channel(args) }
+            if args[0] == "handoff" {
+                if args.len() == 4 && args[1] == "--review" { return start_job(args[2],args[3],true) }
+                if args.len() == 3 && args[1] != "--review" { return inspect_review(args[2],args[1] == "--verify") }
+            }
+            if args[0] == "remote" && args.len() == 3 { return remote_workspace(args[1],args[2]) }
+            if args[0] == "remote-start" && args.len() == 2 {
+                if !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(1) || !matches_server(args[1]) {
+                    return operation_error("Rex identity mismatch or missing terminal. Remote workspace refused.")
+                }
+                run_workspace(false,false,args[1]) ?? return operation_error("Remote terminal failed.")
+                return 0
+            }
+            return 2
+        }
         if !args.is_empty() && args[0] == "followups" {
             if (std.os.env("BRIDGE_DEMO") ?? "") == "1" { return 2 }
             return follow_cli(args)
@@ -43,7 +63,7 @@ pub fn main() -> u8 {
         }
         for arg in args {
             if arg != "--once" && arg != "--demo" && arg != "start" && arg != "demo" {
-                std.sys.Stdio.eprintln("Usage: bridge [start|demo|--demo] [--once] | followups [--id <uuid>] [--json] | history [--id <id>] [--json] | drain (--preview|--apply|--off) <map-key> | (request-pause|request-resume|request-stop) <target-key> | launch | defer <objective-id> | deferrals [--json] | suggest --demo [--brief] [--json] | propose --demo <id> [--json] | handoff --demo [reconnect|expired|incomplete|recovered] [--json] | sleep [--once] [--demo] | status [--brief|--all] | selected | inspect [key] [--json]")
+                std.sys.Stdio.eprintln("Usage: bridge [start|demo|--demo] [--once] | remote <ssh-alias> <rex-host-uuid> | projects <directory> [--json] | projects --start <repo> <sha> | handoff --review <repo> <sha> | handoff (--report|--verify) <id> | (request-review|request-project) <repo> <sha> | followups [--id <uuid>] [--json] | history [--id <id>] [--json] | drain (--preview|--apply|--off) <map-key> | (request-pause|request-resume|request-stop) <target-key> | launch | defer <objective-id> | deferrals [--json] | suggest --demo [--brief] [--json] | propose --demo <id> [--json] | handoff --demo [reconnect|expired|incomplete|recovered] [--json] | sleep [--once] [--demo] | status [--brief|--all] | selected | inspect [key] [--json]")
                 return if arg == "--help" { 0 } else { 2 }
             }
         }

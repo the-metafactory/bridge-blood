@@ -98,10 +98,16 @@ def exercise(home):
         path.parent.mkdir(parents=True,exist_ok=True)
         path.write_text("#!"+sys.executable+"\n"+FIXTURE)
         path.chmod(0o700)
-    env = dict(HOME=str(home),PATH=os.environ["PATH"],BRIDGE_INSTANCE=str(uuid.uuid4()),NO_COLOR="1")
+    server = str(uuid.uuid4())
+    remote = "--remote" in sys.argv
+    if remote:
+        rex = home/"rex"
+        rex.write_text("#!"+sys.executable+"\nimport json, sys\nassert sys.argv[-2:]==['whoami','--json']\nprint(json.dumps(dict(host_id="+repr(server)+")))\n")
+        rex.chmod(0o700)
+    env = dict(HOME=str(home),PATH=str(home)+":"+os.environ["PATH"],BRIDGE_INSTANCE=str(uuid.uuid4()),NO_COLOR="1")
     master,slave = pty.openpty()
     fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack("HHHH",20,47,0,0))
-    p = subprocess.Popen([exe],env=env,cwd=home,stdin=slave,stdout=slave,stderr=slave)
+    p = subprocess.Popen([exe,*(["remote-start",server] if remote else [])],env=env,cwd=home,stdin=slave,stdout=slave,stderr=slave)
     os.close(slave)
 
     def frame(keys="",want=""):
@@ -141,7 +147,8 @@ def exercise(home):
         for letter in word: frame(letter)
         return frame("\r",want)
     try:
-        frame()
+        first = frame()
+        if remote: assert "REMOTE" in first
         target = cli("selected")["targetKey"]
         assert not cli("request-pause","wrong")["ok"]
         proposal = cli("request-pause",target)

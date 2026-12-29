@@ -157,13 +157,17 @@ On a verified question, press **Enter** for details, then **a**. Try this on the
 4. For a local Codex worker, press **s** to check the thread and queue. Check the pane, thread ID, turn ID and full message together. Enlarge the terminal if needed. Press **y** within one minute to queue once, or **b** to go back.
 5. For manual delivery, copy the reviewed text yourself, press **o**, and check the recipient and question in Rex before pasting. After returning, press **d** then **y** only if you delivered that exact reply. This records your confirmation and starts watching for resumed activity. The demo simulates approval with **d** then **y**.
 
-**Queued** means Codex returned the exact submission and Bridge found it in the queue. It may remain there until Codex processes it. A queue receipt leaves the decision open. If the result is uncertain, inspect the thread and queue before doing anything else. Bridge clears the editor after an attempt and blocks another attempt for that turn in the current workspace. It never retries automatically.
+**Queued** means Codex returned the exact submission and Bridge found it in the queue. It may remain there until Codex processes it. A queue receipt leaves the decision open. If the result is uncertain, inspect the thread and queue before doing anything else. Bridge clears the editor after an attempt and blocks another direct attempt for that thread and turn across restarts. It never retries automatically.
 
-Direct delivery requires a trusted local Rex binding to the foreground Codex process, `~/.local/bin/codex` with app-server queue support (tested with 0.180.0), and the default `~/.codex` home. Bridge checks the latest completed turn, its closing questions and an empty queue again on approval. Codex cannot atomically bind an add to the last observed turn. Avoid concurrent changes. Use manual delivery for Claude, remote workers and unsupported installations.
+Direct delivery requires a trusted local Rex binding to the foreground Codex process, `~/.local/bin/codex` with app-server queue support (tested with 0.180.0), and the default `~/.codex` home. Bridge checks the latest completed turn, its closing questions and an empty queue again on approval. Codex cannot atomically bind an add to the last observed turn. Avoid concurrent changes. Use manual delivery for Claude and unsupported installations. For remote workers, [open Bridge on the execution host](docs/live-work.md#work-on-another-host).
 
 Run `python3 scripts/check-delivery.py` for isolated interface tests. Add `--real-codex` to check persistence with the installed CLI and a temporary synthetic thread.
 
 After manual confirmation, a fully answered turn shows **Replied** in the list. A partial reply leaves the row open. In details, the source’s status remains visible alongside your delivery report. A fresh report from the same worker can show that work resumed or that a later turn appeared. Neither proves what the agent received. **Ctrl-C** exits even during editing and clears unsaved text.
+
+## Follow-ups, live reviews and remote work
+
+Press **u** on the live list to check pending replies, silent workers, review results and overdue requests. Use `bridge_blood projects "$HOME/work"` to discover local checkouts. Ask paired Ivy to propose a review or start a working session for a specific commit. Launch requires your terminal approval. The [live workflow guide](docs/live-work.md) covers tracking, evidence checks, project launches and SSH access to another host.
 
 ## Keyboard
 
@@ -176,6 +180,7 @@ After manual confirmation, a fully answered turn shows **Replied** in the list. 
 | o | Open the highlighted task’s Rex session from details |
 | b or Esc | Return from evidence, cancel client selection, go back to the list or cancel filter changes |
 | p | Pin a row from the list or details, or release the current pin |
+| u / h | Follow-ups / Ranger action history in live mode |
 | c | Check laptop sleep impact across the inventory. Press b to return |
 | s / r | Show source coverage / refresh readings |
 | f | Edit source, project, agent, host and status filters |
@@ -243,7 +248,7 @@ Run `python3 scripts/check-remote.py` to test the two-host trial with a syntheti
 
 ## Project suggestions
 
-Ask paired Ivy “What projects should I consider next?” Ivy checks the current workload, explains each suggestion and cites relevant sources it can access. The [paired instructions](BRIDGE.md) require Ivy to disclose gaps and wait for explicit setup approval. Access to external sources depends on the paired agent’s permissions. The Bridge executable has no live project discovery or setup command.
+Ask paired Ivy “What projects should I consider next?” Ivy checks the current workload, explains each suggestion and cites relevant sources it can access. The [paired instructions](BRIDGE.md) require Ivy to disclose gaps and wait for explicit setup approval. Access to external sources depends on the paired agent’s permissions. The [project commands](docs/live-work.md#discover-and-start-a-local-project) discover existing Git checkouts and start approved Rex sessions. Repository and map creation remain outside this workflow.
 
 Ask “Brief me” or “What should I work on next?” for a shorter answer. Ivy starts with genuine attention, then suggests how to unblock or finish existing work. A briefing may include one new idea backed by evidence. Ordinary status and attention queries never request suggestions.
 
@@ -273,7 +278,7 @@ Use an exact suggestion ID to preview the scope and proposed setup. The existing
 
 Both commands require `--demo` and accept `--json` last. They use fixed synthetic evidence and read no personal sources. In the JSON proposal, `create` flags identify proposed additions. A null `projectId` means the evidence identifies no unique existing project. Run `python3 scripts/check-suggestions.py` after building to verify the examples and rejection of invalid inputs.
 
-## Future handoffs
+## Handoff simulations and future policies
 
 ### Replay a review in the terminal
 

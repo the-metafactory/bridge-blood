@@ -1,0 +1,45 @@
+namespace bridge_blood
+
+priv fn job_command(command:str) -> bool {
+    command == "request-review" || command == "request-project"
+}
+
+priv fn propose_job(mut w:Workspace,args:Vec<str>) -> bool
+    needs {std.sys.Fs,std.sys.Process,std.sys.Env,std.sys.Clock} {
+    if w.demo || (std.os.env("BRIDGE_DEMO") ?? "") == "1" || w.page != "list" ||
+        !w.composer.key.is_empty() || args.len() != 3 || !job_command(args[0]) { return false }
+    let .Some(job) = prepare_job(args[1],args[2],args[0] == "request-review") else { return false }
+    w.job = move job
+    w.page = "job"
+    true
+}
+
+priv fn job_lines(job:JobProposal,width:u64) -> Vec<str> {
+    let lines:Vec<str> = ["IVY PROPOSAL · LOCAL CODEX",""]
+    for line in proposal_summary(job).lines() { detail_wrap(mut lines,line,width) }
+    lines.push("")
+    lines.push("y start once · b cancel")
+    lines
+}
+
+priv fn job_screen(job:JobProposal,width:u64,height:u64) -> str {
+    let lines = job_lines(job,width)
+    if lines.len() > height { lines = ["Enlarge terminal · b cancel"] }
+    if lines.len() < height {
+        lines.reserve(height-lines.len())
+        while lines.len() < height { lines.push("") }
+    }
+    std.text.join(lines,"\n")
+}
+
+priv fn job_key(mut w:Workspace,input:str) -> str needs {std.sys.Fs,std.os.Libc,std.sys.Env,std.sys.Process,std.sys.Clock} {
+    if input == "\x03" || input == "\x04" { return "quit" }
+    if input == "b" || input == "\x1b" {
+        w.notice = "Cancelled. Nothing started."
+    } else if input == "y" && w.job.shown && !w.demo {
+        w.notice = dispatch_job(w.job).message
+    } else { return "draw" }
+    w.job = JobProposal {}
+    w.page = "list"
+    "draw"
+}

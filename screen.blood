@@ -421,6 +421,7 @@ priv fn terminal_fits(columns:u64,height:u64) -> bool {
 priv fn screen(w: Workspace, columns: u64, height: u64, color: bool) -> str {
     if !terminal_fits(columns,height) { return fit_cell("Bridge · enlarge terminal", if columns > 0 { columns - 1 } else { 0 }) }
     let width = columns - 1
+    if w.page == "job" { return job_screen(w.job,width,height) }
     if w.page == "history" { return history_screen(w,width,height,color) }
     if w.page == "control" { return control_screen(w.control,width,height,color) }
     if w.page == "compose" { return compose_screen(w,width,height,color) }
@@ -456,6 +457,7 @@ priv fn screen(w: Workspace, columns: u64, height: u64, color: bool) -> str {
     if notices == 1 { extra.push("1 notice · ") } else if notices > 1 { extra.push("$notices notices · ") }
     if reviews == 1 { extra.push("1 review") } else { extra.push("$reviews reviews") }
     if finished == 1 { extra.push(" · 1 turn ended") } else if finished > 1 { extra.push(" · $finished turns ended") }
+    if !w.review_alert.is_empty() { extra = "${w.review_alert} · $extra" }
     let together = "$headline · $extra"
     if w.page == "sleep" {
         out.push(decorate(fit_cell("$mode / LAPTOP SLEEP · unfiltered", width), 115, color))

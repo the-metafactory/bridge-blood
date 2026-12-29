@@ -1,0 +1,147 @@
+namespace bridge_blood
+
+@derive(std.Json)
+priv struct LocalProject {
+    path:str, revision:str, evidence:str, committedAt:str,
+}
+
+// Only inspect an explicit directory. Require the same physical worktree
+// root before and after approval, even if Git could find a parent checkout.
+priv fn local_project(path:str) -> Option<LocalProject> needs {std.sys.Process,std.sys.Fs} {
+    if !path.starts_with("/") || clean(path) != path || path.len() > 4096 ||
+        !(std.sys.Fs.exists("$path/.git") ?? false) { return .None }
+    let cmd = std.sys.command("/usr/bin/git")
+    cmd.env = .Some(["PATH=/usr/bin:/bin","GIT_CONFIG_NOSYSTEM=1","GIT_CONFIG_GLOBAL=/dev/null",
+        "GIT_OPTIONAL_LOCKS=0","GIT_NO_LAZY_FETCH=1","GIT_NO_REPLACE_OBJECTS=1"])
+    cmd.cwd = path.clone()
+    for arg in ["--no-pager","-c","log.showSignature=false","log","-1","--format=%H%n%cI%n%s","HEAD","--"] {
+        std.sys.arg(mut cmd,arg)
+    }
+    std.sys.timeout(mut cmd,1500000000)
+    let output = std.sys.Process.run(cmd) ?? return .None
+    if output.timed_out || output.status != (std.sys.Exit.Code {code:0}) { return .None }
+    let lines = output.stdout.lines()
+    if lines.len() < 2 || !valid_revision(lines[0]) || timestamp(lines[1]) <= 0 { return .None }
+    let root = run_capture("/usr/bin/git",["-C",path.clone(),"rev-parse","--show-toplevel"],1500000000)
+    if root != "$path\n" { return .None }
+    let subject = if lines.len() >= 3 { clean(lines[2]) } else { "" }
+    .Some(LocalProject { path:path.clone(),revision:lines[0].clone(),committedAt:lines[1].clone(),evidence:subject })
+}
+
+priv fn operator_confirm(summary:str,verb:str) -> bool needs {std.sys.Env,std.sys.Stdio,std.sys.Clock} {
+    if !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(1) ||
+        (std.os.env("BRIDGE_DEMO") ?? "") == "1" { return false }
+    let deadline = std.sys.Clock.now()+60000000000
+    std.sys.Stdio.write_out("$summary\nType $verb within 60 seconds to approve, or Enter to cancel: ") ?? return false
+    let input = std.bytes.Bytes.new()
+    let n = std.sys.Stdio.read_in(mut input) ?? 0
+    n > 0 && (input.to_str() ?? "") == "$verb\n" && std.sys.Clock.now() < deadline
+}
+
+priv fn operation_error(message:str) -> u8 needs {std.sys.Stdio} {
+    std.sys.Stdio.eprintln(message)
+    1
+}
+
+priv fn verified_project(path:str,revision:str) -> bool needs {std.sys.Process,std.sys.Fs} {
+    let .Some(project) = local_project(path) else { return false }
+    project.revision == revision
+}
+
+pub struct JobProposal {
+    pub id:str = "", pub path:str = "", pub revision:str = "", pub review:bool = false,
+    pub expires:u64 = 0, pub shown:bool = false,
+}
+
+priv fn proposal_summary(job:JobProposal) -> str {
+    let action = if job.review { "Start a read-only Codex review in Rex · correctness and tests · model charges may apply" }
+        else { "Start interactive Codex in Rex · local changes will be visible" }
+    "$action\nRepository ${job.path}\nCommit ${job.revision}"
+}
+
+priv fn prepare_job(path:str,revision:str,review:bool) -> Option<JobProposal> needs {std.sys.Fs,std.sys.Process,std.sys.Clock} {
+    if !valid_revision(revision) || !verified_project(path,revision) { return .None }
+    let id = follow_id()
+    if !full_id(id,"") { return .None }
+    .Some(JobProposal { id,path:path.clone(),revision:revision.clone(),review,expires:std.sys.Clock.now()+60000000000 })
+}
+
+priv struct JobResult { ok:bool = false, message:str }
+
+priv fn dispatch_job(job:JobProposal) -> JobResult
+    needs {std.sys.Fs,std.os.Libc,std.sys.Env,std.sys.Process,std.sys.Clock} {
+    let home = std.os.env("HOME") ?? ""
+    let program = "$home/.local/bin/codex"
+    if !home.starts_with("/") || !(std.sys.Fs.exists(program) ?? false) ||
+        (std.os.env("BRIDGE_DEMO") ?? "") == "1" { return JobResult {message:"Local Codex unavailable."} }
+    let id = job.id
+    if !full_id(id,"") || !verified_project(job.path,job.revision) || std.sys.Clock.now() >= job.expires {
+        return JobResult {message:"Project changed or approval expired. Nothing started."}
+    }
+    let f = Follow {id:id.clone(),kind:if job.review { .Review } else { .Project },repo:job.path.clone(),
+        revision:job.revision.clone(),owner:"codex",at:now_ms()}
+    if !store_follow(f,.None) { return JobResult {message:"Tracking unavailable. Nothing started."} }
+    let args:Vec<str> = ["new","work-$id","--json","--shell=none","--cwd",job.path.clone(),"--",
+        "/usr/bin/env","-u","BRIDGE_INSTANCE","-u","BRIDGE_EXPECT_PAIR",program.clone()]
+    if (job.review && !review_args(mut args,f)) || std.sys.Clock.now() >= job.expires {
+        let _ = progress_follow(mut f,.Failed,now_ms())
+        return JobResult {message:"Cannot prepare launch. Nothing started."}
+    }
+    let body = launch_rex(args)
+    let root = std.json.Cursor.new(body)
+    let session = jtext(root,"session_id")
+    if !valid_document(body) || !full_id(session,"session:") || !full_id(created_id(root,true),"block:") {
+        return JobResult {message:"Session uncertain · $id · check rex ls before retrying."}
+    }
+    f.owner = session.clone()
+    let next:Progress = if job.review { .Active } else { .Launched }
+    if !progress_follow(mut f,next,if job.review { 0 } else { now_ms() }) {
+        return JobResult {message:"Rex created $session. Tracking update failed · $id"}
+    }
+    JobResult {ok:true,message:"Session created $session · request $id"}
+}
+
+priv fn start_job(path:str,revision:str,review:bool) -> u8
+    needs {std.sys.Fs,std.os.Libc,std.sys.Env,std.sys.Process,std.sys.Clock,std.sys.Stdio} {
+    let .Some(job) = prepare_job(path,revision,review) else { return operation_error("Check the worktree path and full HEAD commit.") }
+    let verb = if review { "review" } else { "start" }
+    if !operator_confirm(proposal_summary(job),verb) { return operation_error("Cancelled. Nothing started.") }
+    let result = dispatch_job(job)
+    if !result.ok { return operation_error(result.message) }
+    std.sys.Stdio.write_out("${result.message}\n") ?? return 1
+    0
+}
+
+priv fn projects_cli(args:Vec<str>) -> u8
+    needs {std.sys.Fs,std.os.Libc,std.sys.Env,std.sys.Process,std.sys.Clock,std.sys.Stdio} {
+    if args.len() == 4 && args[1] == "--start" { return start_job(args[2],args[3],false) }
+    let json = args.len() == 3 && args[2] == "--json"
+    if !(args.len() == 2 || json) || !args[1].starts_with("/") || args[1] == "/" { return 2 }
+    let pwd = std.sys.command("/bin/pwd")
+    pwd.cwd = args[1].clone()
+    std.sys.arg(mut pwd,"-P")
+    std.sys.timeout(mut pwd,1500000000)
+    let output = std.sys.Process.run(pwd) ?? return operation_error("Cannot resolve project directory.")
+    let dir = output.stdout.trim()
+    if output.status != (std.sys.Exit.Code {code:0}) || !dir.starts_with("/") || dir == "/" ||
+        output.stdout != "$dir\n" || clean(dir) != dir { return operation_error("Invalid project directory.") }
+    let entries = std.sys.Fs.list(dir) ?? return operation_error("Cannot read project directory.")
+    let results:Vec<LocalProject> = []
+    let deadline = std.sys.Clock.now()+10000000000
+    for entry in entries {
+        if entry.kind != .Dir || entry.name.starts_with(".") { continue }
+        if std.sys.Clock.now() >= deadline { return operation_error("Project scan timed out. Try a smaller directory.") }
+        if local_project("$dir/${entry.name}") is .Some(project) { results.push(move project) }
+    }
+    results.sort_by { a,b => timestamp(b.committedAt).cmp(timestamp(a.committedAt)) }
+    if json {
+        let data = std.json.encode(results)
+        std.sys.Stdio.write_out("$data\n") ?? return 1
+    } else {
+        if results.is_empty() { std.sys.Stdio.write_out("No eligible Git checkouts.\n") ?? return 1 }
+        for p in results {
+            std.sys.Stdio.write_out("${p.path}\n  ${p.revision} · ${p.committedAt} · ${p.evidence}\n") ?? return 1
+        }
+    }
+    0
+}

@@ -1,13 +1,19 @@
 namespace bridge_blood
 
-priv fn refresh(mut w: Workspace, pair: Pair) needs {std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process} {
+priv fn refresh(mut w: Workspace, pair: Pair) needs {std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc} {
     let data = if w.demo { demo(w.online) } else { live(pair) }
     w.now = now_ms()
     replace_data(mut w, data)
     track_resumption(mut w)
+    if !w.demo && w.page == "list" { w.review_alert = review_alert() }
 }
 
 priv fn terminal_keys(mut w: Workspace, input: str) -> str needs {std.sys.Fs, std.sys.Env, std.os.Libc, std.sys.Clock, std.sys.Process} {
+    if !w.remote_server.is_empty() && ((w.page == "control" && (input.contains("\r") || input.contains("\n"))) ||
+        (w.page == "compose" && w.composer.stage == "direct" && input == "y") || (w.page == "job" && input == "y")) && !matches_server(w.remote_server) {
+        return "quit"
+    }
+    if w.page == "job" { return job_key(mut w,input) }
     if w.page == "history" || ((input == "u" || input == "h") && w.page == "list" && !w.demo) {
         return history_keys(mut w,input)
     }
@@ -109,17 +115,23 @@ priv fn interact(mut w: Workspace, pair: Pair, listener: i32) needs {
         }
         if w.page == "control" && expire_control(mut w.control,std.sys.Clock.now()) { pending = true }
         let size = std.sys.Tty.winsize(stdin)?
-        let dims = size.cols.to_u64() * 65536 + size.rows.to_u64()
+        let remote = !w.remote_server.is_empty()
+        let height = size.rows.to_u64()
+        if remote && height > 0 { height -= 1 }
+        let dims = size.cols.to_u64() * 65536 + height
         if pending || dims != previous {
             if w.page == "history" {
-                w.history_limit = history_limit(w.history,size.cols.to_u64(),size.rows.to_u64())
+                w.history_limit = history_limit(w.history,size.cols.to_u64(),height)
                 w.offset = std.num.min(w.offset,w.history_limit)
             }
-            let frame = screen(w, size.cols.to_u64(), size.rows.to_u64(), color).replace("\n", "\x1b[K\r\n")
-            std.sys.Stdio.write_out("\x1b[H${frame}\x1b[K\x1b[J")?
-            w.control.presented = w.page == "control" && control_fits(w.control,size.cols.to_u64(),size.rows.to_u64())
-            w.nav_presented = w.page == "clients" && terminal_fits(size.cols.to_u64(),size.rows.to_u64())
-            w.composer.presented = w.page == "compose" && composer_fits(w,size.cols.to_u64(),size.rows.to_u64())
+            let columns = size.cols.to_u64()
+            let heading = if remote && columns > 0 { "${fit_cell("REMOTE · ${w.remote_server}",columns-1)}\x1b[K\r\n" } else { "" }
+            let frame = screen(w, size.cols.to_u64(), height, color).replace("\n", "\x1b[K\r\n")
+            std.sys.Stdio.write_out("\x1b[H${heading}${frame}\x1b[K\x1b[J")?
+            w.job.shown = w.page == "job" && terminal_fits(columns,height) && job_lines(w.job,columns-1).len() <= height
+            w.control.presented = w.page == "control" && control_fits(w.control,size.cols.to_u64(),height)
+            w.nav_presented = w.page == "clients" && terminal_fits(size.cols.to_u64(),height)
+            w.composer.presented = w.page == "compose" && composer_fits(w,size.cols.to_u64(),height)
             previous = dims
             pending = false
         }
@@ -137,11 +149,12 @@ priv fn interact(mut w: Workspace, pair: Pair, listener: i32) needs {
     }
 }
 
-priv fn run_workspace(simulated: bool, once: bool) needs {
+priv fn run_workspace(simulated: bool, once: bool, server:str = "") needs {
     std.sys.Stdio, std.sys.Tty, std.sys.Poll, std.sys.Signals, std.sys.Clock, std.sys.Fs,
     std.sys.Process, std.sys.Env, std.sys.Unix, std.os.Libc
 } fails { std.sys.IoError } {
     let w = workspace(simulated)
+    w.remote_server = server.clone()
     if once {
         refresh(mut w, Pair {})
         let h = if w.rows.len() < 18 { 28 } else { w.rows.len()+10 }

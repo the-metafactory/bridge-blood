@@ -37,7 +37,7 @@ priv fn check_reply(mut child:CodexSession,f:Follow) -> Option<Progress> needs {
 priv fn progress_text(f:Follow) -> str {
     match f.progress {
         .Uncertain => "uncertain", .Queued => "queued", .Consumed => "consumed",
-        .Active => if f.kind == .Review { "review in progress" } else { "consumed · work resumed" },
+        .Active => if f.kind == .Review { "review session created" } else { "consumed · work resumed" },
         .Returned => if f.kind == .Review { "report ready · unverified" } else { "consumed · turn completed" },
         .Failed => if f.kind == .Review { "review failed" } else { "consumed · turn failed" },
         .Launched => "session created", .Verified => "verified",
@@ -90,7 +90,7 @@ priv fn add_attention(mut result:FollowList,rows:Vec<Work>,now:i64) {
     }
 }
 
-priv fn follow_list(rows:Vec<Work>,id:str) -> FollowList needs {std.sys.Clock,std.sys.Process,std.sys.Env,std.sys.Fs,std.os.Libc} {
+priv fn follow_list(rows:Vec<Work>,id:str,monitor:bool = false) -> FollowList needs {std.sys.Clock,std.sys.Process,std.sys.Env,std.sys.Fs,std.os.Libc} {
     let result = FollowList {}
     let now = now_ms()
     if id.is_empty() { add_attention(mut result,rows,now) }
@@ -101,12 +101,13 @@ priv fn follow_list(rows:Vec<Work>,id:str) -> FollowList needs {std.sys.Clock,st
     let names = std.sys.Fs.list(dir) ?? return FollowList {ok:false}
     let records:Vec<Follow> = []
     for file in names {
-        if !file.name.ends_with(".json") { continue }
+        if !file.name.ends_with(".json") || (monitor && file.name.starts_with("reply-")) { continue }
         let .Some(f) = read_follow(dir,file.name) else {
             result.warnings.push("Unreadable private tracking record.")
             continue
         }
         if !id.is_empty() && id != f.id { continue }
+        if monitor && (f.kind != .Review || f.progress == .Verified || f.progress == .Failed) { continue }
         records.push(move f)
     }
     if !id.is_empty() && records.len() != 1 { return FollowList {ok:false} }
@@ -115,7 +116,8 @@ priv fn follow_list(rows:Vec<Work>,id:str) -> FollowList needs {std.sys.Clock,st
     for f in records {
         let item = f.clone()
         let evidence = "recorded"
-        if pending_reply(item) {
+        if item.kind == .Review && item.progress != .Failed { evidence = review_observation(mut item,monitor) }
+        if !monitor && pending_reply(item) {
             evidence = "not checked · use --id"
             if budget > 0 {
                 budget -= 1
@@ -127,6 +129,19 @@ priv fn follow_list(rows:Vec<Work>,id:str) -> FollowList needs {std.sys.Clock,st
     result
 }
 
+priv fn review_alert() -> str needs {std.sys.Clock,std.sys.Process,std.sys.Env,std.sys.Fs,std.os.Libc} {
+    let result = follow_list([],"",true)
+    if !result.ok || !result.warnings.is_empty() { return "u · check tracking" }
+    let ready:u64 = 0
+    let late:u64 = 0
+    for item in result.items {
+        if item.evidence == "report present" { ready += 1 }
+        else if item.overdue { late += 1 }
+    }
+    if ready == 0 && late == 0 { return "" }
+    "u · reviews ready $ready · overdue $late"
+}
+
 priv fn follow_text(result:FollowList) -> str {
     if !result.ok { return "Tracking unavailable or unknown request." }
     let lines:Vec<str> = result.warnings.clone()
@@ -135,7 +150,8 @@ priv fn follow_text(result:FollowList) -> str {
         let stamp = if item.atMs > 0 && item.atMs <= std.i64.MAX/1000000 {
             std.time.format_rfc3339(std.time.Timestamp { ns:item.atMs*1000000 })
         } else { "time unknown" }
-        let detail = if item.kind == "worker" { item.owner.clone() } else { item.id.clone() }
+        let detail = if item.kind == "worker" { item.owner.clone() } else if item.kind == "reply" { item.id.clone() }
+            else { "${item.owner} · ${item.revision} · ${item.id}" }
         lines.push("$alert${item.kind} · ${item.status} · ${item.target} · $detail · $stamp · ${item.evidence}")
     }
     if lines.is_empty() { "No follow-ups recorded or observed." } else { std.text.join(lines,"\n") }
@@ -154,4 +170,19 @@ priv fn follow_cli(args:Vec<str>) -> u8 needs {std.sys.Stdio,std.sys.Clock,std.s
     let output = if json { std.json.encode(result) } else { follow_text(result) }
     std.sys.Stdio.write_out("$output\n") ?? return 1
     if result.ok { 0 } else { 1 }
+}
+
+test "follow-ups retain old questions, flag silent workers and exclude cached guesses" {
+    let list = FollowList {}
+    let stamp = "2026-01-01T00:00:00Z"
+    let worker = Obs {state:"working",updated_at:stamp.clone()}
+    let now = timestamp(stamp)+1800000
+    add_attention(mut list,[Work {item:worker.clone()},Work {item:Obs {cached:true,..worker.clone()}},
+        Work {item:Obs {state:"archived",pending_questions:true}},
+        Work {item:Obs {state:"working",updated_at:"invalid"}}],now)
+    assert list.items.len() == 2
+    assert list.items[0].status.contains("no update") && list.items[1].status == "unanswered question"
+    let f = Follow {id:"demo",at:now,owner:"codex",kind:.Review,progress:.Active}
+    assert !follow_item(f,now+86399999,"").overdue
+    assert follow_item(f,now+86400000,"").overdue
 }

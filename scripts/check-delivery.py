@@ -147,7 +147,8 @@ def exercise(root, thread, turn, mode, real):
     attempts.write_text("")
     master, slave = pty.openpty()
     fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack("HHHH",28,80,0,0))
-    proc = subprocess.Popen([root/"bridge_blood","start"],env=env,cwd=root,stdin=slave,stdout=slave,stderr=slave)
+    launch = ["remote-start","11111111-1111-4111-8111-111111111111"] if mode=="mismatch" else ["start"]
+    proc = subprocess.Popen([root/"bridge_blood",*launch],env=env,cwd=root,stdin=slave,stdout=slave,stderr=slave)
 
     def frame(key="", expected=""):
         if key:
@@ -164,7 +165,8 @@ def exercise(root, thread, turn, mode, real):
     answer = 'Hold "fixture-answer" \\ test 語'
     reviewed = "Q1: "+answer
     try:
-        frame("", "Synthetic")
+        first = frame("", "Synthetic")
+        if mode=="mismatch": assert "REMOTE" in first
         frame("\r","Q1: Continue?")
         frame("a","ANSWER QUESTIONS")
         frame("\r","ANSWER 1/1")

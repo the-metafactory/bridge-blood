@@ -1,0 +1,23 @@
+namespace bridge_blood
+
+// SSH transports the operator's terminal. No worker command, input text or
+// repository path is constructed as a shell command on the originating host.
+priv fn remote_workspace(alias:str,server:str) -> u8 needs {std.sys.Process,std.sys.Stdio} {
+    if !valid_rex_label(alias) || !full_id(server,"") || !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(1) {
+        return operation_error("Use a terminal, an SSH host alias and the expected Rex host UUID.")
+    }
+    let cmd = std.sys.command("/usr/bin/ssh")
+    let entry = r#"exec /usr/bin/env -u BRIDGE_INSTANCE -u BRIDGE_EXPECT_PAIR -u REX_SERVER -u BRIDGE_LAPTOP_REX PATH="$HOME/.local/bin:/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin" "$HOME/.local/bin/bridge_blood" remote-start"#
+    for arg in ["-t","-x","-a","-oBatchMode=yes","-oStrictHostKeyChecking=yes","-oClearAllForwardings=yes",
+        "-oConnectTimeout=8","--",alias.clone(),"$entry $server"] { std.sys.arg(mut cmd,arg) }
+    let child = std.sys.spawn_io(cmd,std.sys.SpawnOptions {stdin:.Inherit,stdout:.Inherit,stderr:.Inherit,
+        own_group:false,reset_sigpipe:true}) ?? return operation_error("SSH unavailable.")
+    let status = child.wait() ?? return operation_error("Remote connection lost. Check remote history before retrying.")
+    if status == (std.sys.Exit.Code {code:0}) { 0 } else { operation_error("Remote workspace unavailable or disconnected. No automatic retry.") }
+}
+
+priv fn matches_server(server:str) -> bool needs {std.sys.Process,std.sys.Clock} {
+    if !full_id(server,"") { return false }
+    let body = rex_request(["whoami","--json"],std.sys.Clock.now())
+    valid_document(body) && jtext(std.json.Cursor.new(body),"host_id") == server
+}
