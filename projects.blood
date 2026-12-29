@@ -83,9 +83,13 @@ priv fn dispatch_job(job:JobProposal) -> JobResult
     if !store_follow(f,.None) { return JobResult {message:"Tracking unavailable. Nothing started."} }
     let args:Vec<str> = ["new","work-$id","--json","--shell=none","--cwd",job.path.clone(),"--",
         "/usr/bin/env","-u","BRIDGE_INSTANCE","-u","BRIDGE_EXPECT_PAIR",program.clone()]
-    if (job.review && !review_args(mut args,f)) || std.sys.Clock.now() >= job.expires {
+    let report = report_path(f.id)
+    if (job.review && !prepare_review_files(report)) || std.sys.Clock.now() >= job.expires {
         let _ = progress_follow(mut f,.Failed,now_ms())
         return JobResult {message:"Cannot prepare launch. Nothing started."}
+    }
+    if job.review {
+        for arg in review_args(report,f.revision) { args.push(arg.clone()) }
     }
     let body = launch_rex(args)
     let root = std.json.Cursor.new(body)

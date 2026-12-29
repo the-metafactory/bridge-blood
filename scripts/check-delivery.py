@@ -133,6 +133,31 @@ def prepare(root, real):
     return thread, turn
 
 
+def check_consumption(root, env, thread, request, real):
+    setting = root/"mode"
+
+    def observe():
+        out = subprocess.check_output([root/"bridge_blood","followups","--id",request,"--json"],
+                                      cwd=root,env=env,text=True,timeout=15)
+        assert "fixture-answer" not in out
+        item, = json.loads(out)["items"]
+        assert item["target"]==thread and item["id"]==request
+        return item
+    if real:
+        assert observe()["evidence"] == "checked" and observe()["status"] == "queued"
+        CODEX["exercise"](root/".codex", thread, False, consume=True)
+        assert observe()["status"] == "consumed · turn completed"
+        assert observe()["evidence"] == "recorded"
+    else:
+        setting.write_text("unrelated")
+        assert observe()["evidence"] == "unknown"
+        setting.write_text("active-reply")
+        assert observe()["status"] == "consumed · work resumed"
+        setting.write_text("completed-reply")
+        assert observe()["status"] == "consumed · turn completed"
+        assert observe()["evidence"] == "recorded"
+
+
 def exercise(root, thread, turn, mode, real):
     env = dict(PATH=str(root), HOME=str(root), CODEX_HOME=str(root/".codex"),
                XDG_STATE_HOME=str(root/("state-"+mode)), NO_COLOR="1", SECRET="private", BRIDGE_DEMO="0")
@@ -154,6 +179,21 @@ def exercise(root, thread, turn, mode, real):
 
     answer = 'Hold "fixture-answer" \\ test 語'
     reviewed = "Q1: "+answer
+
+    def check_restart_guard():
+        nonlocal proc
+        # New Bridge process and an empty queue cannot authorize a second send.
+        setting.write_text("")
+        frame("\x03",end=b"\x1b[?1049l")
+        assert proc.wait(timeout=3) == 0
+        proc = subprocess.Popen([root/"bridge_blood","start"],env=env,cwd=root,stdin=slave,stdout=slave,stderr=slave)
+        frame("", "Synthetic")
+        open_answer()
+        frame(answer+"\r","UNSENT REPLY")
+        frame("s","QUEUE IN LOCAL CODEX?")
+        frame("y","Already attempted")
+        assert len(attempts.read_text().splitlines())==1
+
     try:
         first = frame("", "Synthetic")
         if mode=="mismatch": assert "REMOTE" in first
@@ -192,37 +232,10 @@ def exercise(root, thread, turn, mode, real):
         saved, = state.glob("*.json")
         assert saved.stat().st_mode & 0o777 == 0o600
         assert "fixture-answer" not in saved.read_text()
-        def observe():
-            out = subprocess.check_output([root/"bridge_blood","followups","--id",request,"--json"],
-                                          cwd=root,env=env,text=True,timeout=15)
-            assert "fixture-answer" not in out
-            item, = json.loads(out)["items"]
-            assert item["target"]==thread and item["id"]==request
-            return item
-        if real:
-            assert observe()["evidence"] == "checked" and observe()["status"] == "queued"
-            CODEX["exercise"](root/".codex", thread, False, consume=True)
-            assert observe()["status"] == "consumed · turn completed"
-            assert observe()["evidence"] == "recorded"
-        elif not mode:
-            setting.write_text("unrelated")
-            assert observe()["evidence"] == "unknown"
-            setting.write_text("active-reply")
-            assert observe()["status"] == "consumed · work resumed"
-            setting.write_text("completed-reply")
-            assert observe()["status"] == "consumed · turn completed"
-            assert observe()["evidence"] == "recorded"
-            # New Bridge process and an empty queue cannot authorize a second send.
-            setting.write_text("")
-            frame("\x03",end=b"\x1b[?1049l")
-            assert proc.wait(timeout=3) == 0
-            proc = subprocess.Popen([root/"bridge_blood","start"],env=env,cwd=root,stdin=slave,stdout=slave,stderr=slave)
-            frame("", "Synthetic")
-            open_answer()
-            frame(answer+"\r","UNSENT REPLY")
-            frame("s","QUEUE IN LOCAL CODEX?")
-            frame("y","Already attempted")
-            assert len(attempts.read_text().splitlines())==1
+        if not mode:
+            check_consumption(root, env, thread, request, real)
+            if not real:
+                check_restart_guard()
         assert not (root/"unexpected").exists()
     finally:
         proc.terminate()
