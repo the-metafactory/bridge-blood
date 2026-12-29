@@ -126,7 +126,7 @@ priv fn change_gate(key: str, off: bool, before: DrainPreview) -> u8 needs {std.
         home, config:original, deadline }
     let result = execute_gate(request)
     if result.verified {
-        let gate = if off { "open" } else { "drained" }
+        let gate = gate_name(desired)
         std.sys.Stdio.write_out("Verified local map $key is $gate.\n") ?? return 1
         return 0
     }

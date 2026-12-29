@@ -391,6 +391,22 @@ priv fn client_screen(w: Workspace, width: u64, height: u64, color: bool) -> str
     std.text.join(out, "\n")
 }
 
+priv fn list_help(demo:bool,width:u64) -> str {
+    let history = if demo { "" } else { " h history" }
+    if width >= 76 { return "Enter view f filter / find x clear p pin s info c sleep$history r q quit" }
+    if width >= 45 { return "f filter / find s info c sleep$history q" }
+    "f filter / find c sleep$history q"
+}
+
+test "list help fits each width and advertises history only in live mode" {
+    for width in [35u64,44,45,75,76,100] {
+        for demo in [true,false] {
+            let help = list_help(demo,width)
+            assert fit_cell(help,width).trim() == help && help.contains("h history") != demo
+        }
+    }
+}
+
 priv fn terminal_fits(columns:u64,height:u64) -> bool {
     columns >= 36 && height >= 10
 }
@@ -537,12 +553,7 @@ priv fn screen(w: Workspace, columns: u64, height: u64, color: bool) -> str {
         "filters" => "↑↓ field  Space change  Enter save  b back",
         "search" => "Enter save   Ctrl-U clear   Esc cancel",
         "list" if !w.composer.key.is_empty() => "a resume reply  Enter view  q quit",
-        "list" if !w.demo && width >= 76 => "↑↓ Enter view f filter / find p pin s info c sleep h history r reload q quit",
-        "list" if !w.demo && width >= 45 => "f filter / find s info c sleep h history q",
-        "list" if !w.demo => "f filter / find h history s info q",
-        "list" if width >= 76 => "↑↓ Enter view f filter / search x clear p pin s info c sleep r reload q quit",
-        "list" if width >= 45 => "f filter / find x clear s info c sleep q quit",
-        "list" => "f filter / find s info c sleep q",
+        "list" => list_help(w.demo,width),
         "sleep" if w.demo => "b back ↑↓ scroll d laptop q quit",
         "sleep" => "b back ↑↓ scroll r refresh q quit",
         _ => "b back (Esc)   ↑↓ scroll   q quit",
