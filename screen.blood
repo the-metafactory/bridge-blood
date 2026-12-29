@@ -422,6 +422,7 @@ priv fn screen(w: Workspace, columns: u64, height: u64, color: bool) -> str {
     if !terminal_fits(columns,height) { return fit_cell("Bridge · enlarge terminal", if columns > 0 { columns - 1 } else { 0 }) }
     let width = columns - 1
     if w.page == "job" { return job_screen(w.job,width,height) }
+    if w.page == "inbox" { return inbox_screen(w,width,height,color) }
     if history_page(w.page) { return history_screen(w,width,height,color) }
     if w.page == "control" { return control_screen(w.control,width,height,color) }
     if w.page == "compose" { return compose_screen(w,width,height,color) }
@@ -557,7 +558,10 @@ priv fn screen(w: Workspace, columns: u64, height: u64, color: bool) -> str {
     } else if lost && w.page == "list" {
         if w.rows.is_empty() { "No rows · x clear or r refresh" } else { "↑↓ or j/k to choose · ${w.rows.len()} rows" }
     } else { w.notice.clone() }
-    out.push(fit_cell(status, width))
+    if w.page == "list" && !w.inbox_banner.is_empty() {
+        let line = if status.is_empty() { w.inbox_banner.clone() } else { "${w.inbox_banner} · $status" }
+        out.push(decorate(fit_cell(line,width),215,color))
+    } else { out.push(fit_cell(status, width)) }
     let footer = match w.page {
         "filters" => "↑↓ field  Space change  Enter save  b back",
         "search" => "Enter save   Ctrl-U clear   Esc cancel",

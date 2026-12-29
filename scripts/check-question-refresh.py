@@ -129,7 +129,7 @@ def exercise(tmp):
                              {"window": "other"}, {"host": "foreign"}):
                 action = dict(action="bridge_detect", block_id=block, args=expected_args | mismatch)
                 response = json.loads(run("api", "call", "-s", session, "client.action", json.dumps(action)))
-                assert response == {"client_actions": [], "result": {"pending": case in positives and not mismatch}}, (case, mismatch)
+                assert response == {"client_actions": [], "result": {"pending": case in positives and not mismatch, "checked": not mismatch}}, (case, mismatch)
         for expected in (True, False):
             if not expected:
                 config.write_text("")

@@ -40,7 +40,7 @@ pub fn main() -> u8 {
         }
         for arg in args {
             if arg != "--once" && arg != "--demo" && arg != "start" && arg != "demo" {
-                std.sys.Stdio.eprintln("Usage: bridge [start|demo|--demo] [--once] | remote <ssh-alias> <rex-host-uuid> | projects <directory> [--json] | projects --start <repo> <sha> | handoff --review <repo> <sha> | handoff (--report|--verify) <id> | (request-review|request-project) <repo> <sha> | followups [--id <uuid>] [--json] | history [--id <id>] [--json] | drain (--preview|--apply|--off) <map-key> | (request-pause|request-resume|request-stop) <target-key> | launch | defer <objective-id> | deferrals [--json] | suggest --demo [--brief] [--json] | propose --demo <id> [--json] | handoff --demo [reconnect|expired|incomplete|recovered] [--json] | sleep [--once] [--demo] | status [--brief|--all] | selected | inspect [key] [--json]")
+                std.sys.Stdio.eprintln("Usage: bridge [start|demo|--demo] [--once] | monitor --help | inbox | remote <ssh-alias> <rex-host-uuid> | projects <directory> [--json] | projects --start <repo> <sha> | handoff --review <repo> <sha> | handoff (--report|--verify) <id> | (request-review|request-project) <repo> <sha> | followups [--id <uuid>] [--json] | history [--id <id>] [--json] | drain (--preview|--apply|--off) <map-key> | (request-pause|request-resume|request-stop) <target-key> | launch | defer <objective-id> | deferrals [--json] | suggest --demo [--brief] [--json] | propose --demo <id> [--json] | handoff --demo [reconnect|expired|incomplete|recovered] [--json] | sleep [--once] [--demo] | status [--brief|--all] | selected | inspect [key] [--json]")
                 return if arg == "--help" { 0 } else { 2 }
             }
         }
@@ -64,6 +64,8 @@ priv fn live_command(args:Vec<str>) -> Option<u8> needs {
     if args.is_empty() { return .None }
     let demo = demo_env()
     match args[0] {
+        "monitor" | "inbox" => .Some(if demo { 2 } else { monitor_cli(args) }),
+        "monitor-sample" if args.len() == 2 => .Some(if demo { 2 } else { monitor_sample(args[1]) }),
         "projects" => .Some(if demo { 2 } else { projects_cli(args) }),
         "followups" => .Some(if demo { 2 } else { follow_cli(args) }),
         "remote" => .Some(if demo || args.len() != 3 { 2 } else { remote_workspace(args[1],args[2]) }),

@@ -15,7 +15,7 @@ priv fn observed_reply(reply:str,f:Follow) -> Option<Progress> {
             if jtext(item,"type") != "userMessage" || jtext(item,"clientId") != f.id { continue }
             return .Some(match jtext(turn,"status") {
                 "completed" => .Returned, "inProgress" => .Active,
-                "failed" | "interrupted" => .Failed, _ => .Consumed,
+                "failed" => .Failed, "interrupted" => .Interrupted, _ => .Consumed,
             })
         }
     }
@@ -39,6 +39,7 @@ priv fn progress_text(f:Follow) -> str {
         .Uncertain => "uncertain", .Queued => "queued", .Consumed => "consumed",
         .Active => if f.kind == .Review { "review session created" } else { "consumed · work resumed" },
         .Returned => if f.kind == .Review { "report ready · unverified" } else { "consumed · turn completed" },
+        .Interrupted => "consumed · turn interrupted",
         .Failed => match f.kind {
             .Project => "launch failed", .Review => "review failed", .Reply => "consumed · turn failed",
         },
@@ -47,7 +48,7 @@ priv fn progress_text(f:Follow) -> str {
 }
 
 priv fn pending_reply(f:Follow) -> bool {
-    f.kind == .Reply && f.progress != .Returned && f.progress != .Failed
+    f.kind == .Reply && f.progress != .Returned && f.progress != .Failed && f.progress != .Interrupted
 }
 
 priv fn recheck_reply(mut f:Follow) -> str needs {std.sys.Clock,std.sys.Process,std.sys.Env,std.sys.Fs,std.os.Libc} {
@@ -56,7 +57,7 @@ priv fn recheck_reply(mut f:Follow) -> str needs {std.sys.Clock,std.sys.Process,
     close_codex(move child)
     let .Some(next) = observed else { return "unknown" }
     if (f.progress == .Active || f.progress == .Consumed) && next == .Queued { return "conflicting evidence" }
-    let finished = if next == .Returned || next == .Failed { now_ms() } else { 0 }
+    let finished = if next == .Returned || next == .Failed || next == .Interrupted { now_ms() } else { 0 }
     if !progress_follow(mut f,next,finished) { return "update failed" }
     "checked"
 }

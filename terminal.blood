@@ -13,6 +13,7 @@ priv fn terminal_keys(mut w: Workspace, input: str) -> str needs {std.sys.Fs, st
         refuse_remote(mut w)
         return "draw"
     }
+    if !w.demo && (w.page == "inbox" || (w.page == "list" && input == "i")) { return inbox_key(mut w,input) }
     if w.page == "job" { return job_key(mut w,input) }
     if history_page(w.page) || ((input == "u" || input == "h") && w.page == "list" && !w.demo) {
         return history_keys(mut w,input)
@@ -103,6 +104,7 @@ priv fn interact(mut w: Workspace, pair: Pair, listener: i32) needs {
     let events: Vec<std.sys.PollEvent> = []
     let pending = true
     let reload = true
+    let next_inbox:u64 = 0
     let next_refresh: u64 = 0
     while true {
         if std.sys.Signals.try_recv(signals)? is .Some(_) { break }
@@ -114,6 +116,15 @@ priv fn interact(mut w: Workspace, pair: Pair, listener: i32) needs {
             reload = false
         }
         if w.page == "control" && expire_control(mut w.control,std.sys.Clock.now()) { pending = true }
+        if !w.demo && (w.page == "list" || w.page == "inbox") && std.sys.Clock.now() >= next_inbox {
+            let label = inbox_label(inbox_view(),now_ms()/1000)
+            if w.inbox_banner != label {
+                w.inbox_banner = move label
+                if w.page == "inbox" { w.inbox_message = "Inbox updated · r refresh" }
+                pending = true
+            }
+            next_inbox = std.sys.Clock.now()+3000000000
+        }
         let size = std.sys.Tty.winsize(stdin)?
         let remote = !w.remote_server.is_empty()
         let height = size.rows.to_u64()
@@ -128,6 +139,7 @@ priv fn interact(mut w: Workspace, pair: Pair, listener: i32) needs {
             let heading = if remote && columns > 0 { "${fit_cell("REMOTE · ${w.remote_server}",columns-1)}\x1b[K\r\n" } else { "" }
             let frame = screen(w, columns, height, color).replace("\n", "\x1b[K\r\n")
             std.sys.Stdio.write_out("\x1b[H${heading}${frame}\x1b[K\x1b[J")?
+            w.inbox_shown = w.page == "inbox" && terminal_fits(columns,height)
             w.job.shown = w.page == "job" && terminal_fits(columns,height) && job_lines(w.job,columns-1).len() <= height
             w.control.presented = w.page == "control" && control_fits(w.control,columns,height)
             w.nav_presented = w.page == "clients" && terminal_fits(columns,height)
@@ -157,6 +169,7 @@ priv fn run_workspace(simulated: bool, once: bool, server:str = "") needs {
     w.remote_server = server.clone()
     if once {
         refresh(mut w, Pair {})
+        if !w.demo { w.inbox_banner = inbox_label(inbox_view(),now_ms()/1000) }
         let h = if w.rows.len() < 18 { 28 } else { w.rows.len()+10 }
         std.sys.Stdio.write_out("${screen(w, 120, h, false)}\n")?
         return

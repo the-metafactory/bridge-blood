@@ -1,4 +1,4 @@
--- Run inside the terminal's Rex server. Only the Boolean result leaves this action.
+-- Run inside the terminal's Rex server. Only Boolean flags leaves this action.
 local pending_questions = require("bridge_questions")
 
 local function check(ctx, expected)
@@ -33,12 +33,17 @@ local function check(ctx, expected)
   if not data or data.id or type(data.content) ~= "string" then return false end
   local text = data.content:sub(-4096)
   while #text > 0 and text:byte(1) >= 128 and text:byte(1) < 192 do text = text:sub(2) end
-  return pending_questions(text) == true and same_turn()
+  local pending = pending_questions(text) == true
+  if same_turn() then return pending, true end
+  return false
 end
 
 rex.action{
   name = "bridge_detect",
   title = "Check Bridge Turn for Questions",
   args = {host="string",window="string",pid="integer",name="string",at="string"},
-  run = function(ctx, expected) return {pending=check(ctx, expected) == true} end,
+  run = function(ctx, expected)
+    local pending, checked = check(ctx, expected)
+    return {pending=pending == true, checked=checked == true}
+  end,
 }

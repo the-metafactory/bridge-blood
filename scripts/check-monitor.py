@@ -1,0 +1,164 @@
+"""Deterministic monitoring, privacy, PTY and receiver checks without notification delivery."""
+from datetime import datetime
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import uuid
+from unittest.mock import patch
+
+from pty_harness import open_terminal, read_frame, REDRAW
+
+BASE = Path(__file__).resolve().parents[1]
+BINARY = BASE/"bridge_blood"
+sys.path.insert(0, str(BASE/"monitor"))
+
+
+def stamp(value):
+    return int(datetime.fromisoformat(value).replace(tzinfo=policy.ZONE).timestamp())
+
+
+def fixture(now):
+    row = dict(status="done", state="decision", question=True, checked=True, eligible=True,
+               title="private-title", session="s1", id="p1", attempt="", pid=1, at=now*1000, notice=False)
+    return dict(sources=[dict(host="Mini", source="rex", coverage="ready", rows=[row])],
+                records=[], tracking=True)
+
+
+def policy_tests():
+    for day in ("2026-03-29","2026-10-25"):
+        for clock, expected in (("07:59",False),("08:00",True),("17:59",True),("18:00",False)):
+            assert policy.daytime(stamp(day+"T"+clock)) == expected
+    now = stamp("2026-12-30T07:59")
+    state = policy.initial()
+    state.update(enabled=True, notify=True)
+    sample = fixture(now)
+    row = sample["sources"][0]["rows"][0]
+    policy.reconcile(state,sample,now)
+    baseline = policy.initial()
+    policy.reconcile(baseline, dict(sources=[],tracking=False,records=[]), now)
+    old = fixture(now-100)
+    old["sources"][0]["rows"][0].update(question=False,state="review")
+    policy.reconcile(baseline,old,now+60)
+    assert not policy.view(baseline,now+60)["rows"]
+    assert not policy.view(state,now)["notify"]
+    now += 60
+    for _ in range(100):
+        policy.reconcile(state,sample,now)
+    view = policy.view(state,now)
+    ref, = view["pending"]
+    assert view["brief"] == [ref]
+    assert "private-title" not in json.dumps(policy.view(state,now,True))
+    with patch.object(service,"native",return_value="accepted") as native:
+        service.present(view,now)
+        service.present(view,now)
+        native.assert_called_once_with(1,0)
+    row.update(question=False, checked=False)
+    policy.reconcile(state,sample,now+60)
+    assert not policy.view(state,now+60)["pending"]
+    row.update(question=True,checked=True)
+    policy.reconcile(state,sample,now+120)
+    assert policy.view(state,now+120)["pending"] == [ref]
+    snooze = dict(action="snooze",ref=ref,nonce=uuid.uuid4().hex)
+    policy.apply(state,snooze,now+120)
+    policy.apply(state,snooze,now+120)
+    now += 3720
+    policy.reconcile(state,sample,now-1)
+    assert not policy.view(state,now-1)["pending"]
+    policy.reconcile(state,sample,now)
+    wake, = policy.view(state,now)["pending"]
+    assert wake != ref
+    for m in range(1,65):
+        policy.reconcile(state,sample,now+60*m)
+    now += 64*60
+    reminder, = policy.view(state,now)["pending"]
+    assert reminder.endswith(".3")
+    policy.apply(state,dict(action="ack",ref=reminder,nonce=uuid.uuid4().hex),now)
+    assert not policy.view(state,now)["pending"]
+    row["at"] += 10000
+    policy.reconcile(state,sample,now+1)
+    assert len(policy.view(state,now+1)["pending"]) == 1
+    row.update(question=False, checked=True)
+    policy.reconcile(state,sample,now+2)
+    assert not policy.view(state,now+2)["pending"]
+    row.update(status="error",state="decision",eligible=False)
+    sample["records"].append(dict(id="review",kind="review",progress="failed",at=123))
+    policy.reconcile(state,sample,now+3)
+    assert len(policy.view(state,now+3)["pending"]) == 2
+    policy.reconcile(state,dict(sources=[],tracking=False,records=[]),now+4)
+    assert not policy.view(state,now+4)["pending"]
+    assert policy.view(state,now+4)["rows"]
+    sample["records"][0].update(progress="active",report=True)
+    evening = stamp("2026-12-30T17:30")
+    policy.reconcile(state,sample,evening)
+    assert policy.view(state,evening)["brief"]
+    assert not policy.view(state,evening+151)["notify"]
+
+
+def integration():
+    import time
+    now = int(time.time())
+    device = uuid.uuid4().hex
+    with storage.transaction() as state:
+        state["enabled"] = True
+        state["devices"][device] = 0
+        policy.reconcile(state,fixture(now),now)
+    with storage.lock("sample.lock"):
+        try:
+            with storage.lock("sample.lock",False):
+                raise AssertionError("concurrent writer")
+        except BlockingIOError:
+            pass
+    def run(*args):
+        return subprocess.check_output([BINARY,*args],text=True,timeout=15,cwd="/tmp")
+    data = json.loads(run("inbox","--json"))
+    ref, = data["pending"]
+    assert "private-title" in run("inbox")
+    remote = feed.serve(device,dict(action="pull"),now)
+    assert "private-title" not in json.dumps(remote) and remote["pending"] == [ref]
+    for req in [dict(action="launch"),dict(action="pull",extra="bad"),dict(action="ack")]:
+        try:
+            feed.serve(device,req,now)
+            raise AssertionError("bad request")
+        except ValueError:
+            pass
+    master, slave = open_terminal(25,100)
+    proc = subprocess.Popen([BINARY,"start"],cwd=BASE,stdin=slave,stdout=slave,stderr=slave)
+    try:
+        read_frame(master,"1 urgent","",REDRAW)
+        read_frame(master,"BRIDGE / INBOX","i",REDRAW)
+        read_frame(master,"Saved · ack","a",REDRAW)
+        assert not feed.serve(device,dict(action="pull"),now+1)["pending"]
+        read_frame(master,"","q",b"\x1b[?1049l")
+        assert proc.wait(timeout=5)==0
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        os.close(master)
+        os.close(slave)
+    with storage.transaction() as state:
+        del state["devices"][device]
+    try:
+        feed.serve(device,dict(action="pull"),now)
+        raise AssertionError("revoked key")
+    except ValueError:
+        pass
+    ledger = storage.ROOT/"ledger.json"
+    assert ledger.stat().st_mode & 0o777 == 0o600
+    ledger.write_text("{}")
+    assert subprocess.run([BINARY,"inbox"],capture_output=True).returncode != 0
+    assert ledger.read_text()=="{}"
+
+
+with tempfile.TemporaryDirectory() as folder:
+    os.environ.update(XDG_STATE_HOME=folder,HOME=folder,PATH="/usr/bin:/bin",BRIDGE_DEMO="0")
+    for k in ("BRIDGE_INSTANCE","BRIDGE_LAPTOP_REX","SOMA_HOME","BRIDGE_EXPECT_PAIR"):
+        os.environ.pop(k,None)
+    import policy, storage, service, feed
+    storage.prepare()
+    policy_tests()
+    integration()
+    print("PASS · Zurich gates, dedup, snooze, reminder, failure, digest, receiver, PTY, locks, corruption")

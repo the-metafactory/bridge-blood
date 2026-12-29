@@ -143,6 +143,7 @@ pub fn ranger_snapshot(host: str, body: str, now: i64) -> Reading {
                         continue
                     }
                     prev.state = "limited"
+                    prev.monitor_status = ""
                     prev.detail = "Conflicting attempt"
                     let _ = reading.items.replace(idx,move prev) ?? return bad
                     reading.coverage = "partial"
@@ -150,6 +151,7 @@ pub fn ranger_snapshot(host: str, body: str, now: i64) -> Reading {
                     attempts.insert(attempt.clone(),reading.items.len())
                     key.push(attempt.clone())
                     obs.id = std.json.encode(key)
+                    if !stale { obs.monitor_status = status.clone() }
                     obs.session_id = move session
                     obs.attempt_id = attempt.clone()
                     if event >= 0 { obs.updated_at = move updated }

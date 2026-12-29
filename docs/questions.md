@@ -33,7 +33,7 @@ If `bridge_detect` is already installed and only the question rules changed, bac
 
 ## Evidence and limits
 
-The action checks the exact host, session, window, block, foreground Claude or Codex process, and timestamp of its completed report. It checks them again before returning a positive result. Rex formats the terminal on its own server. The classifier examines a UTF-8 suffix of at most 4,096 bytes. The action returns only a Boolean field named `pending`. No background terminal text is forwarded to Bridge, stored in the inventory, or included in paired replies.
+The action checks the exact host, session, window, block, foreground Claude or Codex process, and timestamp of its completed report. It checks them again before returning a positive result. Rex formats the terminal on its own server. The classifier examines a UTF-8 suffix of at most 4,096 bytes. The action returns two Boolean flags. `pending` means a question was detected. `checked` distinguishes a verified negative from an unavailable check. An older detector can still signal a positive result. No background terminal text is forwarded to Bridge, stored in the inventory, or included in paired replies.
 
 A question is a hint. Older text, examples and unusual formatting can mislead the detector. A missing action, stale owner, changed turn, oversized terminal or unsupported prompt leaves the original turn status in place. Each refresh recomputes the flag. Opening details is a separate, explicit read of a short terminal excerpt.
 

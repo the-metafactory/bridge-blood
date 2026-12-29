@@ -1,0 +1,79 @@
+"""Receiver capabilities: read redacted alerts, acknowledge, snooze, archive."""
+import json
+import re
+import subprocess
+import sys
+import time
+import uuid
+
+import policy
+from storage import ROOT, read, transaction, publish
+
+DEVICE = r"[a-f0-9]{32}"
+REF = DEVICE + r"\.[1-9][0-9]{0,8}"
+
+
+def validate(request):
+    if request == {"action": "pull"}:
+        return
+    if set(request) != {"action","ref","nonce"} or request["action"] not in ("ack","snooze","archive"):
+        raise ValueError("Invalid action")
+    if not re.fullmatch(REF, request["ref"]) or not re.fullmatch(DEVICE, request["nonce"]):
+        raise ValueError("Invalid reference")
+
+
+def serve(device, request, now):
+    validate(request)
+    refresh = now if not device or request["action"] != "pull" else None
+    with transaction(refresh) as state:
+        if device and device not in state["devices"]:
+            raise ValueError("Unpaired device")
+        if device:
+            state["devices"][device] = now
+        if request["action"] != "pull":
+            if not policy.view(state, now)["fresh"]:
+                raise ValueError("Monitor unavailable")
+            policy.apply(state, request, now)
+        result = policy.view(state, now, remote=bool(device))
+    return result
+
+
+def forced(device):
+    import os
+    import signal
+    if os.getenv("SSH_ORIGINAL_COMMAND") or not re.fullmatch(DEVICE, device):
+        raise ValueError("Only the Bridge feed is available")
+    signal.alarm(8)
+    raw = sys.stdin.buffer.readline(1025)
+    if len(raw) > 1024 or not raw.endswith(b"\n"):
+        raise ValueError("Invalid request")
+    print(json.dumps(serve(device, json.loads(raw), int(time.time()))))
+
+
+def exchange(host, request):
+    validate(request)
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,200}", host):
+        raise ValueError("Expected a verified Mini hostname")
+    args = ["/usr/bin/ssh", "-F", "/dev/null", "-T", "-a", "-x", "-oBatchMode=yes",
+            "-oConnectTimeout=5", "-oStrictHostKeyChecking=yes", "-oClearAllForwardings=yes",
+            "-oIdentitiesOnly=yes", "-oIdentityAgent=none", "-i", str(ROOT/"device"), "--", host]
+    raw = subprocess.run(args, input=json.dumps(request)+"\n", text=True, capture_output=True,
+                         timeout=10, check=True).stdout
+    if len(raw) > 4*1024*1024:
+        raise ValueError("Oversize feed")
+    result = json.loads(raw)
+    if not isinstance(result.get("rows"), list) or not isinstance(result.get("pending"), list):
+        raise ValueError("Invalid feed")
+    return result
+
+
+def inbox(action="pull", ref=None):
+    request = dict(action=action)
+    if ref:
+        request.update(ref=ref, nonce=uuid.uuid4().hex)
+    config = read("receiver.json", None)
+    if not config:
+        return serve("", request, int(time.time()))
+    result = exchange(config["host"], request)
+    publish(result, int(time.time()))
+    return result

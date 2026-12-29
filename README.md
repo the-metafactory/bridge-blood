@@ -2,6 +2,12 @@
 
 A native terminal workspace for seeing which agent sessions need a decision, what is ready for review and where the evidence came from. This is an experimental sibling of [the-metafactory/bridge](https://github.com/the-metafactory/bridge), based on local revision `65a0705`. The executable runs without Bun or Node.
 
+## Alerts and shared inbox
+
+Press **i** on the live list to open the inbox. Select with **j/k**, acknowledge with **a**, snooze one hour with **z**, archive a terminal result with **A**, refresh with **r** and return with **b**. The alert line updates without moving your selection. Acknowledging never answers a worker.
+
+The optional [Mini monitor and paired laptop receiver](docs/monitor.md) continue when you close Bridge. They use macOS Python 3.9+ and a small signed Swift notification app. The existing non-monitor commands still run in Blood. Notifications require opt-in and macOS permission. See the [design rationale](docs/proactive-monitoring.md).
+
 ## Try a simulated workspace
 
 The package pins [Blood v0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25), a pre-alpha toolchain. Install the archive for your host, keep `blood` beside its bundled `std-store` and put its directory on `PATH`. Run these commands from the checkout root. The current target is macOS with a Unix terminal.
@@ -123,7 +129,7 @@ The JSON workload counts keep the underlying states. A Rex summary with `turnFin
 
 ### Questions at the end of a turn
 
-Install the [Rex question action](docs/questions.md) on each host you want to check, including the laptop if configured. During refresh the action checks only eligible turns marked done by a verified foreground Claude or Codex process. It looks for explicit closing questions on the pane’s host. The background check returns a flag without sending terminal text to Bridge. Only a positive flag reaches the workload as `pendingQuestions: true`. Bridge counts these rows as decisions and keeps them visible even after 72 hours. The check runs again on refresh.
+Install the [Rex question action](docs/questions.md) on each host you want to check, including the laptop if configured. During refresh the action checks only eligible turns marked done by a verified foreground Claude or Codex process. It looks for explicit closing questions on the pane’s host. The background check returns a flag without sending terminal text to Bridge. Only a positive flag reaches the workload as `pendingQuestions: true`. Bridge counts these rows as decisions and keeps them visible even after 72 hours. The check runs again on refresh. The optional monitor also samples this signal independently.
 
 Older builds, missing actions, changes in agent or status, unsupported programs and oversized output can leave a turn unconfirmed. The check can miss informal wording or older questions. A missing flag never establishes that a reply is unnecessary. Press **Enter** on a specific row to see an available excerpt, then **o** to check the current context in Rex. Saved **Finished** status filters still match **Turn ended**.
 
@@ -260,7 +266,7 @@ Use `./bridge_blood deferrals` to list active preferences. The `--json` form ret
 
 The local file is `$XDG_STATE_HOME/bridge-blood/deferrals.json`, falling back to `~/.local/state/bridge-blood/deferrals.json`. Both commands reject `BRIDGE_DEMO=1`. Synthetic suggestions ignore live preferences.
 
-A suggestion can return early in a requested briefing when Ivy verifies that the same objective’s blocker cleared or its deadline changed after the deferral. Bridge sends no background notifications and never executes project setup.
+A suggestion can return early in a requested briefing when Ivy verifies that the same objective’s blocker cleared or its deadline changed after the deferral. Suggestion deferrals generate no notifications or project launches.
 
 ### Try the synthetic examples
 
@@ -327,7 +333,7 @@ The following handoff rules guide the simulations and future implementation. The
 - **Q69 · Setup approval.** When the operator selects an idea, assess its scope and existing resources. Propose the smallest useful setup and wait for explicit approval before creating anything.
 - **Q70 · When to suggest.** Offer ideas only on request or in an explicitly opened briefing. Exclude them from decision counts and automated reporting.
 - **Q71 · What comes first.** Prioritize unblocking or finishing existing work. Leave room in a briefing for at most one new idea, including exploratory themes, when supported by evidence.
-- **Q72 · “Not now.”** Leave the suggestion out of briefings for seven days. It can return sooner if a blocker for that same objective verifiably clears or its deadline changes. In either case, show it only at the next requested briefing. The [local preference](#defer-one-suggestion) survives sessions on the Mini. Bridge sends no background notifications.
+- **Q72 · “Not now.”** Leave the suggestion out of briefings for seven days. It can return sooner if a blocker for that same objective verifiably clears or its deadline changes. In either case, show it only at the next requested briefing. The [local preference](#defer-one-suggestion) survives sessions on the Mini. No background notification is generated for the deferred suggestion.
 - **Q73 · Setup changes.** Recheck resources when approval arrives. If a matching repository appeared after the proposal, show the change and propose reusing it. Wait for explicit approval of the revised setup. If the match is uncertain, pause for clarification.
 - **Q74 · Task details.** Show status, project, agent and host, current activity and any request for input. Keep technical IDs under **e** for evidence.
 - **Q75 · Recent context.** Show the available conversation below the summary. **o** opens Rex when the route is verified.

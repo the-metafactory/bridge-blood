@@ -61,6 +61,7 @@ priv fn observe_fields(host:str,p:Pane,status:std.json.Cursor,proc:std.json.Curs
             item.agent = if app != "" { app.clone() } else if fallback != "" { fallback.clone() } else {clean(name)}
             let label = clean(jtext(row,"title"))
             item.title = label.clone()
+            item.monitor_status = state.clone()
             item.state = tags[i].clone()
             item.detail = details[i].clone()
             item.updated_at = updated.clone()
@@ -165,6 +166,7 @@ priv fn collect_panes(mut reading: Reading, targets:Vec<Target>, start:u64)
             if question_candidate(item) {
                 let output = std.json.Cursor.new(hints[next])
                 let pending = if (output.opt_field("result") ?? .None) is .Some(result) {
+                    item.question_checked = (result.bool_or("checked",false) ?? false) && (result.opt_bool("pending") ?? .None).is_some()
                     result.bool_or("pending",false) ?? false
                 } else { false }
                 item = question_status(item,pending)
@@ -228,6 +230,7 @@ for _,b in ipairs(list.blocks) do
                             action="bridge_detect",args={host=b.host_id,window=b.window_id,
                             pid=fg.pid,name=fg.name,at=r.updated_at}})
                         if reply and reply.result and reply.result.pending==true then row.pending_at=r.updated_at end
+                        if reply and reply.result and reply.result.checked==true then row.checked_at=r.updated_at end
                         break
                     end
                 end
@@ -308,6 +311,7 @@ priv fn rex_blocks(mut result:Reading,remote:bool,mut targets:Vec<Target>,mut se
             let status = if b.bool_or("empty",false)? { empty } else { b }
             let base = observe_fields(result.host,pane,status,b)
             let item = question_status(base,jtext(b,"pending_at") == base.updated_at)
+            item.question_checked = !base.updated_at.is_empty() && jtext(b,"checked_at") == base.updated_at
             if item.title == "" {
                 let fallback = if title == "" { "Rex terminal" } else { clean(title) }
                 item.title = checked_title(b,b,fallback)
