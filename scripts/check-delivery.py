@@ -78,6 +78,14 @@ for raw in sys.stdin:
     elif method == "thread/read":
         result = dict(thread=dict(id=thread,source="cli",status=dict(type="notLoaded")))
     elif method == "thread/turns/list":
+        if p["limit"] == 8:
+            sent = json.loads(Path("attempts").read_text().splitlines()[0])
+            client = sent["clientUserMessageId"] if mode != "unrelated" else host
+            item = dict(type="userMessage",clientId=client)
+            status = "inProgress" if mode == "active-reply" else "completed"
+            result = dict(data=[dict(id=host,status=status,items=[item])])
+            print(json.dumps(dict(id=req["id"],result=result)),flush=True)
+            continue
         turn_reads += 1
         assert p["limit"] == 1 and p["itemsView"] == "full"
         result = dict(data=[dict(id=host if mode=="turn" or (mode=="race" and turn_reads==2) else turn,
@@ -132,7 +140,7 @@ def prepare(root, real):
 
 def exercise(root, thread, turn, mode, real):
     env = dict(PATH=str(root), HOME=str(root), CODEX_HOME=str(root/".codex"),
-               XDG_STATE_HOME=str(root), NO_COLOR="1", SECRET="private", BRIDGE_DEMO="0")
+               XDG_STATE_HOME=str(root/("state-"+mode)), NO_COLOR="1", SECRET="private", BRIDGE_DEMO="0")
     setting = root/"mode"
     setting.write_text("")
     attempts = root/"attempts"
@@ -189,6 +197,29 @@ def exercise(root, thread, turn, mode, real):
         assert len(queue)==1
         assert queue[0]["input"] == [dict(type="text",text=reviewed,text_elements=[])]
         assert uuid.UUID(queue[0]["clientUserMessageId"])
+        request = queue[0]["clientUserMessageId"]
+        state = Path(env["XDG_STATE_HOME"])/"bridge-blood/followups"
+        saved, = state.glob("*.json")
+        assert saved.stat().st_mode & 0o777 == 0o600
+        assert "fixture-answer" not in saved.read_text()
+        def observe():
+            out = subprocess.check_output([root/"bridge_blood","followups","--id",request,"--json"],
+                                          cwd=root,env=env,text=True,timeout=15)
+            assert "fixture-answer" not in out
+            item, = json.loads(out)["items"]
+            assert item["target"]==thread and item["id"]==request
+            return item
+        if real:
+            assert observe()["evidence"] == "checked" and observe()["status"] == "queued"
+        elif not mode:
+            setting.write_text("unrelated")
+            assert observe()["evidence"] == "unknown"
+            setting.write_text("active-reply")
+            assert observe()["status"] == "consumed · work resumed"
+            setting.write_text("completed-reply")
+            assert observe()["status"] == "consumed · turn completed"
+            assert observe()["evidence"] == "recorded"
+            assert len(attempts.read_text().splitlines())==1
         assert not (root/"unexpected").exists()
     finally:
         proc.terminate()

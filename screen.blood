@@ -394,7 +394,9 @@ priv fn client_screen(w: Workspace, width: u64, height: u64, color: bool) -> str
 priv fn list_help(demo:bool,width:u64) -> str {
     let history = if demo { "" } else { " h history" }
     if width >= 76 {
-        let wide = "Enter view f filter / find x clear p pin s info c sleep$history r reload q"
+        let wide = if !demo && width >= 87 {
+            "Enter view f filter / find x clear p pin s info c sleep$history u follow-up r reload q"
+        } else { "Enter view f filter / find x clear p pin s info c sleep$history r reload q" }
         if wide.len() + " quit".len() <= width { wide.push(" quit") }
         return wide
     }

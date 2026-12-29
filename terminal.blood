@@ -8,7 +8,7 @@ priv fn refresh(mut w: Workspace, pair: Pair) needs {std.sys.Clock, std.sys.Env,
 }
 
 priv fn terminal_keys(mut w: Workspace, input: str) -> str needs {std.sys.Fs, std.sys.Env, std.os.Libc, std.sys.Clock, std.sys.Process} {
-    if w.page == "history" || (input == "h" && w.page == "list" && !w.demo) {
+    if w.page == "history" || ((input == "u" || input == "h") && w.page == "list" && !w.demo) {
         return history_keys(mut w,input)
     }
     if w.page == "control" {
