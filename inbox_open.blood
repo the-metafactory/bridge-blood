@@ -91,24 +91,13 @@ priv fn open_alert_task(mut w:Workspace,link:std.json.Cursor,readings:Vec<Readin
     load_recent(mut w)
 }
 
-priv fn open_destination(mut w:Workspace,link:std.json.Cursor)
-    needs {std.sys.Fs,std.sys.Env,std.sys.Process,std.sys.Clock,std.os.Libc} {
-    let page = jtext(link,"page")
-    if page == "mini" {
-        alert_note(mut w,"This alert belongs to the Mini. Open i on the Mini and select the same # reference.\n${w.inbox_rows[w.inbox_at]}")
-        return
-    }
-    if page == "record" { alert_note(mut w,alert_record(jtext(link,"id"))); return }
-    if page == "tracking" {
-        let warnings:Vec<str> = []
-        let .Some(records) = load_follows(mut warnings) else { alert_note(mut w,"Private follow-up storage unavailable."); return }
-        alert_note(mut w,"Follow-up tracking · ${records.len()} readable records\n${std.text.join(warnings,"\n")}")
-        return
-    }
-    if page != "task" && page != "coverage" { w.inbox_message = "No current link · r refresh"; return }
-    let label = if link.bool_or("laptop",false) ?? false { jtext(link,"label") } else { "" }
-    let readings = live(read_pair(),label)
-    if page == "task" { open_alert_task(mut w,link,readings); return }
+priv fn tracking_note() -> str needs {std.sys.Fs,std.sys.Env,std.os.Libc} {
+    let warnings:Vec<str> = []
+    let records = load_follows(mut warnings) ?? return "Private follow-up storage unavailable."
+    "Follow-up tracking · ${records.len()} readable records\n${std.text.join(warnings,"\n")}"
+}
+
+priv fn open_coverage(mut w:Workspace,link:std.json.Cursor,readings:Vec<Reading>) {
     let host = jtext(link,"host")
     for source in readings {
         if source.source == jtext(link,"source") && (source.host == host ||
@@ -118,6 +107,24 @@ priv fn open_destination(mut w:Workspace,link:std.json.Cursor)
         }
     }
     w.inbox_message = "Source unavailable · r refresh"
+}
+
+priv fn alert_readings(link:std.json.Cursor) -> Vec<Reading>
+    needs {std.sys.Fs,std.sys.Env,std.sys.Process,std.sys.Clock,std.os.Libc} {
+    let label = if link.bool_or("laptop",false) ?? false { jtext(link,"label") } else { "" }
+    live(read_pair(),label)
+}
+
+priv fn open_destination(mut w:Workspace,link:std.json.Cursor)
+    needs {std.sys.Fs,std.sys.Env,std.sys.Process,std.sys.Clock,std.os.Libc} {
+    match jtext(link,"page") {
+        "mini" => alert_note(mut w,"This alert belongs to the Mini. Open i on the Mini and select the same # reference.\n${w.inbox_rows[w.inbox_at]}"),
+        "record" => alert_note(mut w,alert_record(jtext(link,"id"))),
+        "tracking" => alert_note(mut w,tracking_note()),
+        "task" => open_alert_task(mut w,link,alert_readings(link)),
+        "coverage" => open_coverage(mut w,link,alert_readings(link)),
+        _ => alert_note(mut w,"No current destination. Refresh the inbox after the monitor rechecks this item.\n${w.inbox_rows[w.inbox_at]}"),
+    }
 }
 
 priv fn open_alert(mut w:Workspace) needs {std.sys.Fs,std.sys.Env,std.sys.Process,std.sys.Clock,std.os.Libc} {

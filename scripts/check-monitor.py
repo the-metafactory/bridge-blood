@@ -168,7 +168,7 @@ def routing():
     assert local["rows"][0]["link"]["label"] == "private-alias"
     assert "private-alias" not in json.dumps(remote) and "private-title" not in json.dumps(remote)
     assert remote["rows"][0]["link"]["id"] == "pane-id"
-    assert remote["rows"][0]["link"]["laptop"] is False
+    assert not {"host","laptop","label","attempt"}.intersection(remote["rows"][0]["link"])
 
 
 def exclusive_lock():

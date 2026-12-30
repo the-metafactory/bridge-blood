@@ -92,7 +92,7 @@ def exchange(host, request):
             raise ValueError("Invalid alert reference")
         link = row.get("link", {})
         if link.get("source") == "rex" and link.get("page") in ("task","coverage"):
-            row["link"] = dict(link, label="", host="", laptop=False)
+            row["link"] = policy.redact_link(link)
         else:
             row["link"] = dict(page="mini")
         row["label"] = policy.clean(row["label"],300)

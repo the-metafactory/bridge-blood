@@ -252,13 +252,18 @@ def reference(item):
     return item["id"] + "." + str(item["generation"])
 
 
+def redact_link(link):
+    allowed = ("page", "source", "id", "session", "pid", "at", "status", "question")
+    return {key: link[key] for key in allowed if key in link}
+
+
 def destination(item, remote):
     link = item.get("link", {})
     if not remote:
         return link
     # The receiver can resolve its own Rex pane IDs. Mini-only evidence stays local.
     if link.get("laptop") and link.get("source") == "rex":
-        return dict(link, host="", laptop=False, label="")
+        return redact_link(link)
     return dict(page="mini")
 
 

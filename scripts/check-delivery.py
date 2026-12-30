@@ -116,9 +116,9 @@ def prepare(root, real):
     for src in ROOT.glob("*.blood"):
         shutil.copyfile(src,root/src.name)
     app = root/"inbox_open.blood"
-    line = "    let readings = live(read_pair(),label)"
+    line = "    live(read_pair(),label)"
     assert line in app.read_text()
-    app.write_text(app.read_text().replace(line, READING.replace("STAMP",stamp).replace("let data:", "let readings:")))
+    app.write_text(app.read_text().replace(line, READING.replace("STAMP",stamp)+"    move data"))
     app = root/"terminal.blood"
     line = "    let data = if w.demo { demo(w.online) } else { live(pair) }"
     source = app.read_text()
