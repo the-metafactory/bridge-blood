@@ -13,6 +13,9 @@ priv fn terminal_keys(mut w: Workspace, input: str) -> str needs {std.sys.Fs, st
         refuse_remote(mut w)
         return "draw"
     }
+    if w.page == "alert" { return alert_key(mut w,input) }
+    if w.from_inbox && (w.page == "detail" || w.page == "sources" || w.page == "sleep") &&
+        (input == "b" || input == "\x1b") { return return_to_inbox(mut w) }
     if !w.demo && (w.page == "inbox" || (w.page == "list" && input == "i")) { return inbox_key(mut w,input) }
     if w.page == "job" { return job_key(mut w,input) }
     if history_page(w.page) || ((input == "u" || input == "h") && w.page == "list" && !w.demo) {
@@ -115,6 +118,7 @@ priv fn interact(mut w: Workspace, pair: Pair, listener: i32) needs {
             pending = true
             reload = false
         }
+        if w.from_inbox && w.page == "list" { restore_inbox_rows(mut w) }
         if w.page == "control" && expire_control(mut w.control,std.sys.Clock.now()) { pending = true }
         if !w.demo && (w.page == "list" || w.page == "inbox") && std.sys.Clock.now() >= next_inbox {
             let label = inbox_label(inbox_view(),now_ms()/1000)

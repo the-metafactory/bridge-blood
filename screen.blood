@@ -185,6 +185,7 @@ priv fn inspect_screen(w: Workspace, width: u64, height: u64, color: bool) -> st
     let mode = if w.demo { "DEMO" } else { "LIVE" }
     let page = if evidence { "EVIDENCE" } else { "DETAIL" }
     let heading = "$page · $mode"
+    if w.from_inbox { heading.push(" · b inbox") }
     let lines: Vec<str> = []
     if w.selected < w.rows.len() {
         let row = w.rows[w.selected]

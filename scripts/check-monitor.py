@@ -156,6 +156,21 @@ def failed_tick():
         policy.reconcile(state,fixture(now),now)
 
 
+def routing():
+    now = stamp("2026-12-30T08:00")
+    state, sample, row = fresh_state(now)
+    assert policy.view(state,now,True)["rows"][0]["link"] == {"page":"mini"}
+    sample["sources"][0].update(role="laptop",host="Laptop",label="private-alias")
+    row["id"] = "pane-id"
+    policy.reconcile(state,sample,now+1)
+    local = policy.view(state,now+1)
+    remote = policy.view(state,now+1,True)
+    assert local["rows"][0]["link"]["label"] == "private-alias"
+    assert "private-alias" not in json.dumps(remote) and "private-title" not in json.dumps(remote)
+    assert remote["rows"][0]["link"]["id"] == "pane-id"
+    assert not {"host","laptop","label","attempt"}.intersection(remote["rows"][0]["link"])
+
+
 def exclusive_lock():
     with storage.lock("sample.lock"):
         try:
@@ -247,7 +262,7 @@ with tempfile.TemporaryDirectory() as folder:
         os.environ.pop(k,None)
     import policy, storage, service, feed, bridge
     storage.prepare()
-    for check in (quiet_hours,historical,dedup,snoozing,reminders,failures,briefing):
+    for check in (quiet_hours,historical,dedup,snoozing,reminders,failures,briefing,routing):
         check()
     for check in (failed_tick,exclusive_lock,feed_boundary,inbox_pty,revocation,corruption):
         base = Path(folder)/check.__name__

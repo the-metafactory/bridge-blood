@@ -2,6 +2,10 @@
 
 The Mini samples workload metadata about once a minute while awake and logged in. You can close Bridge. A user LaunchAgent polls for work every 15 seconds, skips overlapping runs and collects at most once per minute under normal conditions. Open **i** from the live list on either Mac. The dashboard checks its local inbox every three seconds. New items never move the cursor or approve an operation. Press **r** to reload the inbox, **j/k** to select, **a** to acknowledge, **z** to snooze for an hour or **A** to archive a terminal failure, interruption or completion. Press **b** to return.
 
+Press **Enter** to open the selected alert without acknowledging it. Questions and worker alerts open task details. Use **a** there to answer questions, **o** to open a verified Rex pane or **e** for evidence. **b** returns to the same inbox item. Bridge rechecks the task first, even when it is hidden by your filters. If the turn, attempt or alert changed, refresh the inbox instead of acting on a different task.
+
+Review alerts open the report when available. Other tracked work opens its individual receipt. A coverage warning opens the relevant source reading. On the paired laptop, alerts for laptop Rex panes carry the pane and turn identifiers needed to resolve them locally. Mini-only alerts show where to find the matching reference on the Mini. The restricted receiver cannot open a shell on the Mini.
+
 The Mini holds the evidence. Match the short # reference across devices. Laptop labels omit titles, paths and worker text. An acknowledgement or snooze applies to that occurrence on both Macs. A new turn can alert again. Check **u** for follow-ups and inspect the target before replying. Neither the service nor a notification executes a worker action.
 
 ## Alert policy

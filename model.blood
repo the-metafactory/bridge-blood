@@ -7,6 +7,7 @@ pub struct Pair {
 }
 
 pub struct Pane {
+    pub route_label:str = "",
     pub server: str = "",
     pub session: str = "",
     pub window: str = "",
@@ -74,6 +75,8 @@ pub struct Context {
 pub struct Workspace {
     pub job: JobProposal = JobProposal {},
     pub remote_server: str = "",
+    pub from_inbox:bool = false,
+    pub inbox_previous:str = "",
     pub inbox_banner:str = "",
     pub inbox_rows:Vec<str> = [],
     pub inbox_ids:Vec<str> = [],

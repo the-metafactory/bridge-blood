@@ -305,7 +305,7 @@ priv fn rex_blocks(mut result:Reading,remote:bool,mut targets:Vec<Target>,mut se
         if session == pair.session && full_id(pair.bridge,"block:") && full_id(pair.agent,"block:") &&
             (id == pair.bridge || id == pair.agent) { continue }
         let _ = seen.insert(id.clone())
-        let pane = Pane { server:server.clone(),session:session.clone(),block:move id,window:move window }
+        let pane = Pane { server:server.clone(),session:session.clone(),block:move id,window:move window,route_label:origin.route_label.clone() }
         if remote {
             let empty = std.json.Cursor.new(r#"{"records":[]}"#)
             let status = if b.bool_or("empty",false)? { empty } else { b }
@@ -440,7 +440,7 @@ priv fn inventory(host:str,pair:Pair,server:str,remote:str,start:u64) -> Reading
         let args:Vec<str> = if remote == "" { ["block","ls","-s",session.clone(),"--json"] }
             else { remote_session(session,server) }
         let blocks = rex_request(args,start,remote)
-        let origin = Pane {server:server.clone(), session:move session}
+        let origin = Pane {server:server.clone(), session:move session,route_label:remote.clone()}
         let parsed = rex_blocks(mut result,remote != "",mut targets,mut seen,pair,origin,jtext(row,"label"),blocks) ?? false
         if !parsed {
             if remote != "" { return bad }

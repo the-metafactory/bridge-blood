@@ -4,7 +4,7 @@ A native terminal workspace for seeing which agent sessions need a decision, wha
 
 ## Alerts and shared inbox
 
-Press **i** on the live list to open the inbox. Select with **j/k**, acknowledge with **a**, snooze one hour with **z**, archive a terminal result with **A**, refresh with **r** and return with **b**. The alert line updates without moving your selection. Acknowledging never answers a worker.
+Press **i** on the live list to open the inbox. Select with **j/k** and press **Enter** to open the task, review, receipt or source details. Press **b** to return to the same alert. In the inbox, acknowledge with **a**, snooze one hour with **z**, archive a terminal result with **A**, refresh with **r** and return with **b**. The alert line updates without moving your selection. Acknowledging never answers a worker.
 
 The optional [Mini monitor and paired laptop receiver](docs/monitor.md) continue when you close Bridge. They use macOS Python 3.9+ and a small signed Swift notification app. The existing non-monitor commands still run in Blood. Notifications require opt-in and macOS permission. See the [design rationale](docs/proactive-monitoring.md).
 
