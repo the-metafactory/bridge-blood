@@ -1,6 +1,6 @@
 """End-to-end operator approval against isolated fixtures. No live Rex, agent, or model."""
 import datetime
-from pty_harness import REDRAW, open_terminal, read_frame
+from pty_harness import REDRAW, open_terminal, read_frame, write_inbox_view
 import json
 import os
 from pathlib import Path
@@ -9,7 +9,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -166,16 +165,9 @@ def check_consumption(root, env, thread, request, real):
 def open_question_alert(root,env,frame):
     stamp = json.loads(next((root/".codex").rglob("*.jsonl")).read_text().splitlines()[0])["timestamp"]
     at = int(datetime.datetime.fromisoformat(stamp.replace("Z","+00:00")).timestamp()*1000)
-    directory = Path(env["XDG_STATE_HOME"])/"bridge-blood/monitor"
-    directory.mkdir(mode=0o700,parents=True)
-    directory.parent.chmod(0o700)
-    file = directory/"view.json"
     link = dict(page="task", id="fixture", source="rex", pid=11, at=at-1000, status="done",
                 session="session:11111111-1111-4111-8111-111111111111",question=True)
-    row = dict(ref="a"*32+".1",label="Synthetic alert",urgent=True,link=link)
-    view = dict(fresh=True,updated=int(time.time()),brief=[],banner="1 urgent",rows=[row])
-    file.write_text(json.dumps(view))
-    file.chmod(0o600)
+    file, view = write_inbox_view(env,"Synthetic alert",link,urgent=True)
     frame("i","Enter open")
     frame("\r","Task changed")
     link["at"] = at

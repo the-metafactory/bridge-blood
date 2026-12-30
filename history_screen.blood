@@ -21,12 +21,16 @@ priv fn history_keys(mut w:Workspace,input:str) -> str
         w.offset = 0
         w.history = ""
         w.history_limit = 0
-    } else if (input == "j" || input == "\x1b[B") && w.offset < w.history_limit {
+    } else { scroll_history(mut w,input) }
+    "draw"
+}
+
+priv fn scroll_history(mut w:Workspace,input:str) {
+    if (input == "j" || input == "\x1b[B") && w.offset < w.history_limit {
         w.offset += 1
     } else if (input == "k" || input == "\x1b[A") && w.offset > 0 {
         w.offset -= 1
     }
-    "draw"
 }
 
 priv fn history_lines(text:str,width:u64) -> Vec<str> {

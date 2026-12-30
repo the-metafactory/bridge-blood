@@ -13,10 +13,7 @@ priv fn terminal_keys(mut w: Workspace, input: str) -> str needs {std.sys.Fs, st
         refuse_remote(mut w)
         return "draw"
     }
-    if w.page == "alert" {
-        if input == "b" || input == "\x1b" { return return_to_inbox(mut w) }
-        if input == "r" || input == "u" || input == "h" { return "draw" }
-    }
+    if w.page == "alert" { return alert_key(mut w,input) }
     if w.from_inbox && (w.page == "detail" || w.page == "sources" || w.page == "sleep") &&
         (input == "b" || input == "\x1b") { return return_to_inbox(mut w) }
     if !w.demo && (w.page == "inbox" || (w.page == "list" && input == "i")) { return inbox_key(mut w,input) }

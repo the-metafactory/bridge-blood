@@ -1,5 +1,12 @@
 namespace bridge_blood
 
+priv fn alert_key(mut w:Workspace,input:str) -> str needs {std.sys.Env,std.sys.Fs,std.os.Libc,std.sys.Clock} {
+    if input == "q" || input == "\x03" || input == "\x04" { return "quit" }
+    if input == "b" || input == "\x1b" { return return_to_inbox(mut w) }
+    scroll_history(mut w,input)
+    "draw"
+}
+
 priv fn alert_note(mut w:Workspace,text:str) {
     w.page = "alert"
     w.history = text.clone()

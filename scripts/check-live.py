@@ -1,12 +1,11 @@
 """Isolated Git projects, live review lifecycle, paired proposals and SSH transport."""
-from pty_harness import REDRAW, open_terminal, read_frame
+from pty_harness import REDRAW, open_terminal, read_frame, write_inbox_view
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
-import time
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -163,12 +162,7 @@ class Fixture:
         report.write_text(json.dumps(result))
         self.open("start")
         self.frame("reviews ready 1")
-        directory=report.parent.parent/"monitor"
-        directory.mkdir(mode=0o700)
-        view=directory/"view.json"
-        row=dict(ref="a"*32+".1",label="Review ready",link=dict(page="record",id=request))
-        view.write_text(json.dumps(dict(updated=int(time.time()),fresh=True,brief=[],rows=[row],banner="1 open")))
-        view.chmod(0o600)
+        write_inbox_view(self.env,"Review ready",dict(page="record",id=request))
         self.frame("Review ready","i")
         self.frame("sentinel","\r")
         self.frame("BRIDGE / INBOX","b")

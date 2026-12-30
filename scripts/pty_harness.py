@@ -1,6 +1,8 @@
 """Shared terminal setup and bounded frame reads for Bridge integration checks."""
 import fcntl
+import json
 import os
+from pathlib import Path
 import pty
 import select
 import struct
@@ -30,3 +32,16 @@ def read_frame(master, expected, key, end):
     result = buf.decode()
     assert expected in result, (expected, result)
     return result
+
+
+def write_inbox_view(env, label, link, urgent=False):
+    directory = Path(env["XDG_STATE_HOME"])/"bridge-blood/monitor"
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    directory.parent.chmod(0o700)
+    file = directory/"view.json"
+    row = dict(ref="a"*32+".1", label=label, urgent=urgent, link=link)
+    view = dict(fresh=True, updated=int(time.time()), brief=[], rows=[row],
+                banner="1 urgent" if urgent else "1 open")
+    file.write_text(json.dumps(view))
+    file.chmod(0o600)
+    return file, view
