@@ -3,7 +3,6 @@ import os
 from pathlib import Path
 import plistlib
 import subprocess
-import sys
 import tempfile
 import time
 import uuid
@@ -46,7 +45,7 @@ def agent(enable):
     if not enable:
         PLIST.unlink(missing_ok=True)
         return
-    env = {k: os.environ[k] for k in ("PATH","XDG_STATE_HOME","BRIDGE_LAPTOP_REX","BRIDGE_LOCAL_ROLE",
+    env = {k: os.environ[k] for k in ("XDG_STATE_HOME","BRIDGE_LAPTOP_REX","BRIDGE_LOCAL_ROLE",
                                       "SOMA_HOME") if k in os.environ}
     env["PATH"] = ":".join([str(Path.home()/d) for d in ("bin",".local/bin")] +
                            ["/opt/homebrew/bin","/usr/local/bin","/usr/bin","/bin","/usr/sbin","/sbin"])
