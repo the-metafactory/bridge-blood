@@ -86,6 +86,14 @@ def record_flow(record, now):
     return "finished" if p == "returned" else ""
 
 
+def verified_question_check(row):
+    return row["checked"] or row["question"]
+
+
+def unchecked(row):
+    return row["eligible"] and not verified_question_check(row)
+
+
 def facts(sample, now, baseline):
     """A missing subject has no fact. Explicit empty condition means a verified clear."""
     for src in sample["sources"]:
@@ -100,8 +108,9 @@ def facts(sample, now, baseline):
             key = token(host, source, r["id"])
             title = name + " · " + clean(r["title"])
             if r["eligible"]:
-                yield token(key, "detector"), "gap" if not (r["checked"] or r["question"]) else "", "", title
-                if not r["checked"] and not r["question"]:
+                missing = unchecked(r)
+                yield token(key, "detector"), "gap" if missing else "", "", title
+                if missing:
                     continue
             elif source == "rex" and r["status"]:
                 yield token(key, "detector"), "", "", title

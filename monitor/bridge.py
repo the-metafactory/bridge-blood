@@ -13,7 +13,7 @@ import collector
 import feed
 import policy
 import service
-from storage import ROOT, lock, prepare, read, save, transaction
+from storage import ROOT, lock, prepare, read, save, save_view, transaction
 
 
 def sync_receiver(receiver):
@@ -160,7 +160,7 @@ def control(args):
         else:
             update_mini(name,args)
         if name in ("pause","disable"):
-            save("view.json", dict(banner="Monitor "+name+"d", rows=[],brief=[],updated=int(time.time())))
+            save_view("Monitor paused" if name == "pause" else "Monitor disabled",int(time.time()))
     if name in ("enable","receive","disable"):
         service.agent(name != "disable")
 
@@ -182,7 +182,6 @@ def main():
     inbox = commands.add_parser("inbox")
     inbox.add_argument("action", nargs="?",default="pull",choices=["ack","snooze","archive","pull"])
     inbox.add_argument("ref",nargs="?")
-    inbox.add_argument("duration",nargs="?",choices=["1h"])
     inbox.add_argument("--brief",action="store_true")
     inbox.add_argument("--json",action="store_true")
     args = parser.parse_args()

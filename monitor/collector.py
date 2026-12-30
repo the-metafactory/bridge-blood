@@ -5,6 +5,8 @@ import signal
 import subprocess
 import time
 
+from policy import unchecked, verified_question_check
+
 BINARY = Path(__file__).resolve().parents[1]/"bridge_blood"
 
 
@@ -21,10 +23,6 @@ def run(args, timeout):
         if proc.returncode or len(data) > 8*1024*1024:
             raise ValueError("Sample unavailable")
         return json.loads(data)
-
-
-def unchecked(row):
-    return row["eligible"] and not (row["checked"] or row["question"])
 
 
 def retry_rex(sources):
@@ -45,7 +43,7 @@ def retry_rex(sources):
         if old["coverage"] == "unavailable":
             old.update(src)
             continue
-        verified = {r["id"]:r for r in src["rows"] if r["checked"] or r["question"]}
+        verified = {r["id"]:r for r in src["rows"] if verified_question_check(r)}
         for row in old["rows"]:
             if unchecked(row) and row["id"] in verified:
                 row.update(verified[row["id"]])

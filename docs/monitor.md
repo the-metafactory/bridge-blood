@@ -32,7 +32,7 @@ For command-line actions, copy the full versioned reference printed by `inbox` i
 
 ```sh
 ./bridge_blood inbox ack "$REF"
-./bridge_blood inbox snooze "$REF" 1h
+./bridge_blood inbox snooze "$REF"
 ./bridge_blood inbox archive "$REF"
 ```
 

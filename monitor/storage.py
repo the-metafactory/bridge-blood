@@ -84,6 +84,10 @@ def transaction(refresh=None):
             publish(view(data, refresh), refresh)
 
 
+def save_view(banner, now, fresh=False, rows=(), brief=()):
+    save("view.json",dict(banner=banner, updated=now, fresh=fresh, rows=rows, brief=brief))
+
+
 def publish(snapshot, now):
     rows = snapshot["rows"]
     count = len(snapshot["pending"])
@@ -95,4 +99,4 @@ def publish(snapshot, now):
         banner = f'{len(rows)} open'
     if snapshot["brief"]:
         banner += " · briefing"
-    save("view.json", dict(banner=banner, updated=now, fresh=snapshot["fresh"], rows=rows, brief=snapshot["brief"]))
+    save_view(banner, now, snapshot["fresh"], rows, snapshot["brief"])
