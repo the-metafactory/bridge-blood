@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,7 +18,7 @@ READING = '''
     let host = "11111111-1111-4111-8111-111111111111"
     let pane = Pane {server:host.clone(), session:"session:$host",window:"window:$host",block:"block:$host"}
     let record = Obs {source:"rex", title:"Synthetic", id:"fixture", state:"decision", host:"Fixture",
-        agent:"Codex", foreground_name:"codex", foreground_pid:11, pending_questions:true, pane,
+        agent:"Codex", monitor_status:"done", session_id:pane.session.clone(), foreground_name:"codex", foreground_pid:11, pending_questions:true, pane,
         updated_at:"STAMP"}
     let data: Vec<Reading> = [Reading {source:"rex",host:"Fixture",coverage:"ready",items:[record]}]
 '''
@@ -114,6 +115,10 @@ def prepare(root, real):
     epoch = int(datetime.datetime.fromisoformat(stamp.replace("Z","+00:00")).timestamp())
     for src in ROOT.glob("*.blood"):
         shutil.copyfile(src,root/src.name)
+    app = root/"inbox_open.blood"
+    line = "    let readings = live(read_pair(),label)"
+    assert line in app.read_text()
+    app.write_text(app.read_text().replace(line, READING.replace("STAMP",stamp).replace("let data:", "let readings:")))
     app = root/"terminal.blood"
     line = "    let data = if w.demo { demo(w.online) } else { live(pair) }"
     source = app.read_text()
@@ -158,6 +163,29 @@ def check_consumption(root, env, thread, request, real):
         assert observe()["evidence"] == "recorded"
 
 
+def open_question_alert(root,env,frame):
+    stamp = json.loads(next((root/".codex").rglob("*.jsonl")).read_text().splitlines()[0])["timestamp"]
+    at = int(datetime.datetime.fromisoformat(stamp.replace("Z","+00:00")).timestamp()*1000)
+    directory = Path(env["XDG_STATE_HOME"])/"bridge-blood/monitor"
+    directory.mkdir(mode=0o700,parents=True)
+    directory.parent.chmod(0o700)
+    file = directory/"view.json"
+    link = dict(page="task", id="fixture", source="rex", pid=11, at=at-1000, status="done",
+                session="session:11111111-1111-4111-8111-111111111111",question=True)
+    row = dict(ref="a"*32+".1",label="Synthetic alert",urgent=True,link=link)
+    view = dict(fresh=True,updated=int(time.time()),brief=[],banner="1 urgent",rows=[row])
+    file.write_text(json.dumps(view))
+    file.chmod(0o600)
+    frame("i","Enter open")
+    frame("\r","Task changed")
+    link["at"] = at
+    file.write_text(json.dumps(view))
+    frame("\r","DETAIL")
+    frame("b","Synthetic alert")
+    frame("\r","Q1: Continue?")
+    assert json.loads(file.read_text()) == view
+
+
 def exercise(root, thread, turn, mode, real):
     env = dict(PATH=str(root), HOME=str(root), CODEX_HOME=str(root/".codex"),
                XDG_STATE_HOME=str(root/("state-"+mode)), NO_COLOR="1", SECRET="private", BRIDGE_DEMO="0")
@@ -197,7 +225,12 @@ def exercise(root, thread, turn, mode, real):
     try:
         first = frame("", "Synthetic")
         if mode=="mismatch": assert "REMOTE" in first
-        open_answer()
+        if not mode:
+            open_question_alert(root,env,frame)
+            frame("a","ANSWER QUESTIONS")
+            frame("\r","ANSWER 1/1")
+        else:
+            open_answer()
         frame(answer+"\rsy","UNSENT REPLY")
         approval = frame("sy","QUEUE IN LOCAL CODEX?")
         assert thread in approval and turn in approval and reviewed in approval

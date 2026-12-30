@@ -30,6 +30,7 @@ priv fn monitor_row(o:Obs) -> std.json.Value {
     obj.push("eligible",.Bool(question_candidate(o)))
     obj.push("checked",.Bool(o.question_checked))
     obj.push("notice",.Bool(is_notice(o)))
+    obj.push("noticeStatus",text_value(o.notice_status))
     obj.push("title",text_value(clean(o.title)))
     obj.finish()
 }
@@ -77,6 +78,8 @@ priv fn monitor_sample(mode:str) -> u8 needs {std.sys.Process,std.sys.Clock,std.
     for reading in live(Pair {}) {
         let src = std.json.object()
         src.push("host",text_value(reading.host))
+        src.push("role",text_value(reading.execution_role))
+        if reading.execution_role == "laptop" { src.push("label",text_value(std.os.env("BRIDGE_LAPTOP_REX") ?? "")) }
         src.push("source",text_value(reading.source))
         src.push("coverage",text_value(reading.coverage))
         let rows:Vec<std.json.Value> = []

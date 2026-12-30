@@ -103,7 +103,9 @@ def facts(sample, now, baseline):
     for src in sample["sources"]:
         host, source = src["host"], src["source"]
         name = clean(host + " · " + source)
-        yield token(host, source, "coverage"), "gap" if src["coverage"] != "ready" else "", "", name
+        location = dict(source=source, host=host, laptop=src.get("role") == "laptop", label=src.get("label",""))
+        yield (token(host, source, "coverage"), "gap" if src["coverage"] != "ready" else "",
+               "", name, dict(location, page="coverage"))
         if src["coverage"] == "unavailable":
             continue
         for r in src["rows"]:
@@ -111,24 +113,27 @@ def facts(sample, now, baseline):
                 continue
             key = token(host, source, r["id"])
             title = name + " · " + clean(r["title"])
+            link = dict(location, page="task", id=r["id"], attempt=r["attempt"], session=r["session"],
+                        pid=r["pid"], at=r["at"], status=r["status"], question=r["question"],
+                        notice=r.get("noticeStatus",""))
             if r["eligible"]:
                 missing = unchecked(r)
-                yield token(key, "detector"), "gap" if missing else "", "", title
+                yield token(key, "detector"), "gap" if missing else "", "", title, link
                 if missing:
                     continue
             elif source == "rex" and r["status"]:
-                yield token(key, "detector"), "", "", title
+                yield token(key, "detector"), "", "", title, link
             if not r["status"] and not r["notice"] and r["state"] != "working":
                 continue
             # The checked Rex timestamp is the exact turn token supplied to the detector.
             occurrence = r["attempt"] or token(r["session"], r["pid"], r["at"])
             kind = after_baseline(source_flow(r, now),r["at"],baseline)
-            yield key, kind, occurrence, title
-    yield token("tracking"), "" if sample["tracking"] else "gap", "", "Private tracking records"
+            yield key, kind, occurrence, title, link
+    yield token("tracking"), "" if sample["tracking"] else "gap", "", "Private tracking records", dict(page="tracking")
     for record in sample["records"]:
         rid = record["id"]
         kind = after_baseline(record_flow(record, now),record.get("finished",0),baseline)
-        yield token("follow", rid), kind, rid, record["kind"] + " · " + rid
+        yield token("follow", rid), kind, rid, record["kind"] + " · " + rid, dict(page="record", id=rid)
 
 
 def unmuted(item, now):
@@ -174,7 +179,7 @@ def reconcile(state, sample, now):
     if state.get("baseline") is None:
         state["baseline"] = previous or now
     baseline = state["baseline"]
-    for subject, kind, occurrence, title in facts(sample, now, baseline):
+    for subject, kind, occurrence, title, link in facts(sample, now, baseline):
         prior = by_subject.get(subject)
         identity = token(subject, kind, occurrence)
         if prior and prior["identity"] != identity:
@@ -196,7 +201,7 @@ def reconcile(state, sample, now):
             items[ident] = prior
         else:
             advance_reminder(prior, previous, now)
-        prior.update(known=True, seen=now)
+        prior.update(known=True, seen=now, link=link)
         matched.add(prior["id"])
     expire(items, matched, now)
     state["sampled"] = now
@@ -247,6 +252,16 @@ def reference(item):
     return item["id"] + "." + str(item["generation"])
 
 
+def destination(item, remote):
+    link = item.get("link", {})
+    if not remote:
+        return link
+    # The receiver can resolve its own Rex pane IDs. Mini-only evidence stays local.
+    if link.get("laptop") and link.get("source") == "rex":
+        return dict(link, host="", laptop=False, label="")
+    return dict(page="mini")
+
+
 def view(state, now, remote=False):
     fresh = state["enabled"] and not state["paused"] and not state.get("failed") and is_fresh(state["sampled"],now)
     rows, pending, brief = [], [], []
@@ -268,7 +283,10 @@ def view(state, now, remote=False):
         if not remote:
             detail += i["title"] + " · "
         label = LABEL[k] + " · " + status + " · " + detail + local(i["seen"]).strftime("%d %b %H:%M")
-        rows.append(dict(ref=reference(i), label=label, kind=k, urgent=urgent,
+        link = destination(i, remote)
+        if link.get("page") == "mini":
+            label += " · on Mini"
+        rows.append(dict(ref=reference(i), label=label, kind=k, urgent=urgent, link=link,
                          next=NEXT.get(k, "Inspect follow-ups"), at=i["opened"]))
     rows.sort(key=lambda r: (not r["urgent"], -r["at"]))
     return dict(rows=rows, pending=pending, sampled=state["sampled"], fresh=fresh, brief=brief,

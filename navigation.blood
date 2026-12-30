@@ -27,7 +27,7 @@ pub fn pane_route(p: Pane, start: u64) -> Option<str> needs {std.sys.Clock,std.s
     let local = jtext(who,"host_id")
     if !full_id(local,"") || !jtext(who,"endpoint").starts_with("unix:") { return .None }
     if local == p.server { return .Some("") }
-    let label = std.os.env("BRIDGE_LAPTOP_REX") ?? ""
+    let label = std.sys.Env.var_non_empty("BRIDGE_LAPTOP_REX") ?? p.route_label.clone()
     if !valid_rex_label(label) || pin(rex_request(["hosts","--json"],start),label,local).server != p.server {
         return .None
     }

@@ -90,6 +90,11 @@ def exchange(host, request):
     for row in result["rows"]:
         if not re.fullmatch(REF,row["ref"]):
             raise ValueError("Invalid alert reference")
+        link = row.get("link", {})
+        if link.get("source") == "rex" and link.get("page") in ("task","coverage"):
+            row["link"] = dict(link, label="", host="", laptop=False)
+        else:
+            row["link"] = dict(page="mini")
         row["label"] = policy.clean(row["label"],300)
         row["next"] = policy.clean(row["next"])
     if any(not re.fullmatch(REF,ref) for ref in result["pending"] + result["brief"]):

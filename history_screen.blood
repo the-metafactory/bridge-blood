@@ -1,7 +1,7 @@
 namespace bridge_blood
 
 priv fn history_page(page:str) -> bool {
-    page == "history" || page == "followups"
+    page == "history" || page == "followups" || page == "alert"
 }
 
 priv fn history_keys(mut w:Workspace,input:str) -> str
@@ -46,13 +46,14 @@ priv fn history_limit(text:str,cols:u64,height:u64) -> u64 {
 
 priv fn history_screen(w:Workspace,width:u64,height:u64,color:bool) -> str {
     let lines = history_lines(w.history,width)
-    let title = if w.page == "followups" { "BRIDGE / FOLLOW-UPS" } else { "BRIDGE / ACTION HISTORY" }
+    let title = if w.page == "alert" { "BRIDGE / ALERT" } else if w.page == "followups" { "BRIDGE / FOLLOW-UPS" } else { "BRIDGE / ACTION HISTORY" }
     let out:Vec<str> = [decorate(title,115,color)]
     for i in 0..height-2 {
         let at = i+w.offset
         out.push(if at < lines.len() { lines[at].clone() } else { "" })
     }
-    out.push(decorate("r recheck  u follow-ups  b back",115,color))
+    let help = if w.page == "alert" { "j/k scroll  b inbox" } else { "r recheck  u follow-ups  b back" }
+    out.push(decorate(help,115,color))
     std.text.join(out,"\n")
 }
 

@@ -211,11 +211,11 @@ pub fn ranger_document() -> str needs {std.sys.Process} {
     dashboard[0..dashboard.len()-3].clone()
 }
 
-pub fn live(pair:Pair) -> Vec<Reading> needs {std.sys.Fs,std.sys.Env,std.sys.Process,std.sys.Clock} {
+pub fn live(pair:Pair, inbox_label:str = "") -> Vec<Reading> needs {std.sys.Fs,std.sys.Env,std.sys.Process,std.sys.Clock} {
     let name = run_capture("/bin/hostname",[],1000000000).trim()
     let host = if name == "" { "Local" } else { name.split(".")[0].clone() }
     let ranger = ranger_snapshot(host,ranger_document(),now_ms())
-    let label = std.os.env("BRIDGE_LAPTOP_REX") ?? ""
+    let label = std.sys.Env.var_non_empty("BRIDGE_LAPTOP_REX") ?? inbox_label.clone()
     let mini = label != "" || (std.os.env("BRIDGE_LOCAL_ROLE") ?? "") == "mini"
     let rex = rex_readings(host,pair,label)
     let local = rex[0].clone()

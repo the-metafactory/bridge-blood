@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -162,6 +163,15 @@ class Fixture:
         report.write_text(json.dumps(result))
         self.open("start")
         self.frame("reviews ready 1")
+        directory=report.parent.parent/"monitor"
+        directory.mkdir(mode=0o700)
+        view=directory/"view.json"
+        row=dict(ref="a"*32+".1",label="Review ready",link=dict(page="record",id=request))
+        view.write_text(json.dumps(dict(updated=int(time.time()),fresh=True,brief=[],rows=[row],banner="1 open")))
+        view.chmod(0o600)
+        self.frame("Review ready","i")
+        self.frame("sentinel","\r")
+        self.frame("BRIDGE / INBOX","b")
         self.frame("","q",end=b"\x1b[?1049l")
         self.close()
         assert json.loads(record.read_text())==data

@@ -1,0 +1,160 @@
+namespace bridge_blood
+
+priv fn alert_note(mut w:Workspace,text:str) {
+    w.page = "alert"
+    w.history = text.clone()
+    w.offset = 0
+}
+
+priv fn restore_inbox_rows(mut w:Workspace) {
+    w.from_inbox = false
+    clear_recent(mut w)
+    let wanted = w.inbox_previous.clone()
+    w.inbox_previous = ""
+    update_rows(mut w,wanted,false)
+}
+
+priv fn return_to_inbox(mut w:Workspace) -> str needs {std.sys.Env,std.os.Libc,std.sys.Fs,std.sys.Clock} {
+    w.page = "inbox"
+    if w.from_inbox { restore_inbox_rows(mut w) }
+    w.offset = 0
+    w.history = ""
+    w.history_limit = 0
+    read_inbox(mut w)
+    "draw"
+}
+
+priv fn alert_record(id:str) -> str needs {std.sys.Fs,std.sys.Env,std.os.Libc,std.sys.Clock,std.sys.Process} {
+    let missing = "This tracking record is no longer available."
+    if !full_id(id,"") { return missing }
+    let warnings:Vec<str> = []
+    let records = load_follows(mut warnings) ?? return missing
+    for f in records {
+        if f.id != id { continue }
+        if f.kind == .Review {
+            if valid_report(report_body(f),f) is .Some(report) {
+                return review_summary(f,report)
+            }
+        }
+        return follow_text(follow_list([],id,[]))
+    }
+    missing
+}
+
+priv fn matches_alert(o:Obs,link:std.json.Cursor) -> bool {
+    if o.cached || o.source != jtext(link,"source") || o.id != jtext(link,"id") { return false }
+    if o.source == "ranger" {
+        return o.host == jtext(link,"host") && o.attempt_id == jtext(link,"attempt") &&
+            o.notice_status == jtext(link,"notice") &&
+            o.monitor_status == jtext(link,"status") && o.session_id == jtext(link,"session")
+    }
+    // A pane can be reused. Match the owning session, process and reported turn too.
+    o.source == "rex" && pane_ids(o.pane) && o.session_id == jtext(link,"session") &&
+        o.foreground_pid > 0 && o.foreground_pid == (link.u64_or("pid",0) ?? 0) &&
+        timestamp(o.updated_at) == (link.i64_or("at",-1) ?? -1) &&
+        o.monitor_status == jtext(link,"status") &&
+        (link.opt_bool("question") ?? .None) == .Some(o.pending_questions)
+}
+
+priv fn alert_target(rows:Vec<Work>,link:std.json.Cursor) -> Option<Work> {
+    let found:Option<Work> = .None
+    for row in rows {
+        if !matches_alert(row.item,link) { continue }
+        if found.is_some() { return .None }
+        found = .Some(row.clone())
+    }
+    move found
+}
+
+priv fn open_alert_task(mut w:Workspace,link:std.json.Cursor,readings:Vec<Reading>)
+    needs {std.sys.Env,std.sys.Clock,std.sys.Process} {
+    let now = now_ms()
+    let .Some(target) = alert_target(reconcile(readings,now),link) else {
+        w.inbox_message = "Task changed or unavailable · r refresh"
+        return
+    }
+    w.inbox_previous = highlighted(w)
+    w.now = now
+    replace_data(mut w,readings)
+    clear_lost(mut w)
+    // An alert may be outside the current filters. Show it only while inspecting it.
+    let index = w.rows.len()
+    for i in 0..w.rows.len() {
+        if w.rows[i].key == target.key { index = i; break }
+    }
+    if index == w.rows.len() { w.rows.push(target.clone()) }
+    w.selected = index
+    w.from_inbox = true
+    w.notice = row_notice(w)
+    w.page = "list"
+    key(mut w,"\r")
+    load_recent(mut w)
+}
+
+priv fn open_destination(mut w:Workspace,link:std.json.Cursor)
+    needs {std.sys.Fs,std.sys.Env,std.sys.Process,std.sys.Clock,std.os.Libc} {
+    let page = jtext(link,"page")
+    if page == "mini" {
+        alert_note(mut w,"This alert belongs to the Mini. Open i on the Mini and select the same # reference.\n${w.inbox_rows[w.inbox_at]}")
+        return
+    }
+    if page == "record" { alert_note(mut w,alert_record(jtext(link,"id"))); return }
+    if page == "tracking" {
+        let warnings:Vec<str> = []
+        let .Some(records) = load_follows(mut warnings) else { alert_note(mut w,"Private follow-up storage unavailable."); return }
+        alert_note(mut w,"Follow-up tracking · ${records.len()} readable records\n${std.text.join(warnings,"\n")}")
+        return
+    }
+    if page != "task" && page != "coverage" { w.inbox_message = "No current link · r refresh"; return }
+    let label = if link.bool_or("laptop",false) ?? false { jtext(link,"label") } else { "" }
+    let readings = live(read_pair(),label)
+    if page == "task" { open_alert_task(mut w,link,readings); return }
+    let host = jtext(link,"host")
+    for source in readings {
+        if source.source == jtext(link,"source") && (source.host == host ||
+            (host.is_empty() && source.execution_role != "laptop")) {
+            alert_note(mut w,"SOURCE COVERAGE\n${clean(source.host)} / ${source.source} · ${source.coverage} · ${source.items.len()}\n${clean(source.message)}")
+            return
+        }
+    }
+    w.inbox_message = "Source unavailable · r refresh"
+}
+
+priv fn open_alert(mut w:Workspace) needs {std.sys.Fs,std.sys.Env,std.sys.Process,std.sys.Clock,std.os.Libc} {
+    if w.inbox_at >= w.inbox_ids.len() { return }
+    w.inbox_message = "Alert changed or offline · r refresh"
+    let body = inbox_view()
+    if !valid_document(body) { return }
+    let data = std.json.Cursor.new(body)
+    if !(data.bool_or("fresh",false) ?? false) || !inbox_current(data,now_ms()/1000) { return }
+    let rows = data.field("rows") ?? return
+    loop {
+        let .Some(row) = rows.next_elem() ?? .None else { break }
+        if jtext(row,"ref") != w.inbox_ids[w.inbox_at] { continue }
+        let link = row.field("link") ?? return
+        w.inbox_message = ""
+        open_destination(mut w,link)
+        return
+    }
+}
+
+test "inbox navigation ignores filters for one task and restores the original selection" {
+    provide {std.sys.Host,std.os.Libc} {
+        let other = Obs { source:"ranger", host:"Mini", id:"one", title:"Other", state:"working" }
+        let target = Obs { source:"ranger", host:"Mini", id:"two", title:"Build", state:"decision", attempt_id:"run", monitor_status:"failed" }
+        let data:Vec<Reading> = [Reading {source:"ranger", host:"Mini", coverage:"ready", items:[other,target]}]
+        let w = Workspace { page:"inbox", filters:Filters {query:"Other"}, pin:"keep" }
+        replace_data(mut w,data)
+        let before = highlighted(w)
+        let link = std.json.Cursor.new(r#"{"source":"ranger","host":"Mini","id":"two","attempt":"run","status":"failed"}"#)
+        open_alert_task(mut w,link,data)
+        assert w.page == "detail" && w.rows[w.selected].item.id == "two"
+        assert w.pin == "keep" && w.filters.query == "Other"
+        w.page = "inbox"
+        restore_inbox_rows(mut w)
+        assert w.rows.len() == 1 && highlighted(w) == before
+        let changed = std.json.Cursor.new(r#"{"source":"ranger","host":"Mini","id":"two","attempt":"old","status":"failed"}"#)
+        open_alert_task(mut w,changed,data)
+        assert w.page == "inbox" && highlighted(w) == before
+    }
+}
