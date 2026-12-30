@@ -16,49 +16,49 @@ import service
 from storage import ROOT, lock, prepare, read, save, transaction
 
 
+def sync_receiver(receiver):
+    if not receiver["enabled"]:
+        return None
+    try:
+        current = feed.inbox()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        cached = read("view.json", {})
+        cached.update(banner="Receiver offline · cached",fresh=False)
+        save("view.json", cached)
+        raise
+    return current if receiver["notify"] else None
+
+
+def sample_mini():
+    # The outer sample lock also guards enable, pause and disable.
+    with transaction() as state:
+        if not state["enabled"] or state["paused"]:
+            return None
+        cursor, sampled = state["cursor"], state["sampled"]
+    if not 0 <= time.time()-sampled < 55:
+        try:
+            sample, cursor = collector.collect(cursor)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            with transaction(int(time.time())) as state:
+                policy.mark_failed(state)
+            return None
+        now = int(time.time())
+        with transaction(now) as state:
+            policy.reconcile(state, sample, now)
+            state["cursor"] = cursor
+            state["coverage"] = [dict(source=s["source"], host=s["host"], coverage=s["coverage"],
+                                      count=len(s["rows"]), checked=sum(r["checked"] for r in s["rows"]))
+                                 for s in sample["sources"]]
+    return feed.inbox()
+
+
 def tick():
     with lock("sample.lock", wait=False):
         service.late_receipt()
         receiver = read("receiver.json", None)
-        if receiver:
-            if not receiver["enabled"]:
-                return
-            try:
-                current = feed.inbox()
-            except (OSError, ValueError, subprocess.SubprocessError):
-                cached = read("view.json", {})
-                cached["banner"] = "Receiver offline · cached"
-                save("view.json", cached)
-                raise
-            if not receiver["notify"]:
-                return
-        else:
-            with transaction() as state:
-                if not state["enabled"] or state["paused"]:
-                    return
-                cursor, sampled = state["cursor"], state["sampled"]
-            if time.time()-sampled >= 55 or time.time() < sampled:
-                try:
-                    sample, cursor = collector.collect(cursor)
-                except (OSError, ValueError, subprocess.SubprocessError):
-                    sample = None
-                with transaction(int(time.time())) as state:
-                    if not state["enabled"] or state["paused"]:
-                        return
-                    if sample is None:
-                        state["failed"] = True
-                        state["coverage"] = []
-                        for item in state["incidents"].values():
-                            if item["open"]:
-                                item["known"] = False
-                        return
-                    policy.reconcile(state, sample, int(time.time()))
-                    state["cursor"] = cursor
-                    state["coverage"] = [dict(source=s["source"], host=s["host"], coverage=s["coverage"],
-                                              count=len(s["rows"]), checked=sum(r["checked"] for r in s["rows"]))
-                                         for s in sample["sources"]]
-            current = feed.inbox()
-        service.present(current, int(time.time()))
+        current = sync_receiver(receiver) if receiver else sample_mini()
+        if current:
+            service.present(current, int(time.time()))
 
 
 def print_inbox(snapshot, brief=False):

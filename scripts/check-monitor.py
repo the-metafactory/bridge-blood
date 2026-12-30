@@ -27,24 +27,38 @@ def fixture(now):
                 records=[], tracking=True)
 
 
-def policy_tests():
+def fresh_state(now):
+    state = policy.initial()
+    state.update(enabled=True, notify=True)
+    sample = fixture(now)
+    policy.reconcile(state,sample,now)
+    return state, sample, sample["sources"][0]["rows"][0]
+
+
+def quiet_hours():
     for day in ("2026-03-29","2026-10-25"):
         for clock, expected in (("07:59",False),("08:00",True),("17:59",True),("18:00",False)):
             assert policy.daytime(stamp(day+"T"+clock)) == expected
     now = stamp("2026-12-30T07:59")
-    state = policy.initial()
-    state.update(enabled=True, notify=True)
-    sample = fixture(now)
-    row = sample["sources"][0]["rows"][0]
-    policy.reconcile(state,sample,now)
+    state, sample, _ = fresh_state(now)
+    assert not policy.view(state,now)["notify"]
+    policy.reconcile(state,sample,now+60)
+    assert policy.view(state,now+60)["notify"]
+
+
+def historical():
+    now = stamp("2026-12-30T08:00")
     baseline = policy.initial()
     policy.reconcile(baseline, dict(sources=[],tracking=False,records=[]), now)
     old = fixture(now-100)
     old["sources"][0]["rows"][0].update(question=False,state="review")
     policy.reconcile(baseline,old,now+60)
     assert not policy.view(baseline,now+60)["rows"]
-    assert not policy.view(state,now)["notify"]
-    now += 60
+
+
+def dedup():
+    now = stamp("2026-12-30T08:00")
+    state, sample, row = fresh_state(now)
     for _ in range(100):
         policy.reconcile(state,sample,now)
     state["notify"] = False
@@ -64,6 +78,12 @@ def policy_tests():
     row.update(question=True,checked=True)
     policy.reconcile(state,sample,now+120)
     assert policy.view(state,now+120)["pending"] == [ref]
+
+
+def snoozing():
+    now = stamp("2026-12-30T08:00")
+    state, sample, _ = fresh_state(now)
+    ref, = policy.view(state,now)["pending"]
     snooze = dict(action="snooze",ref=ref,nonce=uuid.uuid4().hex)
     policy.apply(state,snooze,now+120)
     policy.apply(state,snooze,now+120)
@@ -73,11 +93,16 @@ def policy_tests():
     policy.reconcile(state,sample,now)
     wake, = policy.view(state,now)["pending"]
     assert wake != ref
+
+
+def reminders():
+    now = stamp("2026-12-30T08:00")
+    state, sample, row = fresh_state(now)
     for m in range(1,65):
         policy.reconcile(state,sample,now+60*m)
     now += 64*60
     reminder, = policy.view(state,now)["pending"]
-    assert reminder.endswith(".3")
+    assert reminder.endswith(".2")
     policy.apply(state,dict(action="ack",ref=reminder,nonce=uuid.uuid4().hex),now)
     assert not policy.view(state,now)["pending"]
     row["at"] += 10000
@@ -86,14 +111,24 @@ def policy_tests():
     row.update(question=False, checked=True)
     policy.reconcile(state,sample,now+2)
     assert not policy.view(state,now+2)["pending"]
-    row.update(status="error",state="decision",eligible=False)
+
+
+def failures():
+    now = stamp("2026-12-30T08:00")
+    state, sample, row = fresh_state(now)
+    row.update(status="error",state="decision",eligible=False,question=False)
     sample["records"].append(dict(id="review",kind="review",progress="failed",at=123))
     policy.reconcile(state,sample,now+3)
     assert len(policy.view(state,now+3)["pending"]) == 2
     policy.reconcile(state,dict(sources=[],tracking=False,records=[]),now+4)
     assert not policy.view(state,now+4)["pending"]
     assert policy.view(state,now+4)["rows"]
-    sample["records"][0].update(progress="active",report=True)
+
+
+def briefing():
+    now = stamp("2026-12-30T08:00")
+    state, sample, _ = fresh_state(now)
+    sample["records"].append(dict(id="review",kind="review",progress="active",report=True,at=123))
     evening = stamp("2026-12-30T17:30")
     policy.reconcile(state,sample,evening)
     assert policy.view(state,evening)["brief"]
@@ -181,6 +216,7 @@ with tempfile.TemporaryDirectory() as folder:
         os.environ.pop(k,None)
     import policy, storage, service, feed, bridge
     storage.prepare()
-    policy_tests()
+    for check in (quiet_hours,historical,dedup,snoozing,reminders,failures,briefing):
+        check()
     integration()
     print("PASS · Zurich gates, dedup, snooze, reminder, failure, digest, receiver, PTY, locks, corruption")

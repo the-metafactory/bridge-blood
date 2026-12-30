@@ -126,6 +126,32 @@ def due(item, now):
             and item["until"] <= now and item["kind"] in URGENT)
 
 
+def mark_failed(state):
+    state["failed"] = True
+    state["coverage"] = []
+    for item in state["incidents"].values():
+        if item["open"]:
+            item["known"] = False
+
+
+def advance_reminder(item, previous, now):
+    if due(item, now) and previous and 0 < now-previous <= 120 and daytime(now) and daytime(previous):
+        item["elapsed"] += now - max(previous, item["until"])
+        if item["elapsed"] >= 1800 and not item["reminded"]:
+            item["generation"] += 1
+            item["reminded"] = True
+
+
+def expire(items, matched, now):
+    for ident, item in list(items.items()):
+        if item["open"] and ident not in matched:
+            item["known"] = False
+        if item["open"] and item["kind"] == "finished" and now-item["opened"] > 86400:
+            item.update(open=False, changed=now)
+        if not item["open"] and now-item["changed"] > 30*86400:
+            del items[ident]
+
+
 def reconcile(state, sample, now):
     previous = state["sampled"]
     items = state["incidents"]
@@ -155,20 +181,11 @@ def reconcile(state, sample, now):
                          opened=now, changed=now, known=True, open=True, ack=False,
                          until=0, elapsed=0, generation=1, reminded=False)
             items[ident] = prior
-        elif due(prior, now) and previous and 0 < now-previous <= 120 and daytime(now) and daytime(previous):
-            prior["elapsed"] += now - max(previous, prior["until"])
-            if prior["elapsed"] >= 1800 and not prior["reminded"]:
-                prior["generation"] += 1
-                prior["reminded"] = True
+        else:
+            advance_reminder(prior, previous, now)
         prior.update(known=True, seen=now)
         matched.add(prior["id"])
-    for ident, item in list(items.items()):
-        if item["open"] and ident not in matched:
-            item["known"] = False
-        if item["open"] and item["kind"] == "finished" and now-item["opened"] > 86400:
-            item.update(open=False, changed=now)
-        if not item["open"] and now-item["changed"] > 30*86400:
-            del items[ident]
+    expire(items, matched, now)
     state["sampled"] = now
     schedule(state, now)
 

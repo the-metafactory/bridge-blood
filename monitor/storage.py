@@ -7,7 +7,7 @@ from pathlib import Path
 import stat
 import tempfile
 
-from policy import initial, token
+from policy import initial, token, view
 
 BASE = Path(os.getenv("XDG_STATE_HOME", ""))
 if not BASE.is_absolute():
@@ -81,7 +81,6 @@ def transaction(refresh=None):
         if obj is None:
             save("initialized", True)
         if refresh is not None:
-            from policy import view
             publish(view(data, refresh), refresh)
 
 
