@@ -1,0 +1,275 @@
+"""Pure incident transitions. Times are UTC seconds except source evidence (ms)."""
+from datetime import datetime
+from zoneinfo import ZoneInfo
+import hashlib
+import json
+import uuid
+
+ZONE = ZoneInfo("Europe/Zurich")
+START_HOUR, END_HOUR = 8, 18
+URGENT = {"question", "failure", "decision"}
+LABEL = {
+    "question": "Unanswered question", "failure": "Failure", "decision": "Decision needed",
+    "ready": "Review ready", "overdue": "Review overdue", "finished": "Work completed",
+    "silent": "No update for 30m", "uncertain": "Delivery uncertain",
+    "notice": "Worker notice", "gap": "Coverage gap", "interrupted": "Turn interrupted",
+}
+NEXT = {
+    "question": "Inspect the turn before replying", "failure": "Check evidence before retrying",
+    "decision": "Inspect the decision", "ready": "Read and verify the report",
+    "overdue": "Check the Rex reviewer", "silent": "Check worker activity",
+    "uncertain": "Inspect receipt before resending", "gap": "Check source coverage",
+}
+
+
+STALE_AFTER = 150
+
+
+def is_fresh(at, now):
+    return at > 0 and 0 <= now-at <= STALE_AFTER
+
+
+def clean(value, limit=120):
+    return " ".join("".join(c if c.isprintable() else " " for c in value).split())[:limit]
+
+
+def local(now):
+    return datetime.fromtimestamp(now, ZONE)
+
+
+def daytime(now):
+    return START_HOUR <= local(now).hour < END_HOUR
+
+
+def token(*parts):
+    return hashlib.sha256(json.dumps(parts, separators=(",", ":")).encode()).hexdigest()
+
+
+def initial():
+    return dict(version=1, sampled=0, incidents={}, watermarks={}, cursor="", digest={},
+                actions={}, devices={}, paused=False, enabled=False, notify=False, failed=False,
+                baseline=None, slot="", briefed=0, coverage=[])
+
+
+def source_flow(row, now):
+    status = row["status"]
+    if row["question"]:
+        return "question"
+    if status in ("error", "failed"):
+        return "failure"
+    if status == "blocked" or (row["state"] == "decision" and row["attempt"] and status):
+        return "decision"
+    if row["notice"]:
+        return "notice"
+    if row["state"] in ("working", "dormant") and 0 < row["at"] <= (now-1800)*1000:
+        return "silent"
+    if status == "done":
+        return "finished"
+    return ""
+
+
+def record_flow(record, now):
+    p = record["progress"]
+    if p == "failed":
+        return "failure"
+    if p == "interrupted":
+        return "interrupted"
+    if p == "verified":
+        return ""
+    if record["kind"] == "review":
+        if record["report"]:
+            return "ready"
+        if record["at"] <= (now-86400)*1000:
+            return "overdue"
+    if p == "uncertain":
+        return "uncertain"
+    return "finished" if p == "returned" else ""
+
+
+def verified_question_check(row):
+    return row["checked"] or row["question"]
+
+
+def unchecked(row):
+    return row["eligible"] and not verified_question_check(row)
+
+
+def after_baseline(kind, at_ms, baseline):
+    return "" if kind == "finished" and at_ms <= baseline*1000 else kind
+
+
+def facts(sample, now, baseline):
+    """A missing subject has no fact. Explicit empty condition means a verified clear."""
+    for src in sample["sources"]:
+        host, source = src["host"], src["source"]
+        name = clean(host + " · " + source)
+        yield token(host, source, "coverage"), "gap" if src["coverage"] != "ready" else "", "", name
+        if src["coverage"] == "unavailable":
+            continue
+        for r in src["rows"]:
+            if source == "soma" or r["at"] > now*1000:
+                continue
+            key = token(host, source, r["id"])
+            title = name + " · " + clean(r["title"])
+            if r["eligible"]:
+                missing = unchecked(r)
+                yield token(key, "detector"), "gap" if missing else "", "", title
+                if missing:
+                    continue
+            elif source == "rex" and r["status"]:
+                yield token(key, "detector"), "", "", title
+            if not r["status"] and not r["notice"] and r["state"] != "working":
+                continue
+            # The checked Rex timestamp is the exact turn token supplied to the detector.
+            occurrence = r["attempt"] or token(r["session"], r["pid"], r["at"])
+            kind = after_baseline(source_flow(r, now),r["at"],baseline)
+            yield key, kind, occurrence, title
+    yield token("tracking"), "" if sample["tracking"] else "gap", "", "Private tracking records"
+    for record in sample["records"]:
+        rid = record["id"]
+        kind = after_baseline(record_flow(record, now),record.get("finished",0),baseline)
+        yield token("follow", rid), kind, rid, record["kind"] + " · " + rid
+
+
+def unmuted(item, now):
+    return not item["ack"] and item["until"] <= now
+
+
+def due(item, now):
+    return item["open"] and item["known"] and unmuted(item, now) and item["kind"] in URGENT
+
+
+def mark_failed(state):
+    state["failed"] = True
+    state["coverage"] = []
+    for item in state["incidents"].values():
+        if item["open"]:
+            item["known"] = False
+
+
+def advance_reminder(item, previous, now):
+    if due(item, now) and previous and 0 < now-previous <= 120 and daytime(now) and daytime(previous):
+        item["elapsed"] += now - max(previous, item["until"])
+        if item["elapsed"] >= 1800 and not item["reminded"]:
+            item["generation"] += 1
+            item["reminded"] = True
+
+
+def expire(items, matched, now):
+    for ident, item in list(items.items()):
+        if item["open"] and ident not in matched:
+            item["known"] = False
+        if item["open"] and item["kind"] == "finished" and now-item["opened"] > 86400:
+            item.update(open=False, changed=now)
+        if not item["open"] and now-item["changed"] > 30*86400:
+            del items[ident]
+
+
+def reconcile(state, sample, now):
+    previous = state["sampled"]
+    items = state["incidents"]
+    by_subject = {x["subject"]: x for x in items.values() if x["open"]}
+    matched = set()
+    state["failed"] = False
+    if state.get("baseline") is None:
+        state["baseline"] = previous or now
+    baseline = state["baseline"]
+    for subject, kind, occurrence, title in facts(sample, now, baseline):
+        prior = by_subject.get(subject)
+        identity = token(subject, kind, occurrence)
+        if prior and prior["identity"] != identity:
+            prior.update(open=False, changed=now, known=True)
+            prior = None
+        if not kind:
+            state["watermarks"].pop(subject, None)
+            continue
+        if prior is None:
+            if state["watermarks"].get(subject) == identity:
+                continue
+            state["watermarks"][subject] = identity
+            if not previous and kind == "finished":
+                continue
+            ident = uuid.uuid4().hex
+            prior = dict(id=ident, subject=subject, identity=identity, kind=kind, title=title,
+                         opened=now, changed=now, known=True, open=True, ack=False,
+                         until=0, elapsed=0, generation=1, reminded=False)
+            items[ident] = prior
+        else:
+            advance_reminder(prior, previous, now)
+        prior.update(known=True, seen=now)
+        matched.add(prior["id"])
+    expire(items, matched, now)
+    state["sampled"] = now
+    schedule(state, now)
+
+
+def schedule(state, now):
+    here = local(now)
+    if not daytime(now):
+        return
+    slot = "evening" if (here.hour, here.minute) >= (17, 30) else "morning"
+    key = here.date().isoformat() + "-" + slot
+    if state.get("slot") == key:
+        return
+    since = state.get("briefed", 0)
+    rows = [i for i in state["incidents"].values() if i["open"] and unmuted(i, now)
+            and (i["changed"] > since or i["kind"] == "gap"
+            or (slot == "morning" and i["kind"] in URGENT))]
+    state.update(slot=key, briefed=now, digest=dict(key=key, at=now, ids=[i["id"] for i in rows]))
+
+
+def apply(state, request, now):
+    action, ref, nonce = request["action"], request["ref"], request["nonce"]
+    prior = state["actions"].get(nonce)
+    if prior:
+        if prior != [action, ref]:
+            raise ValueError("Conflicting action")
+        return
+    item = state["incidents"].get(ref.split(".")[0])
+    if not item or not item["open"] or reference(item) != ref:
+        raise ValueError("Stale alert. Refresh the inbox.")
+    if action == "ack":
+        item["ack"] = True
+    elif action == "snooze":
+        item.update(until=now+3600, ack=False, elapsed=0)
+    elif action == "archive" and item["kind"] in ("failure", "finished", "interrupted"):
+        item["open"] = False
+    else:
+        raise ValueError("Action unavailable")
+    item["generation"] += 1
+    item["changed"] = now
+    state["actions"][nonce] = [action, ref]
+    if len(state["actions"]) > 2048:
+        state["actions"].pop(next(iter(state["actions"])))
+
+
+def reference(item):
+    return item["id"] + "." + str(item["generation"])
+
+
+def view(state, now, remote=False):
+    fresh = state["enabled"] and not state["paused"] and not state.get("failed") and is_fresh(state["sampled"],now)
+    rows, pending, brief = [], [], []
+    digest = state["digest"]
+    for i in state["incidents"].values():
+        if not i["open"]:
+            continue
+        k = i["kind"]
+        urgent = fresh and due(i, now)
+        if urgent:
+            pending.append(reference(i))
+        status = "acknowledged" if i["ack"] else ("snoozed to "+local(i["until"]).strftime("%H:%M")
+                   if i["until"] > now else "open")
+        if not fresh or not i["known"]:
+            status += " · unknown"
+        if i["id"] in digest.get("ids", []) and unmuted(i, now) and i["known"]:
+            brief.append(reference(i))
+        detail = "#" + i["id"][:8] + " · "
+        if not remote:
+            detail += i["title"] + " · "
+        label = LABEL[k] + " · " + status + " · " + detail + local(i["seen"]).strftime("%d %b %H:%M")
+        rows.append(dict(ref=reference(i), label=label, kind=k, urgent=urgent,
+                         next=NEXT.get(k, "Inspect follow-ups"), at=i["opened"]))
+    rows.sort(key=lambda r: (not r["urgent"], -r["at"]))
+    return dict(rows=rows, pending=pending, sampled=state["sampled"], fresh=fresh, brief=brief,
+                slot=digest.get("key",""), notify=(remote or state["notify"]) and fresh and daytime(now))

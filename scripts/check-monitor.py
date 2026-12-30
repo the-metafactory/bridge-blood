@@ -1,0 +1,257 @@
+"""Deterministic monitoring, privacy, PTY and receiver checks without notification delivery."""
+from datetime import datetime
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import uuid
+from unittest.mock import patch
+
+from pty_harness import open_terminal, read_frame, REDRAW
+
+BASE = Path(__file__).resolve().parents[1]
+BINARY = BASE/"bridge_blood"
+sys.path.insert(0, str(BASE/"monitor"))
+
+
+def stamp(value):
+    return int(datetime.fromisoformat(value).replace(tzinfo=policy.ZONE).timestamp())
+
+
+def fixture(now):
+    row = dict(status="done", state="decision", question=True, checked=True, eligible=True,
+               title="private-title", session="s1", id="p1", attempt="", pid=1, at=now*1000, notice=False)
+    return dict(sources=[dict(host="Mini", source="rex", coverage="ready", rows=[row])],
+                records=[], tracking=True)
+
+
+def fresh_state(now):
+    state = policy.initial()
+    state.update(enabled=True, notify=True)
+    sample = fixture(now)
+    policy.reconcile(state,sample,now)
+    return state, sample, sample["sources"][0]["rows"][0]
+
+
+def quiet_hours():
+    for day in ("2026-03-29","2026-10-25"):
+        for clock, expected in (("07:59",False),("08:00",True),("17:59",True),("18:00",False)):
+            assert policy.daytime(stamp(day+"T"+clock)) == expected
+    now = stamp("2026-12-30T07:59")
+    state, sample, _ = fresh_state(now)
+    assert not policy.view(state,now)["notify"]
+    policy.reconcile(state,sample,now+60)
+    assert policy.view(state,now+60)["notify"]
+
+
+def historical():
+    now = stamp("2026-12-30T08:00")
+    baseline = policy.initial()
+    policy.reconcile(baseline, dict(sources=[],tracking=False,records=[]), now)
+    old = fixture(now-100)
+    old["sources"][0]["rows"][0].update(question=False,state="review")
+    policy.reconcile(baseline,old,now+60)
+    assert not policy.view(baseline,now+60)["rows"]
+
+
+def dedup():
+    now = stamp("2026-12-30T08:00")
+    state, sample, row = fresh_state(now)
+    for _ in range(100):
+        policy.reconcile(state,sample,now)
+    state["notify"] = False
+    assert not policy.view(state,now)["notify"] and policy.view(state,now,True)["notify"]
+    state["notify"] = True
+    view = policy.view(state,now)
+    ref, = view["pending"]
+    assert view["brief"] == [ref]
+    assert "private-title" not in json.dumps(policy.view(state,now,True))
+    with patch.object(service,"native",return_value="accepted") as native:
+        service.present(view,now)
+        service.present(view,now)
+        native.assert_called_once_with(1,0)
+    row.update(question=False, checked=False)
+    policy.reconcile(state,sample,now+60)
+    assert not policy.view(state,now+60)["pending"]
+    row.update(question=True,checked=True)
+    policy.reconcile(state,sample,now+120)
+    assert policy.view(state,now+120)["pending"] == [ref]
+
+
+def snoozing():
+    now = stamp("2026-12-30T08:00")
+    state, sample, _ = fresh_state(now)
+    ref, = policy.view(state,now)["pending"]
+    snooze = dict(action="snooze",ref=ref,nonce=uuid.uuid4().hex)
+    policy.apply(state,snooze,now+120)
+    policy.apply(state,snooze,now+120)
+    now += 3720
+    policy.reconcile(state,sample,now-1)
+    assert not policy.view(state,now-1)["pending"]
+    policy.reconcile(state,sample,now)
+    wake, = policy.view(state,now)["pending"]
+    assert wake != ref
+
+
+def reminders():
+    now = stamp("2026-12-30T08:00")
+    state, sample, row = fresh_state(now)
+    for m in range(1,65):
+        policy.reconcile(state,sample,now+60*m)
+    now += 64*60
+    reminder, = policy.view(state,now)["pending"]
+    assert reminder.endswith(".2")
+    policy.apply(state,dict(action="ack",ref=reminder,nonce=uuid.uuid4().hex),now)
+    assert not policy.view(state,now)["pending"]
+    row["at"] += 10000
+    policy.reconcile(state,sample,now+1)
+    assert len(policy.view(state,now+1)["pending"]) == 1
+    row.update(question=False, checked=True)
+    policy.reconcile(state,sample,now+2)
+    assert not policy.view(state,now+2)["pending"]
+
+
+def failures():
+    now = stamp("2026-12-30T08:00")
+    state, sample, row = fresh_state(now)
+    row.update(status="error",state="decision",eligible=False,question=False)
+    sample["records"].append(dict(id="review",kind="review",progress="failed",at=123))
+    policy.reconcile(state,sample,now+3)
+    assert len(policy.view(state,now+3)["pending"]) == 2
+    policy.reconcile(state,dict(sources=[],tracking=False,records=[]),now+4)
+    assert not policy.view(state,now+4)["pending"]
+    assert policy.view(state,now+4)["rows"]
+
+
+def briefing():
+    now = stamp("2026-12-30T08:00")
+    state, sample, _ = fresh_state(now)
+    sample["records"].append(dict(id="review",kind="review",progress="active",report=True,at=123))
+    evening = stamp("2026-12-30T17:30")
+    policy.reconcile(state,sample,evening)
+    assert policy.view(state,evening)["brief"]
+    assert not policy.view(state,evening+151)["notify"]
+
+
+def seed_ledger():
+    import time
+    now = int(time.time())
+    device = uuid.uuid4().hex
+    with storage.transaction() as state:
+        state["enabled"] = True
+        state["devices"][device] = 0
+        policy.reconcile(state,fixture(now),now)
+    return device, now
+
+
+def failed_tick():
+    _, now = seed_ledger()
+    with patch.object(bridge.collector,"collect",side_effect=ValueError("missed")), patch.object(bridge.time,"time",return_value=now+60):
+        bridge.tick()
+    assert not storage.read("view.json",{})["fresh"]
+    with storage.transaction() as state:
+        assert state["sampled"]==now and state["failed"]
+        policy.reconcile(state,fixture(now),now)
+
+
+def exclusive_lock():
+    with storage.lock("sample.lock"):
+        try:
+            with storage.lock("sample.lock",False):
+                raise AssertionError("concurrent writer")
+        except BlockingIOError:
+            pass
+
+
+def feed_boundary():
+    device, now = seed_ledger()
+    def run(*args):
+        return subprocess.check_output([BINARY,*args],text=True,timeout=15,cwd="/tmp")
+    data = json.loads(run("inbox","--json"))
+    ref, = data["pending"]
+    assert "private-title" in run("inbox")
+    remote = feed.serve(device,dict(action="pull"),now)
+    assert "private-title" not in json.dumps(remote) and remote["pending"] == [ref]
+    forced = [BINARY,"monitor","feed",device]
+    request = '{"protocol":1,"action":"pull"}\n'
+    for command, body in [("true",request),("", "x"*1025+"\n"),("",'{"protocol":2,"action":"pull"}\n')]:
+        assert subprocess.run(forced,input=body,text=True,env=dict(os.environ,SSH_ORIGINAL_COMMAND=command),
+                              capture_output=True).returncode != 0
+    result = subprocess.run(forced,input=request,capture_output=True,text=True,check=True)
+    with patch.object(feed.subprocess,"run",return_value=result) as ssh:
+        assert feed.exchange("mini.local",{"action":"pull"})["pending"] == [ref]
+        argv = ssh.call_args.args[0]
+        assert "-oStrictHostKeyChecking=yes" in argv and "-oIdentitiesOnly=yes" in argv
+    with patch.object(feed.subprocess,"run",return_value=subprocess.CompletedProcess([],65)):
+        try:
+            feed.exchange("mini.local",{"action":"pull"})
+            raise AssertionError("version mismatch accepted")
+        except feed.VersionMismatch:
+            pass
+    for command in (["monitor","pause"], ["inbox","ack",ref]):
+        assert subprocess.run([BINARY,*command],env=dict(os.environ,BRIDGE_INSTANCE="paired"),
+                              capture_output=True).returncode != 0
+    for req in [dict(action="launch"),dict(action="pull",extra="bad"),dict(action="ack")]:
+        try:
+            feed.serve(device,req,now)
+            raise AssertionError("bad request")
+        except ValueError:
+            pass
+
+
+def inbox_pty():
+    device, now = seed_ledger()
+    feed.inbox()
+    master, slave = open_terminal(25,100)
+    proc = subprocess.Popen([BINARY,"start"],cwd=BASE,stdin=slave,stdout=slave,stderr=slave)
+    try:
+        read_frame(master,"1 urgent","",REDRAW)
+        read_frame(master,"BRIDGE / INBOX","i",REDRAW)
+        read_frame(master,"Saved · ack","a",REDRAW)
+        assert not feed.serve(device,dict(action="pull"),now+1)["pending"]
+        read_frame(master,"","q",b"\x1b[?1049l")
+        assert proc.wait(timeout=5)==0
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        os.close(master)
+        os.close(slave)
+
+
+def revocation():
+    device, now = seed_ledger()
+    with storage.transaction() as state:
+        del state["devices"][device]
+    try:
+        feed.serve(device,dict(action="pull"),now)
+        raise AssertionError("revoked key")
+    except ValueError:
+        pass
+
+
+def corruption():
+    seed_ledger()
+    ledger = storage.ROOT/"ledger.json"
+    assert ledger.stat().st_mode & 0o777 == 0o600
+    ledger.write_text("{}")
+    assert subprocess.run([BINARY,"inbox"],capture_output=True).returncode != 0
+    assert ledger.read_text()=="{}"
+
+
+with tempfile.TemporaryDirectory() as folder:
+    os.environ.update(XDG_STATE_HOME=folder,HOME=folder,PATH="/usr/bin:/bin",BRIDGE_DEMO="0")
+    for k in ("BRIDGE_INSTANCE","BRIDGE_LAPTOP_REX","SOMA_HOME","BRIDGE_EXPECT_PAIR"):
+        os.environ.pop(k,None)
+    import policy, storage, service, feed, bridge
+    storage.prepare()
+    for check in (quiet_hours,historical,dedup,snoozing,reminders,failures,briefing):
+        check()
+    for check in (failed_tick,exclusive_lock,feed_boundary,inbox_pty,revocation,corruption):
+        base = Path(folder)/check.__name__
+        with patch.dict(os.environ, XDG_STATE_HOME=str(base)), patch.object(storage,"BASE",base), \
+                patch.object(storage,"ROOT",base/"bridge-blood/monitor"):
+            check()
+    print("PASS · Zurich gates, dedup, snooze, reminder, failure, digest, receiver, PTY, locks, corruption")

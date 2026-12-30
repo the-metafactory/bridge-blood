@@ -32,7 +32,7 @@ bridge_blood handoff --report "$REQUEST_ID"
 bridge_blood handoff --verify "$REQUEST_ID"
 ```
 
-The first command asks you to type **review**. Bridge starts a dedicated local Rex session running `~/.local/bin/codex exec` with the read-only sandbox. It asks Codex to inspect the pinned commit for correctness and test coverage. The owner is the Rex session ID. Session creation establishes the launch receipt. Check Rex if no report arrives. Bridge never automatically reassigns or repeats the job. The list checks for ready and overdue reports on refresh. A review without a usable report after 24 hours is overdue. No external notification is sent.
+The first command asks you to type **review**. Bridge starts a dedicated local Rex session running `~/.local/bin/codex exec` with the read-only sandbox. It asks Codex to inspect the pinned commit for correctness and test coverage. The owner is the Rex session ID. Session creation establishes the launch receipt. Check Rex if no report arrives. Bridge never automatically reassigns or repeats the job. The list checks for ready and overdue reports on refresh. A review without a usable report after 24 hours is overdue. The optional [monitor](monitor.md) can include these items in a briefing.
 
 The report must name the requested commit and include findings on correctness and tests, evidence and a verdict. The report view flags a changed or unavailable HEAD. Check the evidence yourself before typing **verify** to record your assessment and save the exact reviewed copy. Verification grants no merge, publication or deployment permission.
 

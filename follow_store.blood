@@ -4,7 +4,7 @@ namespace bridge_blood
 priv enum FollowKind { Reply, Review, Project }
 
 @derive(Copy,Eq,std.Json)
-priv enum Progress { Uncertain, Queued, Consumed, Active, Returned, Failed, Launched, Verified }
+priv enum Progress { Uncertain, Queued, Consumed, Active, Returned, Failed, Interrupted, Launched, Verified }
 
 @derive(std.Json)
 priv struct Follow {

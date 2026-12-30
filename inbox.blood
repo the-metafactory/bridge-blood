@@ -1,0 +1,109 @@
+namespace bridge_blood
+
+priv fn inbox_view() -> str needs {std.sys.Env,std.sys.Fs,std.os.Libc} {
+    let root = settings_root()
+    if root.is_empty() || demo_env() { return "" }
+    let base = "$root/bridge-blood"
+    let file = "$base/monitor/view.json"
+    if !private_dir(base) || !private_dir("$base/monitor") || !private_file(file,8388608) { return "" }
+    let data = std.sys.Fs.read_regular_bounded_nofollow(file,8388608) ?? return ""
+    data.to_str() ?? ""
+}
+
+priv fn inbox_label(body:str,now:i64) -> str {
+    if body.is_empty() { return "" }
+    if !valid_document(body) { return "i · Invalid inbox" }
+    let data = std.json.Cursor.new(body)
+    let updated = data.i64_or("updated",0) ?? 0
+    let stale_after:i64 = 150 // monitor/policy.py STALE_AFTER
+    if updated <= 0 || updated > now || now-updated > stale_after { return "i · Monitor stale" }
+    let banner = clean(jtext(data,"banner"))
+    "i inbox · $banner"
+}
+
+priv fn read_inbox(mut w:Workspace) needs {std.sys.Env,std.sys.Fs,std.os.Libc,std.sys.Clock} {
+    let body = inbox_view()
+    w.inbox_banner = inbox_label(body,now_ms()/1000)
+    let old = w.inbox_at
+    let selected = if old < w.inbox_ids.len() { w.inbox_ids[old].split(".")[0].clone() } else { "" }
+    w.inbox_rows = []
+    w.inbox_ids = []
+    w.inbox_at = 0
+    w.inbox_message = ""
+    if w.inbox_banner.is_empty() { w.inbox_message = "Monitor unavailable · check bridge_blood monitor status"; return }
+    let data = std.json.Cursor.new(body)
+    let brief = data.field("brief") ?? return
+    let ids:Vec<str> = []
+    loop {
+        let .Some(id) = brief.next_elem() ?? .None else { break }
+        ids.push(id.as_str() ?? "")
+    }
+    let rows = data.field("rows") ?? return
+    loop {
+        let .Some(item) = rows.next_elem() ?? .None else { break }
+        let label = clean(jtext(item,"label"))
+        let next = clean(jtext(item,"next"))
+        let id = jtext(item,"ref")
+        let tag = if item.bool_or("urgent",false) ?? false { "! " } else if ids.contains(id) { "Brief · " } else { "" }
+        w.inbox_ids.push(id.clone())
+        w.inbox_rows.push("$tag$label · $next")
+    }
+    if !w.inbox_ids.is_empty() {
+        w.inbox_at = std.num.min(old,w.inbox_ids.len()-1)
+        for i in 0..w.inbox_ids.len() {
+            if w.inbox_ids[i].starts_with("$selected.") { w.inbox_at = i; break }
+        }
+    }
+}
+
+priv fn inbox_key(mut w:Workspace,input:str) -> str
+    needs {std.sys.Env,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Process} {
+    if input == "q" || input == "\x03" || input == "\x04" { return "quit" }
+    if input == "b" || input == "\x1b" { w.page = "list"; return "draw" }
+    if input == "i" || input == "r" {
+        w.page = "inbox"
+        read_inbox(mut w)
+    } else if (input == "j" || input == "\x1b[B") && w.inbox_at+1 < w.inbox_rows.len() {
+        w.inbox_at += 1
+    } else if (input == "k" || input == "\x1b[A") && w.inbox_at > 0 {
+        w.inbox_at -= 1
+    } else if w.inbox_shown && w.inbox_at < w.inbox_ids.len() && (input == "a" || input == "z" || input == "A") {
+        let verb = if input == "a" { "ack" } else if input == "z" { "snooze" } else { "archive" }
+        let cmd = monitor_command(["inbox",verb.clone(),w.inbox_ids[w.inbox_at].clone()])
+        std.sys.timeout(mut cmd,12000000000)
+        w.inbox_message = "Action unconfirmed · r refresh"
+        let result = std.sys.Process.run(cmd) ?? return "draw"
+        read_inbox(mut w)
+        w.inbox_message = if result.status == (std.sys.Exit.Code {code:0}) { "Saved · $verb" } else { "Unavailable or changed · r refresh" }
+    }
+    "draw"
+}
+
+priv fn inbox_screen(w:Workspace,width:u64,height:u64,color:bool) -> str {
+    let out:Vec<str> = [decorate(fit_cell("BRIDGE / INBOX · ${w.inbox_banner}",width),115,color)]
+    let n = w.inbox_rows.len()
+    let selected = if w.inbox_at < n { w.inbox_rows[w.inbox_at].clone() } else { "No alerts" }
+    let detail:Vec<str> = []
+    detail_wrap(mut detail,selected,width)
+    let lines = std.num.min(height/2,detail.len())
+    let count = height-3-lines
+    let start = if w.inbox_at >= count { w.inbox_at+1-count } else { 0 }
+    for i in start..start+count {
+        if i >= n { out.push(""); continue }
+        let prefix = if i == w.inbox_at { "> " } else { "  " }
+        out.push(fit_cell("$prefix${w.inbox_rows[i]}",width))
+    }
+    for i in 0..lines { out.push(decorate(fit_cell(detail[i],width),215,color)) }
+    out.push(fit_cell(w.inbox_message,width))
+    out.push(decorate(fit_cell("a ack  z 1h  A archive  r refresh  b back",width),115,color))
+    std.text.join(out,"\n")
+}
+
+test "alerts stay visible on the list and stale inboxes do not claim fresh evidence" {
+    let w = Workspace { inbox_banner:"i inbox · 2 urgent" }
+    assert screen(w,80,20,false).contains("2 urgent")
+    assert inbox_label(r#"{"updated":1,"banner":"old"}"#,152).contains("stale")
+    w.page = "inbox"
+    w.inbox_rows = ["Unanswered question"]
+    assert screen(w,80,20,false).contains("Unanswered question")
+}

@@ -1,0 +1,98 @@
+namespace bridge_blood
+
+// Resolve the companion relative to this executable, never the caller's directory.
+priv fn monitor_command(args:Vec<str>) -> std.sys.Command {
+    let cmd = std.sys.command("/usr/bin/python3")
+    let code = r#"import ctypes,os,sys; b=ctypes.create_string_buffer(4096); n=ctypes.CDLL('/usr/lib/libproc.dylib').proc_pidpath(os.getppid(),b,len(b)); n>0 or sys.exit(2); p=os.path.join(os.path.dirname(os.fsdecode(b.value)),'monitor','bridge.py'); os.execv(sys.executable,[sys.executable,'-I',p]+sys.argv[1:])"#
+    for arg in ["-I","-c",move code] { std.sys.arg(mut cmd,arg) }
+    for arg in args { std.sys.arg(mut cmd,arg) }
+    cmd
+}
+
+priv fn monitor_cli(args:Vec<str>) -> u8 needs {std.sys.Process,std.sys.Stdio} {
+    let child = std.sys.spawn_io(monitor_command(args),std.sys.SpawnOptions {
+        stdin:.Inherit,stdout:.Inherit,stderr:.Inherit,own_group:false,reset_sigpipe:true
+    }) ?? return operation_error("Monitor requires macOS Python 3.")
+    let status = child.wait() ?? return 1
+    if status == (std.sys.Exit.Code {code:0}) { 0 } else { 1 }
+}
+
+priv fn monitor_row(o:Obs) -> std.json.Value {
+    let obj = std.json.object()
+    obj.push("id",text_value(o.id))
+    obj.push("status",text_value(o.monitor_status))
+    obj.push("state",text_value(o.state))
+    obj.push("attempt",text_value(o.attempt_id))
+    obj.push("session",text_value(o.session_id))
+    obj.push("pid",number_value(o.foreground_pid))
+    obj.push("at",std.json.Value.from_i64(timestamp(o.updated_at)))
+    obj.push("question",.Bool(o.pending_questions))
+    obj.push("eligible",.Bool(question_candidate(o)))
+    obj.push("checked",.Bool(o.question_checked))
+    obj.push("notice",.Bool(is_notice(o)))
+    obj.push("title",text_value(clean(o.title)))
+    obj.finish()
+}
+
+priv fn monitor_record(f:Follow) -> std.json.Value needs {std.sys.Env,std.sys.Fs,std.os.Libc} {
+    let obj = std.json.object()
+    obj.push("id",text_value(f.id))
+    obj.push("kind",text_value(match f.kind { .Review => "review", .Reply => "reply", .Project => "project" }))
+    obj.push("pendingReply",.Bool(pending_reply(f)))
+    obj.push("progress",text_value(match f.progress {
+        .Queued => "queued", .Active => "active", .Returned => "returned", .Failed => "failed",
+        .Interrupted => "interrupted", .Verified => "verified", .Launched => "launched",
+        .Uncertain => "uncertain", .Consumed => "consumed",
+    }))
+    obj.push("at",std.json.Value.from_i64(f.at))
+    obj.push("finished",std.json.Value.from_i64(f.finished))
+    if f.kind == .Review { obj.push("report",.Bool(valid_report(report_body(f),f).is_some())) }
+    obj.finish()
+}
+
+priv fn monitor_receipt(id:str) -> u8 needs {std.sys.Process,std.sys.Clock,std.sys.Fs,std.sys.Env,std.os.Libc,std.sys.Stdio} {
+    if !full_id(id,"") { return 2 }
+    let warnings:Vec<str> = []
+    let records = load_follows(mut warnings) ?? return 1
+    for f in records {
+        if f.id != id || !pending_reply(f) { continue }
+        let item = f.clone()
+        let result = recheck_reply(mut item)
+        let obj = std.json.object()
+        obj.push("record",monitor_record(item))
+        obj.push("checked",.Bool(result == "checked"))
+        let body = obj.finish().encode()
+        std.sys.Stdio.write_out("$body\n") ?? return 1
+        return 0
+    }
+    return 1
+}
+
+// Sampling never advances delivery or review records. Only the live collector
+// may request bounded readback through the existing single-receipt check.
+priv fn monitor_sample(mode:str) -> u8 needs {std.sys.Process,std.sys.Clock,std.sys.Fs,std.sys.Env,std.os.Libc,std.sys.Stdio} {
+    if mode != "read" { return monitor_receipt(mode) }
+    let out = std.json.object()
+    let sources:Vec<std.json.Value> = []
+    for reading in live(Pair {}) {
+        let src = std.json.object()
+        src.push("host",text_value(reading.host))
+        src.push("source",text_value(reading.source))
+        src.push("coverage",text_value(reading.coverage))
+        let rows:Vec<std.json.Value> = []
+        for o in reading.items { if !o.cached { rows.push(monitor_row(o)) } }
+        src.push("rows",list_value(move rows))
+        sources.push(src.finish())
+    }
+    out.push("sources",list_value(move sources))
+    let warnings:Vec<str> = []
+    let records:Vec<std.json.Value> = []
+    if load_follows(mut warnings) is .Some(items) {
+        for f in items { records.push(monitor_record(f)) }
+    } else { warnings.push("Tracking unavailable") }
+    out.push("tracking",.Bool(warnings.is_empty()))
+    out.push("records",list_value(move records))
+    let body = out.finish().encode()
+    std.sys.Stdio.write_out("$body\n") ?? return 1
+    0
+}
