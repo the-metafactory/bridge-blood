@@ -58,8 +58,7 @@ def collect(cursor=None):
         return sample, ""
     if time.monotonic()-start < 25:
         retry_rex(sample["sources"])
-    pending = sorted(x["id"] for x in sample["records"] if x["kind"] == "reply"
-                     and x["progress"] in ("queued","active","consumed","uncertain"))
+    pending = sorted(x["id"] for x in sample["records"] if x["pendingReply"])
     ordered = [x for x in pending if x > cursor] + [x for x in pending if x <= cursor]
     for rid in ordered[:3]:
         remaining = 45 - (time.monotonic() - start)

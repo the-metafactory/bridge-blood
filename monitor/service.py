@@ -9,7 +9,7 @@ import time
 import uuid
 
 from collector import BINARY
-from policy import daytime, is_fresh
+from policy import daytime, is_fresh, ZONE, START_HOUR, END_HOUR
 from storage import ROOT, read, save
 
 HERE = Path(__file__).resolve().parent
@@ -28,7 +28,9 @@ def helper():
                         "-o",binary], check=True)
     info = dict(CFBundleIdentifier="org.metafactory.bridge-blood.ivy", CFBundleExecutable="Ivy",
                 CFBundleName="Bridge Ivy", CFBundlePackageType="APPL", CFBundleVersion="1",
-                CFBundleShortVersionString="1.0", LSUIElement=True, BridgeBinary=str(BINARY), BridgeState=str(ROOT.parent.parent))
+                CFBundleShortVersionString="1.0", LSUIElement=True,
+                BridgeZone=ZONE.key, BridgeStart=START_HOUR, BridgeEnd=END_HOUR,
+                BridgeBinary=str(BINARY), BridgeState=str(ROOT.parent.parent))
     (contents/"Info.plist").write_bytes(plistlib.dumps(info))
     subprocess.run(["/usr/bin/codesign","--force","--sign","-",APP], check=True)
     subprocess.run(["/usr/bin/codesign","--verify","--strict",APP], check=True)

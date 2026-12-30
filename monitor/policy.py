@@ -6,6 +6,7 @@ import json
 import uuid
 
 ZONE = ZoneInfo("Europe/Zurich")
+START_HOUR, END_HOUR = 8, 18
 URGENT = {"question", "failure", "decision"}
 LABEL = {
     "question": "Unanswered question", "failure": "Failure", "decision": "Decision needed",
@@ -37,7 +38,7 @@ def local(now):
 
 
 def daytime(now):
-    return 8 <= local(now).hour < 18
+    return START_HOUR <= local(now).hour < END_HOUR
 
 
 def token(*parts):

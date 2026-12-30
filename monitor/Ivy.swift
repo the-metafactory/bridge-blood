@@ -30,9 +30,12 @@ final class Ivy: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelega
         center.requestAuthorization(options: [.alert]) { allowed, error in
             guard error == nil && allowed else { self.finish("permission denied"); return }
             if urgent == 0 && brief == 0 { self.finish("authorized"); return }
-            let zone = TimeZone(identifier: "Europe/Zurich")!
+            guard let info = Bundle.main.infoDictionary,
+                  let name = info["BridgeZone"] as? String, let zone = TimeZone(identifier: name),
+                  let start = info["BridgeStart"] as? Int, let end = info["BridgeEnd"] as? Int,
+                  start < end else { self.finish("invalid policy"); return }
             let hour = Calendar.current.dateComponents(in: zone, from: Date()).hour ?? -1
-            guard (8..<18).contains(hour) else { self.finish("quiet hours"); return }
+            guard (start..<end).contains(hour) else { self.finish("quiet hours"); return }
             let content = UNMutableNotificationContent()
             content.title = urgent > 0 ? "Ivy · Bridge needs your attention" : "Ivy · Bridge briefing"
             var parts = [String]()

@@ -38,6 +38,7 @@ priv fn monitor_record(f:Follow) -> std.json.Value needs {std.sys.Env,std.sys.Fs
     let obj = std.json.object()
     obj.push("id",text_value(f.id))
     obj.push("kind",text_value(match f.kind { .Review => "review", .Reply => "reply", .Project => "project" }))
+    obj.push("pendingReply",.Bool(pending_reply(f)))
     obj.push("progress",text_value(match f.progress {
         .Queued => "queued", .Active => "active", .Returned => "returned", .Failed => "failed",
         .Interrupted => "interrupted", .Verified => "verified", .Launched => "launched",
@@ -49,26 +50,28 @@ priv fn monitor_record(f:Follow) -> std.json.Value needs {std.sys.Env,std.sys.Fs
     obj.finish()
 }
 
-// Sampling never advances delivery or review records. Only the live collector
-// may request bounded readback through the existing single-receipt command.
-priv fn monitor_sample(mode:str) -> u8 needs {std.sys.Process,std.sys.Clock,std.sys.Fs,std.sys.Env,std.os.Libc,std.sys.Stdio} {
-    if mode != "read" {
-        if !full_id(mode,"") { return 2 }
-        let warnings:Vec<str> = []
-        let records = load_follows(mut warnings) ?? return 1
-        for f in records {
-            if f.id != mode || !pending_reply(f) { continue }
-            let item = f.clone()
-            let result = recheck_reply(mut item)
-            let obj = std.json.object()
-            obj.push("record",monitor_record(item))
-            obj.push("checked",.Bool(result == "checked"))
-            let body = obj.finish().encode()
-            std.sys.Stdio.write_out("$body\n") ?? return 1
-            return 0
-        }
-        return 1
+priv fn monitor_receipt(id:str) -> u8 needs {std.sys.Process,std.sys.Clock,std.sys.Fs,std.sys.Env,std.os.Libc,std.sys.Stdio} {
+    if !full_id(id,"") { return 2 }
+    let warnings:Vec<str> = []
+    let records = load_follows(mut warnings) ?? return 1
+    for f in records {
+        if f.id != id || !pending_reply(f) { continue }
+        let item = f.clone()
+        let result = recheck_reply(mut item)
+        let obj = std.json.object()
+        obj.push("record",monitor_record(item))
+        obj.push("checked",.Bool(result == "checked"))
+        let body = obj.finish().encode()
+        std.sys.Stdio.write_out("$body\n") ?? return 1
+        return 0
     }
+    return 1
+}
+
+// Sampling never advances delivery or review records. Only the live collector
+// may request bounded readback through the existing single-receipt check.
+priv fn monitor_sample(mode:str) -> u8 needs {std.sys.Process,std.sys.Clock,std.sys.Fs,std.sys.Env,std.os.Libc,std.sys.Stdio} {
+    if mode != "read" { return monitor_receipt(mode) }
     let out = std.json.object()
     let sources:Vec<std.json.Value> = []
     for reading in live(Pair {}) {

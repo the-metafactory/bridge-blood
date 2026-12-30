@@ -135,7 +135,7 @@ def briefing():
     assert not policy.view(state,evening+151)["notify"]
 
 
-def integration():
+def seed_ledger():
     import time
     now = int(time.time())
     device = uuid.uuid4().hex
@@ -143,18 +143,30 @@ def integration():
         state["enabled"] = True
         state["devices"][device] = 0
         policy.reconcile(state,fixture(now),now)
+    return device, now
+
+
+def failed_tick():
+    _, now = seed_ledger()
     with patch.object(bridge.collector,"collect",side_effect=ValueError("missed")), patch.object(bridge.time,"time",return_value=now+60):
         bridge.tick()
     assert not storage.read("view.json",{})["fresh"]
     with storage.transaction() as state:
         assert state["sampled"]==now and state["failed"]
         policy.reconcile(state,fixture(now),now)
+
+
+def exclusive_lock():
     with storage.lock("sample.lock"):
         try:
             with storage.lock("sample.lock",False):
                 raise AssertionError("concurrent writer")
         except BlockingIOError:
             pass
+
+
+def feed_boundary():
+    device, now = seed_ledger()
     def run(*args):
         return subprocess.check_output([BINARY,*args],text=True,timeout=15,cwd="/tmp")
     data = json.loads(run("inbox","--json"))
@@ -181,6 +193,11 @@ def integration():
             raise AssertionError("bad request")
         except ValueError:
             pass
+
+
+def inbox_pty():
+    device, now = seed_ledger()
+    feed.inbox()
     master, slave = open_terminal(25,100)
     proc = subprocess.Popen([BINARY,"start"],cwd=BASE,stdin=slave,stdout=slave,stderr=slave)
     try:
@@ -196,6 +213,10 @@ def integration():
             proc.wait()
         os.close(master)
         os.close(slave)
+
+
+def revocation():
+    device, now = seed_ledger()
     with storage.transaction() as state:
         del state["devices"][device]
     try:
@@ -203,6 +224,10 @@ def integration():
         raise AssertionError("revoked key")
     except ValueError:
         pass
+
+
+def corruption():
+    seed_ledger()
     ledger = storage.ROOT/"ledger.json"
     assert ledger.stat().st_mode & 0o777 == 0o600
     ledger.write_text("{}")
@@ -218,5 +243,9 @@ with tempfile.TemporaryDirectory() as folder:
     storage.prepare()
     for check in (quiet_hours,historical,dedup,snoozing,reminders,failures,briefing):
         check()
-    integration()
+    for check in (failed_tick,exclusive_lock,feed_boundary,inbox_pty,revocation,corruption):
+        base = Path(folder)/check.__name__
+        with patch.dict(os.environ, XDG_STATE_HOME=str(base)), patch.object(storage,"BASE",base), \
+                patch.object(storage,"ROOT",base/"bridge-blood/monitor"):
+            check()
     print("PASS · Zurich gates, dedup, snooze, reminder, failure, digest, receiver, PTY, locks, corruption")
