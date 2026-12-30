@@ -184,6 +184,12 @@ def feed_boundary():
         assert feed.exchange("mini.local",{"action":"pull"})["pending"] == [ref]
         argv = ssh.call_args.args[0]
         assert "-oStrictHostKeyChecking=yes" in argv and "-oIdentitiesOnly=yes" in argv
+    with patch.object(feed.subprocess,"run",return_value=subprocess.CompletedProcess([],65)):
+        try:
+            feed.exchange("mini.local",{"action":"pull"})
+            raise AssertionError("version mismatch accepted")
+        except feed.VersionMismatch:
+            pass
     for command in (["monitor","pause"], ["inbox","ack",ref]):
         assert subprocess.run([BINARY,*command],env=dict(os.environ,BRIDGE_INSTANCE="paired"),
                               capture_output=True).returncode != 0

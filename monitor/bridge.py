@@ -21,9 +21,10 @@ def sync_receiver(receiver):
         return None
     try:
         current = feed.inbox()
-    except (OSError, ValueError, subprocess.SubprocessError):
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
         cached = read("view.json", {})
-        cached.update(banner="Receiver offline · cached",fresh=False)
+        message = str(error) if isinstance(error,feed.VersionMismatch) else "Receiver offline · cached"
+        cached.update(banner=message,fresh=False)
         save("view.json", cached)
         raise
     return current if receiver["notify"] else None
@@ -198,6 +199,9 @@ def main():
 if __name__ == "__main__":
     try:
         main()
+    except feed.VersionMismatch as error:
+        print(error,file=sys.stderr)
+        sys.exit(65)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         print("Bridge monitor:", str(error) if isinstance(error,ValueError) else type(error).__name__,
               file=sys.stderr)

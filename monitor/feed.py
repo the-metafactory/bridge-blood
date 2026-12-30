@@ -16,9 +16,14 @@ REF = DEVICE + r"\.[1-9][0-9]{0,8}"
 PROTOCOL = 1
 
 
+class VersionMismatch(ValueError):
+    def __init__(self):
+        super().__init__("Feed version mismatch. Update Bridge on both Macs.")
+
+
 def check_version(data):
     if not isinstance(data,dict) or data.get("protocol") != PROTOCOL:
-        raise ValueError("Feed version mismatch. Update Bridge on both Macs.")
+        raise VersionMismatch()
 
 
 def validate(request):
@@ -69,8 +74,12 @@ def exchange(host, request):
     args = ["/usr/bin/ssh", "-F", "/dev/null", "-T", "-a", "-x", "-oBatchMode=yes",
             "-oConnectTimeout=5", "-oStrictHostKeyChecking=yes", "-oClearAllForwardings=yes",
             "-oIdentitiesOnly=yes", "-oIdentityAgent=none", "-i", str(ROOT/"device"), "--", host]
-    raw = subprocess.run(args, input=json.dumps(dict(request,protocol=PROTOCOL))+"\n", text=True, capture_output=True,
-                         timeout=10, check=True).stdout
+    response = subprocess.run(args, input=json.dumps(dict(request,protocol=PROTOCOL))+"\n", text=True, capture_output=True,
+                         timeout=10)
+    if response.returncode == 65:
+        raise VersionMismatch()
+    response.check_returncode()
+    raw = response.stdout
     if len(raw) > 4*1024*1024:
         raise ValueError("Oversize feed")
     result = json.loads(raw)

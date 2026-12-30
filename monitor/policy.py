@@ -94,6 +94,10 @@ def unchecked(row):
     return row["eligible"] and not verified_question_check(row)
 
 
+def after_baseline(kind, at_ms, baseline):
+    return "" if kind == "finished" and at_ms <= baseline*1000 else kind
+
+
 def facts(sample, now, baseline):
     """A missing subject has no fact. Explicit empty condition means a verified clear."""
     for src in sample["sources"]:
@@ -118,22 +122,21 @@ def facts(sample, now, baseline):
                 continue
             # The checked Rex timestamp is the exact turn token supplied to the detector.
             occurrence = r["attempt"] or token(r["session"], r["pid"], r["at"])
-            kind = source_flow(r, now)
-            if kind == "finished" and r["at"] <= baseline*1000:
-                kind = ""
+            kind = after_baseline(source_flow(r, now),r["at"],baseline)
             yield key, kind, occurrence, title
     yield token("tracking"), "" if sample["tracking"] else "gap", "", "Private tracking records"
     for record in sample["records"]:
         rid = record["id"]
-        kind = record_flow(record, now)
-        if kind == "finished" and record.get("finished",0) <= baseline*1000:
-            kind = ""
+        kind = after_baseline(record_flow(record, now),record.get("finished",0),baseline)
         yield token("follow", rid), kind, rid, record["kind"] + " · " + rid
 
 
+def unmuted(item, now):
+    return not item["ack"] and item["until"] <= now
+
+
 def due(item, now):
-    return (item["open"] and item["known"] and not item["ack"]
-            and item["until"] <= now and item["kind"] in URGENT)
+    return item["open"] and item["known"] and unmuted(item, now) and item["kind"] in URGENT
 
 
 def mark_failed(state):
@@ -209,8 +212,8 @@ def schedule(state, now):
     if state.get("slot") == key:
         return
     since = state.get("briefed", 0)
-    rows = [i for i in state["incidents"].values() if i["open"] and not i["ack"]
-            and i["until"] <= now and (i["changed"] > since or i["kind"] == "gap"
+    rows = [i for i in state["incidents"].values() if i["open"] and unmuted(i, now)
+            and (i["changed"] > since or i["kind"] == "gap"
             or (slot == "morning" and i["kind"] in URGENT))]
     state.update(slot=key, briefed=now, digest=dict(key=key, at=now, ids=[i["id"] for i in rows]))
 
@@ -259,7 +262,7 @@ def view(state, now, remote=False):
                    if i["until"] > now else "open")
         if not fresh or not i["known"]:
             status += " · unknown"
-        if i["id"] in digest.get("ids", []) and not i["ack"] and i["until"] <= now and i["known"]:
+        if i["id"] in digest.get("ids", []) and unmuted(i, now) and i["known"]:
             brief.append(reference(i))
         detail = "#" + i["id"][:8] + " · "
         if not remote:
