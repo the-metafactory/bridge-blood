@@ -29,7 +29,7 @@ def clean(text, limit=128, pattern=SECRET):
     return "".join(c for c in text if not unicodedata.category(c).startswith("C"))[:limit]
 
 
-def resume_path(agent, pid, cwd, block, session):
+def chosen_thread(agent, pid, block, session):
     if agent not in ("codex", "claude") or not pid.isdigit() or not int(pid):
         return
     for value, prefix in ((block, "block:"), (session, "session:")):
@@ -47,17 +47,25 @@ def resume_path(agent, pid, cwd, block, session):
     thread = str(uuid.UUID(cmd[2]))
     if thread != cmd[2] or cmd[1] != ("resume" if agent == "codex" else "--resume"):
         return
+    return thread, r.get("trusted") is True
+
+
+def resume_path(agent, pid, cwd, block, session):
+    chosen = chosen_thread(agent, pid, block, session)
+    if not chosen:
+        return
+    thread, trusted = chosen
     inferred = False
     if agent == "codex":
         root = Path.home()/".codex/sessions"
         files = list(root.glob("*/*/*/rollout-*-"+thread+".jsonl"))
-        if not r.get("trusted"):
+        if not trusted:
             opened = subprocess.check_output(["/usr/sbin/lsof", "-nP", "-p", pid, "-Fcn"],
                                              stderr=subprocess.DEVNULL, timeout=.55).splitlines()
             if b"ccodex" not in opened:
                 return
             inferred = not any(b"n"+os.fsencode(f) in opened for f in files)
-    elif r.get("trusted"):
+    elif trusted:
         root = Path.home()/".claude/projects"
         files = list(root.glob("*/"+thread+".jsonl"))
     else:
