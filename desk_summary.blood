@@ -2,11 +2,12 @@ namespace bridge_blood
 
 // Use the same decision for the Enter hint and the keyboard handler.
 @derive(Copy, Eq)
-priv enum DeskEnter { Select, Details, Answer, Resume }
+priv enum DeskEnter { Select, Details, Answer, Resume, Native }
 
 priv fn desk_enter(w:Workspace) -> DeskEnter {
     if w.selected >= w.rows.len() { return .Select }
     let row = w.rows[w.selected]
+    if needs_native(w,row) { return .Native }
     if !w.composer.key.is_empty() {
         return if w.composer.key == row.key { .Resume } else { .Details }
     }
@@ -80,7 +81,9 @@ priv fn desk_status(w:Workspace,row:Work) -> str {
     let o = row.item
     if o.cached { return "Cached" }
     if reply_attempted(w,row) { return "Reply tracked" }
-    if desk_has_question(w,row) { return "Question" }
+    if native_decision(row) == .Permission { return "Permission" }
+    if native_decision(row) == .Question { return "Question" }
+    if desk_has_question(w,row) { return "Inferred" }
     if o.monitor_status == "error" || o.monitor_status == "failed" { return "Failed" }
     if o.monitor_status == "blocked" { return "Blocked" }
     if is_notice(o) { return "Notice" }
@@ -102,7 +105,14 @@ priv fn desk_prompt(w:Workspace,row:Work,width:u64) -> Vec<str> {
     let lines:Vec<str> = []
     let o = row.item
     if reply_attempted(w,row) {
-        detail_wrap(mut lines,"Reply attempted · check the receipt before sending again",width)
+        detail_wrap(mut lines,delivery_note(w,row),width)
+        return lines
+    }
+    if native_decision(row) != .None {
+        let note = if native_decision(row) == .Permission {
+            "Permission · blocked · review command, directory and scope in Rex"
+        } else { "Explicit question · blocked · answer in Rex" }
+        detail_wrap(mut lines,note,width)
         return lines
     }
     if desk_has_question(w,row) {
@@ -181,6 +191,7 @@ priv fn desk_action_hint(w:Workspace,width:u64) -> str {
     let action = desk_enter(w)
     let hint = match action {
         .Select => "j/k select",
+        .Native => "Enter open Rex",
         .Resume => "Enter resume draft",
         .Details => "Enter details",
         .Answer => {
@@ -194,7 +205,7 @@ priv fn desk_action_hint(w:Workspace,width:u64) -> str {
     keys.push(if w.desk.log { "L summary" } else { "L log" })
     if !w.demo { keys.push("A activity") }
     if !w.demo && unique_pane(w).is_some() { keys.push("o open Rex") }
-    if !w.demo { keys.push("P projects") }
+    if !w.demo { keys.push("d diff"); keys.push("M peers"); keys.push("P projects") }
     if action == .Answer { keys.push("Tab suggest"); keys.push("v Ivy") }
     for key in keys {
         if hint.len()+key.len()+19 <= width { hint.push("  $key") }

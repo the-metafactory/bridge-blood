@@ -44,7 +44,11 @@ pub fn Coverage.name(value: Coverage) -> str {
     }
 }
 
+@derive(Copy, Eq)
+pub enum NativeDecision { None, Permission, Question }
+
 pub struct Obs {
+    pub native_decision:NativeDecision = .None,
     pub ranger: RangerTarget = RangerTarget {},
     pub monitor_active:bool = false,
     pub monitor_status:str = "",

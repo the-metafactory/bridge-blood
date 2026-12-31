@@ -36,6 +36,8 @@ priv fn desk_footer(w:Workspace,width:u64) -> Vec<str> {
         } else {
             let i = c.index
             detail_wrap(mut lines,"${i+1}/${c.questions.len()} · ${c.questions[i]}",width)
+            let choices = reply_choices(c.questions[i])
+            if choices.len() == 2 { detail_wrap(mut lines,"← ${choices[0]}   → ${choices[1]}   or type a custom reply",width) }
             let label = if c.draft_accepted { "Ivy" } else { "Reply" }
             detail_wrap(mut lines,"$label > ${c.answers[i]}▏",width)
             lines.push("Enter next / preview · Tab suggest · Esc save · Ctrl-G help")
@@ -79,7 +81,8 @@ priv fn desk_focus(w:Workspace,width:u64,available:u64) -> Vec<str> {
     if w.selected >= w.rows.len() { return ["No selection · j/k to choose"] }
     let row = w.rows[w.selected]
     let o = row.item
-    let info = "${desk_status(w,row)} · ${desk_agent_name(o)} · ${desk_text(o.host)}"
+    let status = if native_decision(row) == .None && desk_has_question(w,row) { "Inferred · blocking unknown" } else { desk_status(w,row) }
+    let info = "$status · ${desk_agent_name(o)} · ${desk_text(o.host)}"
     if !o.pane.session_label.is_empty() && o.pane.session_label != o.title { info.push(" · Rex ${desk_text(o.pane.session_label)}") }
     lines.push(move info)
     if w.page == .Compose || available < 4 { return lines }

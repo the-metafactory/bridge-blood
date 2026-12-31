@@ -226,12 +226,18 @@ def control(args):
 
 
 def main():
+    os.umask(0o077)
+    if sys.argv[1:2] == ["peer"]:
+        if (os.getenv("BRIDGE_DEMO") == "1" or os.getenv("BRIDGE_INSTANCE")) and sys.argv[2:] not in (["--help"], ["-h"]):
+            print("Peer commands require a live terminal outside a paired Bridge workspace.", file=sys.stderr)
+            sys.exit(2)
+        import peer
+        return peer.main(sys.argv[2:])
+    if os.getenv("BRIDGE_DEMO") == "1":
+        raise ValueError("Monitoring is unavailable in demos")
     if sys.argv[1:2] == ["insights"]:
         import insights
         return insights.main(sys.argv[2:])
-    os.umask(0o077)
-    if os.getenv("BRIDGE_DEMO") == "1":
-        raise ValueError("Monitoring is unavailable in demos")
     parser = argparse.ArgumentParser(prog="bridge_blood")
     commands = parser.add_subparsers(dest="topic",required=True)
     monitor = commands.add_parser("monitor").add_subparsers(dest="command",required=True)
