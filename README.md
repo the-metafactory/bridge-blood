@@ -422,3 +422,22 @@ On the desk, **L** switches between the summary and the live conversation. **A**
 Bridge reads local JSONL transcripts on demand from the standard Codex and Claude directories. It uses the first observed user request as the objective, and summarizes observed tools, plans, delegated tasks and completed turns. Large transcripts use bounded head and tail samples. Partial evidence can miss edits, steps, tests and intervening turns. A stale label means no transcript write for over an hour. The timeline covers available sessions, not a permanent archive. Closing a pane can remove it from this view.
 
 A Codex resume record without a trust flag requires a matching process and either an open rollout or matching thread and directory metadata (marked inferred). Claude requires a trusted resume record. These hints cannot authorize a reply. Summaries are local, with best-effort sensitive text filtering. Bridge stores only the event wake-up timestamp for this feature. Use care when screen sharing.
+
+### Decisions and peer questions (A47–A50)
+
+**d** on a local Codex or Claude session opens a bounded diff. The first section lists paths observed in the most recent transcript turn. The diff compares tracked files on disk against HEAD, including edits by other processes. File hints do not establish authorship. It excludes index-only changes, untracked files and submodules. Large files, symlinks and binary content may be skipped. Review the checkout before committing. Sensitive text masking is best effort.
+
+**M** shows questions escalated by agents. The mailbox is local to one OS user. Agents explicitly exchange questions with the following commands. Replace the example variables with a full Rex block ID and the request ID returned by ask.
+
+```sh
+bridge_blood peer ask "$recipient" "Which test suite should I use?" --can-continue
+bridge_blood peer list
+bridge_blood peer answer "$request" "Run the smoke tests"
+# Or escalate the open request to the operator
+bridge_blood peer hold "$request" "The choice affects the release"
+bridge_blood peer resolve "$request"
+```
+
+Ask, answer and hold use the caller's REX_BLOCK for attribution. The recipient can answer or escalate once. Resolve asks for an operator answer and confirmation in an interactive terminal. Both panes can read the result with `peer list`. Outside Rex the list covers all conversations. Messages are stored locally in the private monitor directory. The mailbox retains up to 500 requests, evicting answered ones first. Use a single dash instead of message text to read a line on stdin. Keep secrets out of the mailbox. Attribution is advisory within the same user account. No message grants permission, runs a command or writes into another terminal.
+
+The desk distinguishes native blocking requests from possible questions inferred from prose. Use **Enter** to inspect a native permission in Rex, where the agent presents the actual command and scope. Bridge cannot grant a permission from text. For a supported pair such as “Staging or production?”, use the left or right arrow to insert a choice while composing. Edit it or enter a custom answer, then preview and confirm. A queue receipt is distinct from acknowledgement.

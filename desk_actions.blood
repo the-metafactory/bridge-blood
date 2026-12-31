@@ -1,0 +1,124 @@
+namespace bridge_blood
+
+// A recognized block belongs to the native program. Inferred prose cannot
+// create an approval request or substitute for a native decision.
+priv fn native_decision(row:Work) -> NativeDecision {
+    for o in row.observations {
+        if o.source == "rex" && !o.cached && o.monitor_status == "blocked" &&
+            o.native_decision != .None { return o.native_decision }
+    }
+    .None
+}
+
+priv fn needs_native(w:Workspace,row:Work) -> bool {
+    if w.demo || row.item.cached { return false }
+    if native_decision(row) != .None { return true }
+    if !desk_has_question(w,row) { return false }
+    let questions = desk_questions(w,row)
+    if questions.is_empty() || reply_target(w).is_none() { return true }
+    for q in questions { if desk_text(q) != q { return true } }
+    false
+}
+
+priv fn delivery_note(w:Workspace,row:Work) -> str {
+    for watch in w.watches {
+        if !watch_matches(watch,row) { continue }
+        return match watch.delivery {
+            .Manual => "Delivery marked manually · acknowledgement unknown",
+            .Queued => "Queued · acknowledgement pending · u check follow-ups",
+            .QueueUncertain => "Delivery uncertain · acknowledgement unknown · inspect Rex before retrying",
+        }
+    }
+    "Check the delivery receipt before retrying"
+}
+
+// Only suggest short alternatives from an explicit pair. These populate
+// an editable draft, never a provider request or a permission.
+priv fn reply_choices(question:str) -> Vec<str> {
+    if !question.ends_with("?") || question.len() > 140 || desk_text(question) != question { return [] }
+    let body = question[0..question.len()-1].trim().clone()
+    let colon = body.split(": ")
+    if colon.len() == 2 { body = colon[1].trim().clone() }
+    let lower = std.text.lower(body)
+    for prefix in ["do you prefer ","would you prefer ","should i use ","should we use ","choose ","prefer "] {
+        if lower.starts_with(prefix) { body = body[prefix.len()..].trim().clone(); break }
+    }
+    let choices = body.split(" or ")
+    if choices.len() != 2 || std.text.lower(choices[0]) == std.text.lower(choices[1]) { return [] }
+    for choice in choices {
+        if choice.is_empty() || choice.len() > 30 { return [] }
+        for c in choice.chars() {
+            if !(c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 || c == 45 || c == 95) { return [] }
+        }
+    }
+    [choices[0].clone(),choices[1].clone()]
+}
+
+priv fn desk_choice(mut w:Workspace,left:bool) {
+    let i = w.composer.index
+    let choices = reply_choices(w.composer.questions[i])
+    if choices.is_empty() { return }
+    let answer = w.composer.answers[i]
+    if !answer.is_empty() && !choices.contains(answer) {
+        w.notice = "Ctrl-U to clear custom reply first"
+        return
+    }
+    let position:u64 = if left { 0 } else { 1 }
+    w.composer.answers[i] = choices[position].clone()
+    w.composer.approved = false
+    w.notice = "Choice inserted · edit or preview"
+}
+
+priv fn desk_report(w:Workspace,name:str) -> str needs {std.sys.Process} {
+    if w.demo { return "Live sessions only" }
+    let args:Vec<str> = ["peer","held"]
+    if name == "Changes" {
+        if w.selected >= w.rows.len() || unique_pane(w).is_none() { return "Select one live local Rex pane" }
+        args = ["insights","diff"]
+        for o in w.rows[w.selected].observations {
+            if local_insight(o) { insight_args(mut args,o) }
+        }
+        if args.len() != 7 { return "Diff unavailable · select a local Codex or Claude session" }
+    }
+    let body = insight_call(args,3000000000)
+    let text = jtext(std.json.Cursor.new(body),"text")
+    if text.is_empty() { return "$name unavailable · r retry" }
+    let rows:Vec<str> = []
+    for line in text.lines() { rows.push(desk_text(line)) }
+    std.text.join(rows,"\n")
+}
+
+test "desk choices stay editable, preserve custom replies and never send" {
+    provide { std.sys.Host, std.os.Libc } {
+        let w = workspace(true)
+        w.desk.enabled = true
+        desk_sample(mut w)
+        let _ = terminal_keys(mut w,"\r")
+        w.composer.questions[0] = "Q3: Should we use staging or production?"
+        assert screen(w,100,26,false).contains("← staging")
+        let _ = terminal_keys(mut w,"\x1b[D")
+        assert w.composer.answers[0] == "staging"
+        let _ = terminal_keys(mut w,"\x1b[C")
+        assert w.composer.answers[0] == "production"
+        let _ = terminal_keys(mut w,"!")
+        let _ = terminal_keys(mut w,"\x1b[D")
+        assert w.composer.answers[0] == "production!"
+        assert !w.composer.approved && w.watches.is_empty() && w.composer.stage == .Edit
+        for question in ["Yes or yes?", "Q2: A or B or C?", "Q1: API_KEY or secret?", "A or ;rm?"] {
+            assert reply_choices(question).is_empty()
+        }
+    }
+}
+
+test "desk leaves native questions and permissions with the reporting program" {
+    let proc = r#"{"foreground":{"name":"codex","pid":42}}"#
+    let status = r#"{"records":[{"state":"blocked","kind":"permission","owner":{"name":"codex","pid":42},"updated_at":"2026-01-01T00:00:00Z"}]}"#
+    for kind in ["permission","question"] {
+        let obs = rex_observe("mini",Pane {},status.replace("permission",kind),proc)
+        let w = Workspace {desk:Desk {enabled:true},rows:[Work {key:"live",item:obs.clone(),observations:[obs]}]}
+        assert desk_enter(w) == .Native
+        let frame = screen(w,110,25,false)
+        assert frame.contains("Enter open Rex") && frame.contains("blocked")
+        assert frame.contains("review command") == (kind == "permission")
+    }
+}

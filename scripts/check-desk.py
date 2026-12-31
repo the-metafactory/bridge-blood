@@ -63,6 +63,9 @@ if a == ["session","inspect",sid,"--json"]:
     (root/"monitor").mkdir(exist_ok=True)
     (root/"monitor/bridge.py").write_text(r"""
 import sys, json
+if sys.argv[1:] == ["peer","held"]:
+    print(json.dumps(dict(text="agent-1 to agent-2 · held · can continue")))
+    sys.exit()
 assert sys.argv[1] == "insights"
 args = sys.argv[3:]
 if sys.argv[2] == "session":
@@ -71,6 +74,10 @@ if sys.argv[2] == "session":
     print(json.dumps(dict(coverage="Transcript ready", objective="Check delivery "+block[-1],
         activity="Running tests", plan="2/3 · Retry", agents="Reviewer ready",
         receipt="2m · 3 edits · 5 tests passed", resources="50% context")))
+elif sys.argv[2] == "diff":
+    name, pid, cwd, block, session = args
+    assert block[6:] == session[8:] and pid == "11"
+    print(json.dumps(dict(text="Working tree "+block[-1]+"\n+change\npassword=not-for-display")))
 elif sys.argv[2] == "timeline":
     assert len(args) == 50
     events = []
@@ -122,6 +129,13 @@ def exercise(root):
         fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack("HHHH",27,110,0,0))
         frame("", "ACTIVITY")
         frame("\r", "Objective · Check delivery 1")
+        diff = frame("d", "Working tree 1")
+        assert "b desk" in diff and "+change" in diff and "not-for-display" not in diff
+        frame("r", "Working tree 1")
+        frame("\x1b", "Objective · Check delivery 1")
+        frame("M", "agent-1 to agent-2")
+        frame("b", "Objective · Check delivery 1")
+        assert not attempts.read_text()
         mode.write_text("changed")
         frame("", "Q1: Changed?")
         mode.write_text("")

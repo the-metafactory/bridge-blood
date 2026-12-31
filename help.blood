@@ -57,7 +57,7 @@ priv fn help_key(mut w:Workspace,input:str) -> str {
 priv fn reply_help(w:Workspace) -> Vec<str> {
     let keys:Vec<str> = []
     if w.page == .Compose && w.desk.inline_reply && w.composer.stage == .Edit {
-        return ["Enter|Next question or review","Tab|Insert local suggestion into blank answer",
+        return ["Enter|Next question or review","Tab|Insert local suggestion into blank answer","← / →|Pick a displayed option to edit",
             "Ctrl-U|Clear answer","Ctrl-X|Review discard choice","Esc|Save and return","Ctrl-G|Help"]
     }
     if w.page == .Compose && w.desk.inline_reply && w.composer.stage == .Direct {
@@ -116,12 +116,12 @@ priv fn pane_keys(w:Workspace,page:Page) -> Vec<str> {
                 return ["j / k|Select turn (also arrows)","Enter|Show its session on the desk","r|Refresh activity","Esc / A|Back to desk"]
             }
             if w.desk.enabled {
-                keys = ["j / k|Select session (also arrows)", "Enter|Answer questions or open details",
+                keys = ["j / k|Select session (also arrows)", "Enter|Answer, open Rex for native decisions or view details",
                     "a|Open existing reply","Tab|Insert a local suggested reply", "v|Request editable answers from paired Ivy", "n|Next item needing attention",
                     "L|Switch between summary and log", "J / K|Scroll down / up", "G|Resume live view","o|Open native Rex or show picker route",
                     "e|Full details", "z|Park or restore for this visit", "W|Classic work list",
                     "p|Pin or release", "f / /|Filter or find", "x|Clear filters"]
-                if !w.demo { keys.push("A|Browse activity across projects"); keys.push("N / R / X|New shell, rename or close local session") }
+                if !w.demo { keys.push("d|Inspect local Git changes"); keys.push("M|Read peer questions held for you"); keys.push("A|Browse activity across projects"); keys.push("N / R / X|New shell, rename or close local session") }
             } else {
                 keys.push("W|Open session desk")
                 if !w.composer.key.is_empty() { keys.push("a|Resume saved reply") }

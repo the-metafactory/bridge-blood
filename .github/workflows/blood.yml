@@ -31,5 +31,5 @@ jobs:
       - name: Terminal walkthroughs
         run: |
           printf '%s\n' drain controls controls:--remote history delivery live navigation recent \
-            refresh drafts remote suggestions terminal handoff monitor lint desk insights |
+            refresh drafts remote suggestions terminal handoff monitor lint desk insights decisions |
             xargs -P 3 -n 1 scripts/walkthrough.sh

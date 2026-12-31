@@ -189,6 +189,10 @@ priv fn desk_compose(mut w:Workspace,input:str) -> str needs {std.sys.Clock,std.
         return "draw"
     }
     if stage == .Edit && input == "\x18" { compose_stage(mut w,.Discard); return "draw" }
+    if stage == .Edit && (input == "\x1b[C" || input == "\x1b[D") {
+        desk_choice(mut w,input == "\x1b[D")
+        return "draw"
+    }
     if stage == .Edit && input == "\t" {
         desk_suggest(mut w)
         return "draw"
@@ -232,6 +236,10 @@ priv fn desk_key(mut w:Workspace,input:str) -> str needs {std.sys.Clock,std.sys.
     if w.desk.op.action != .None { return session_input(mut w,input) }
     w.desk.feedback = ""
     if w.desk.activity.open { return desk_activity_key(mut w,input) }
+    if !w.demo && (input == "d" || input == "M") {
+        return open_report(mut w,if input == "d" { "Changes" } else { "Peer questions" })
+    }
+    let native = (input == "\r" || input == "\n" || input == "a" || input == "\t" || input == "v") && desk_enter(w) == .Native
     if input == "A" && !w.demo {
         let feed = collect_activity(w)
         w.desk.activity = move feed
@@ -246,10 +254,10 @@ priv fn desk_key(mut w:Workspace,input:str) -> str needs {std.sys.Clock,std.sys.
     } else if input == "G" { w.desk.scroll = 0; w.desk.sampled = 0 }
     else if (input == "\r" || input == "\n") && desk_enter(w) == .Details {
         return ""
-    } else if input == "\r" || input == "\n" || input == "a" || input == "\t" || input == "v" {
+    } else if !native && (input == "\r" || input == "\n" || input == "a" || input == "\t" || input == "v") {
         desk_open(mut w,input == "v")
         if input == "\t" && w.page == .Compose && w.composer.stage == .Edit { desk_suggest(mut w) }
-    } else if input == "o" {
+    } else if input == "o" || native {
         let notice = open_rex(mut w)
         w.desk.feedback = move notice
         if !w.nav_choices.is_empty() {

@@ -20,7 +20,8 @@ priv fn report_text(name:str,project:str) -> str needs {std.sys.Process} {
 priv fn open_report(mut w:Workspace,name:str) -> str needs {std.sys.Process} {
     if w.page != .Alert { alert_note(mut w,"") }
     w.report = name.clone()
-    w.history = report_text(name,w.report_project)
+    w.history = if name == "Changes" || name == "Peer questions" { desk_report(w,name) }
+        else { report_text(name,w.report_project) }
     if w.history.is_empty() { w.history = "Monitor report unavailable · check installation and state" }
     w.offset = 0
     "draw"
@@ -50,6 +51,7 @@ priv fn restore_origin_rows(mut w:Workspace) {
 }
 
 priv fn origin_help(w:Workspace) -> str {
+    if w.return_page == .Some(.List) { return if w.desk.enabled { "b desk" } else { "b list" } }
     if w.return_page == .Some(.Cockpit) { "b project" } else { "b inbox" }
 }
 

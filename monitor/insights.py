@@ -256,6 +256,13 @@ def watch():
 def main(args):
     if args == ["watch"]:
         watch()
+    elif args[0] == "diff" and len(args)==6:
+        import changes
+        try:
+            text = changes.diff(args[1:])
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+            text = "Diff unavailable · check the active pane and checkout"
+        print(json.dumps(dict(text=text)))
     elif args[0] == "session" and len(args) == 6:
         print(json.dumps(inspect(args[1:])[0]))
     elif args[0] == "timeline" and len(args)%5 == 1:

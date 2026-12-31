@@ -66,6 +66,13 @@ priv fn observe_fields(host:str,p:Pane,status:std.json.Cursor,proc:std.json.Curs
             item.state = tags[i]
             // Rex messages may include command arguments or credentials. Only surface
             // recognized blocking categories for the selected foreground process.
+            item.native_decision = if state == "blocked" {
+                match jtext(row,"kind") {
+                    "permission" | "approval" => .Permission,
+                    "question" | "input" => .Question,
+                    _ => .None,
+                }
+            } else { .None }
             item.detail = if state == "blocked" {
                 match jtext(row,"kind") {
                     "permission" | "approval" => "Permission required · review in Rex",
