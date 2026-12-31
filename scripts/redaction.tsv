@@ -1,0 +1,15 @@
+show	task-runner
+show	desk-ui
+show	disk-usage
+show	Should we run the task-runner-with-long-name?
+hide	sk-0123456789abcdef
+hide	key (SK-0123456789abcdef)?
+hide	ghp_example
+hide	gho_example
+hide	ghu_example
+hide	ghs_example
+hide	ghr_example
+hide	github_pat_example
+hide	AKIA123
+hide	API_KEY=example
+hide	Bearer example

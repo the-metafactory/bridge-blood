@@ -36,7 +36,7 @@ priv fn desk_text(raw:str) -> str {
     let line = clean(raw)
     let lower = std.text.lower(line)
     for marker in ["password","passwd","secret","api_key","api-key","api key","apikey","token=",
-        "token:","access token","access_token","private key","bearer ","ghp_","github_pat_","akia"] {
+        "token:","access token","access_token","private key","bearer ","ghp_","gho_","ghu_","ghs_","ghr_","github_pat_","akia"] {
         if lower.contains(marker) { return "[sensitive content hidden]" }
     }
     if desk_has_key(lower) { return "[sensitive content hidden]" }
@@ -225,11 +225,15 @@ test "desk counts only live work and never presents cached questions as actionab
     assert body.contains("Cached reading") && !body.contains("YOUR DECISION")
 }
 
-test "desk distinguishes ordinary hyphenated words from access keys" {
-    for text in ["task-runner","desk-ui","disk-usage","Should we run the task-runner-with-long-name?"] {
-        assert desk_text(text) == text
-    }
-    for text in ["sk-0123456789abcdef","key (SK-0123456789abcdef)?"] {
-        assert desk_text(text) == "[sensitive content hidden]"
+test "Rex metadata and transcript summaries agree on sensitive and ordinary strings" {
+    provide {std.sys.Host} {
+        let cases = std.sys.Fs.read_text("scripts/redaction.tsv") ?? ""
+        assert !cases.is_empty()
+        for line in cases.lines() {
+            let parts = line.split("\t")
+            assert parts.len() == 2
+            let expected = if parts[0] == "hide" { "[sensitive content hidden]" } else { parts[1].clone() }
+            assert desk_text(parts[1]) == expected
+        }
     }
 }
