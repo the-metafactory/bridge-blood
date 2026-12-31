@@ -70,31 +70,34 @@ priv fn project_groups(rows:Vec<Work>,records:Vec<Follow>,now:i64) -> Vec<Projec
     result
 }
 
+priv fn entry_index(group:ProjectGroup,prior:Activity,fallback:u64) -> u64 {
+    for j in 0..group.entries.len() {
+        if group.entries[j].key == prior.key && group.entries[j].record == prior.record { return j }
+    }
+    std.num.min(fallback,group.entries.len()-1)
+}
+
+priv fn restore_project_selection(mut next:Cockpit,previous:Cockpit) {
+    if previous.selected >= previous.groups.len() { return }
+    let old = previous.groups[previous.selected].clone()
+    for i in 0..next.groups.len() {
+        let group = next.groups[i].clone()
+        if group.name != old.name { continue }
+        next.selected = i
+        if previous.inside && previous.index < old.entries.len() {
+            next.inside = true
+            next.index = entry_index(group,old.entries[previous.index],previous.index)
+        }
+        return
+    }
+}
+
 priv fn load_cockpit(mut w:Workspace) needs {std.sys.Fs,std.sys.Env,std.os.Libc} {
     let warnings:Vec<str> = []
     let records = load_follows(mut warnings) ?? { warnings.push("Tracking unavailable"); [] }
     let groups = project_groups(w.all,records,w.now)
     let next = Cockpit {groups:move groups,warning:if warnings.is_empty() { "" } else { "Tracking incomplete" }}
-    let c = w.cockpit.clone()
-    if c.selected < c.groups.len() {
-        let old = c.groups[c.selected].clone()
-        for i in 0..next.groups.len() {
-            let group = next.groups[i].clone()
-            if group.name != old.name { continue }
-            next.selected = i
-            if !c.inside || c.index >= old.entries.len() { break }
-            let prior = old.entries[c.index].clone()
-            next.inside = true
-            next.index = std.num.min(c.index,group.entries.len()-1)
-            for j in 0..group.entries.len() {
-                if group.entries[j].key == prior.key && group.entries[j].record == prior.record {
-                    next.index = j
-                    break
-                }
-            }
-            break
-        }
-    }
+    restore_project_selection(mut next,w.cockpit)
     w.cockpit = move next
     w.page = "cockpit"
 }

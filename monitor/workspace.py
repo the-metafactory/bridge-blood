@@ -9,6 +9,9 @@ from collector import BINARY
 from storage import ROOT, read, transaction
 
 
+NOT_CONFIGURED = 78  # workspace_not_configured() in monitor.blood
+
+
 def terminal():
     if not os.isatty(0) or not os.isatty(1):
         raise ValueError("Interactive terminal required")
@@ -22,10 +25,10 @@ def connect(ref):
     if not (receiver.get("enabled") and re.fullmatch(feed.REF, ref) and
             re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,200}", host) and
             server and str(uuid.UUID(server)) == server):
-        raise SystemExit(78)
+        raise SystemExit(NOT_CONFIGURED)
     key = ROOT/"workspace"
     if not key.is_file():
-        raise SystemExit(78)
+        raise SystemExit(NOT_CONFIGURED)
     os.execv("/usr/bin/ssh", ["ssh", "-F", "/dev/null", "-t", "-e", "none", "-a", "-x",
              "-oBatchMode=yes", "-oConnectTimeout=8", "-oStrictHostKeyChecking=yes",
              "-oClearAllForwardings=yes", "-oIdentitiesOnly=yes", "-oIdentityAgent=none",

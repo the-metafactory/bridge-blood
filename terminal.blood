@@ -182,7 +182,7 @@ priv fn workspace_loop(mut w:Workspace,pair:Pair,listener:i32) needs {
         let status = monitor_cli(["monitor","connect",w.remote_ref.clone()])
         w.remote_ref = ""
         read_inbox(mut w)
-        if status == 78 { w.inbox_message = "Workspace not configured · open i on Mini and select the same # reference" }
+        if status == workspace_not_configured() { w.inbox_message = "Workspace not configured · open i on Mini and select the same # reference" }
         else if status != 0 { w.inbox_message = "Mini unavailable or alert changed · check monitor status" }
     }
 }
