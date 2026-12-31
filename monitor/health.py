@@ -25,10 +25,10 @@ def valid(value):
 
 
 def update(state, rows, now):
-    previous = {(s["host"], s["source"]): s for s in state.get("coverage", [])}
+    previous = {(s["host"], s["source"], s.get("role")): s for s in state.get("coverage", [])}
     delay = 55
     for row in rows:
-        prior = previous.get((row["host"], row["source"]), {})
+        prior = previous.get((row["host"], row["source"], row.get("role")), {})
         row["lastReady"] = now if row["coverage"] == "ready" else prior.get("lastReady", 0)
         if row["coverage"] == "unavailable":
             row["retry"] = min(55, prior.get("retry", 0)*2 or 15)

@@ -415,6 +415,8 @@ def feed_boundary():
         assert state["sampleInterval"] == interval
     health.update(state,[dict(source="rex",host="local",coverage="ready")],now)
     assert state["coverage"][0]["lastReady"] == now
+    health.update(state,[dict(source="rex",host="local",role="laptop",coverage="unavailable")],now)
+    assert state["coverage"][0]["lastReady"] == 0
     assert "private-title" not in json.dumps(remote) and remote["pending"] == [ref]
     forced = [BINARY,"monitor","feed",device]
     request = '{"protocol":1,"action":"pull"}\n'
@@ -479,6 +481,11 @@ def project_history():
     assert "core" not in run("ivy","--project","app")
     run("untrack",str(BASE))
     assert not timeline.config()["repos"]
+    storage.save(timeline.FILE,dict(data,version=2))
+    timeline.best_effort(timeline.capture,sample,now)
+    assert storage.read(timeline.FILE,{})["version"] == 2
+    storage.save("receiver.json",dict(enabled=True,notify=False))
+    assert "on the Mini" in run("ivy")
 
 
 def inbox_pty():

@@ -155,6 +155,20 @@ def workspace_key(server):
         save("receiver.json",dict(receiver,workspace=server))
 
 
+def show_project_report(name, project):
+    data = timeline.history()
+    with transaction(readonly=True) as state:
+        sampled = state["sampled"]
+    if not data.get("sampled") or data["sampled"] < sampled:
+        print("Project history incomplete · awaiting a successful monitor sample")
+    for path in data.get("missing", []):
+        print("Git history unavailable ·", path)
+    if name == "timeline":
+        return timeline.show(data, project)
+    for line in priorities.recommend(state, data, timeline.config()["edges"], project, int(time.time())):
+        print(line)
+
+
 def control(args):
     name = args.command
     if name == "preview":
@@ -171,21 +185,12 @@ def control(args):
         return feed.forced(args.device)
     receiver = read("receiver.json", None)
     if name in ("track","untrack","depends","undepend","timeline","ivy"):
+        if name in ("timeline","ivy"):
+            if receiver:
+                return print("Open Bridge on the Mini for project history and Ivy priorities")
+            return show_project_report(name, args.project)
         if receiver:
             raise ValueError("Project history is local to the Mini")
-        if name in ("timeline","ivy"):
-            data = read(timeline.FILE, {})
-            with transaction(readonly=True) as state:
-                sampled = state["sampled"]
-            if not data.get("sampled") or data["sampled"] < sampled:
-                print("Project history incomplete · awaiting a successful monitor sample")
-            for path in data.get("missing", []):
-                print("Git history unavailable ·", path)
-            if name == "timeline":
-                return timeline.show(data, args.project)
-            for line in priorities.recommend(state, data, timeline.config()["edges"], args.project, int(time.time())):
-                print(line)
-            return
         return timeline.configure(args)
     if name == "accept":
         return workspace.accept(args.device,args.server,int(time.time()))

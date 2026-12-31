@@ -96,9 +96,22 @@ def observations(sample, now):
         yield record["id"], project, record["kind"], kind, 0
 
 
+def history():
+    data = read(FILE, {"version": 1, "events": [], "seen": {}})
+    # Accept the unversioned first build with the same event layout.
+    if not isinstance(data, dict) or data.get("version", 1) != 1 or not isinstance(data.get("seen"), dict):
+        raise ValueError("Unsupported project history format")
+    events = data.get("events")
+    if not isinstance(events, list) or any(not isinstance(e, list) or len(e) != 5 or
+            type(e[0]) is not int or not all(isinstance(v, str) for v in e[1:]) for e in events):
+        raise ValueError("Invalid project history")
+    data["version"] = 1
+    return data
+
+
 def append(events, now, missing=None):
     with lock("timeline.lock"):
-        data = read(FILE, {"events": [], "seen": {}})
+        data = history()
         seen = data["seen"]
         for key, project, source, kind, turn in events:
             project = policy.clean(project or "Unassigned", 512)
@@ -139,8 +152,7 @@ def best_effort(operation, *args):
         operation(*args)
     except (ValueError, OSError, KeyError, TypeError, AttributeError, RuntimeError, subprocess.SubprocessError):
         # A damaged optional journal must never suppress or repeat an alert.
-        return False
-    return True
+        pass
 
 
 def show(data, project):

@@ -27,7 +27,7 @@ def run(args, timeout):
 
 def source_health(src):
     rows = src["rows"]
-    health = dict(source=src["source"], host=src["host"], coverage=src["coverage"],
+    health = dict(source=src["source"], host=src["host"], role=src.get("role"), coverage=src["coverage"],
                   message=src.get("message",""), count=len(rows), checked=sum(r["checked"] for r in rows))
     if src["coverage"] == "unavailable":
         health["next"] = "Check source connectivity and server identity"
