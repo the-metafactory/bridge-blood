@@ -26,7 +26,7 @@ priv fn help_name(page:Page) -> str {
 }
 
 priv fn text_entry(w:Workspace) -> bool {
-    w.page == .Search || (w.page == .Compose && w.composer.stage == .Edit) ||
+    (w.page == .List && w.desk.action != .None && !w.desk.confirming) || w.page == .Search || (w.page == .Compose && w.composer.stage == .Edit) ||
         (w.page == .Job && w.job.editing)
 }
 
@@ -56,6 +56,13 @@ priv fn help_key(mut w:Workspace,input:str) -> str {
 
 priv fn reply_help(w:Workspace) -> Vec<str> {
     let keys:Vec<str> = []
+    if w.page == .Compose && w.desk.inline_reply && w.composer.stage == .Edit {
+        return ["Enter|Next question or review","Tab|Insert local suggestion into blank answer",
+            "Ctrl-U|Clear answer","Ctrl-X|Review discard choice","Esc|Save and return","Ctrl-G|Help"]
+    }
+    if w.page == .Compose && w.desk.inline_reply && w.composer.stage == .Direct {
+        return ["Enter / y|Queue the displayed reply once","b / Esc|Cancel and review again"]
+    }
     if w.page != .Compose {
         keys = ["Enter|Write answers", "i|Request an editable Ivy draft", "x|Review discard choice",
             "Ctrl-G|Help while typing", "e|Edit reviewed answers"]
@@ -102,7 +109,20 @@ priv fn pane_keys(w:Workspace,page:Page) -> Vec<str> {
         .List => {
             keys = ["j / k|Move down or up (also ↓ ↑)", "Enter|Open task details", "p|Pin or release",
                 "f|Filter by field", "/|Find text", "x|Clear filters and search"]
-            if !w.composer.key.is_empty() { keys.push("a|Resume saved reply") }
+            if w.desk.action != .None && w.page == .List {
+                return ["Type|Label or CLOSE","Enter|Preview session operation","y|Approve displayed operation","Esc|Cancel"]
+            }
+            if w.desk.enabled {
+                keys = ["j / k|Select session (also arrows)", "Enter / a|Answer current questions inline",
+                    "Tab|Insert a local suggested reply", "v|Request editable answers from paired Ivy", "n|Next item needing attention",
+                    "J / K|Scroll newer / older", "G|Resume live view","o|Open native Rex or show picker route",
+                    "e|Full details", "z|Park or restore for this visit", "W|Classic work list",
+                    "p|Pin or release", "f / /|Filter or find", "x|Clear filters"]
+                if !w.demo { keys.push("N / R / X|New shell, rename or close local session") }
+            } else {
+                keys.push("W|Open session desk")
+                if !w.composer.key.is_empty() { keys.push("a|Resume saved reply") }
+            }
             if !w.demo {
                 keys.push("T / I|Timeline or Ivy priorities (Mini)")
                 keys.push("H|Monitor health and build versions")
@@ -203,7 +223,7 @@ priv fn help_screen(w:Workspace,page:Page,width:u64,height:u64,color:bool) -> st
     let count = height-3
     let start = if rows.len() > count { std.num.min(w.help.offset,rows.len()-count) } else { 0 }
     let end = std.num.min(rows.len(),start+count)
-    let title = "BRIDGE / HELP · ${help_name(page)}"
+    let title = if w.desk.enabled && page == .List { "BRIDGE / HELP · Session desk" } else { "BRIDGE / HELP · ${help_name(page)}" }
     let current = if page == w.page { "Current pane" } else { "Command guide" }
     let out:Vec<str> = [decorate(fit_cell(title,width),115,color),
         fit_cell("$current · ${start+1}–$end of ${rows.len()}",width)]

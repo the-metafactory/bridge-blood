@@ -139,7 +139,7 @@ return {session=sid,block=bid,pid=rex.args.pid,text=text,at=rex.args.at}
 
 priv fn load_recent(mut w: Workspace, capture:CaptureLimit = CaptureLimit {}) needs {std.sys.Process, std.sys.Env, std.sys.Clock} {
     clear_recent(mut w)
-    if w.page != .Detail { return }
+    if w.page != .Detail && !(w.page == .List && w.desk.enabled) { return }
     let .Some(p) = unique_pane(w) else { return }
     if p.block == (std.os.env("REX_BLOCK") ?? "") { return }
     let pid: u64 = 0

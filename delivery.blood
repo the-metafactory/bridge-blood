@@ -29,7 +29,7 @@ priv fn direct_lines(c: Composer, width: u64) -> Vec<str> {
     for line in c.delivery.message.lines() { detail_wrap(mut lines,line,width) }
     lines.push("")
     detail_wrap(mut lines,"Queue only · reading unconfirmed",width)
-    lines.push("y queue once · b back")
+    lines.push(if c.desk { "Enter queue once · b back" } else { "y queue once · b back" })
     lines
 }
 

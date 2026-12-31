@@ -20,6 +20,20 @@ priv fn terminal_keys(mut w: Workspace, input: str) -> str needs {std.sys.Fs, st
         refuse_confirmation(mut w,"Alert changed or offline · nothing sent")
         return "draw"
     }
+    if w.page == .List && input == "W" && w.desk.action == .None && w.remote_server.is_empty() {
+        w.desk.enabled = !w.desk.enabled
+        w.desk.first = false
+        w.desk.scroll = 0
+        w.desk.sampled = 0
+        w.desk.lines = []
+        let wanted = highlighted(w)
+        update_rows(mut w,wanted,false)
+        return "draw"
+    }
+    if w.desk.enabled {
+        let action = desk_key(mut w,input)
+        if !action.is_empty() { return action }
+    }
     if !w.demo && w.page == .List && project_report(input) is .Some(name) {
         return open_report(mut w,name)
     }
@@ -87,6 +101,7 @@ priv fn terminal_keys(mut w: Workspace, input: str) -> str needs {std.sys.Fs, st
                 let failure = if w.nav_from_composer { recheck_questions(w) } else { "" }
                 if w.nav_from_composer && failure.is_empty() { w.composer.approved = true }
                 let notice = if failure.is_empty() { confirm_rex(mut w) } else { move failure }
+                if w.desk.client { w.desk.feedback = notice.clone() }
                 leave_clients(mut w)
                 w.notice = move notice
                 w.offset = 0
@@ -104,6 +119,7 @@ priv fn terminal_keys(mut w: Workspace, input: str) -> str needs {std.sys.Fs, st
 
 priv fn approval_shown(w: Workspace) -> bool {
     match w.page {
+        .List => w.desk.action != .None && w.desk.confirming && w.desk.shown,
         .Job => w.job.shown,
         .Control => w.control.presented,
         .Clients => w.nav_presented,
@@ -156,11 +172,13 @@ priv fn interact(mut w: Workspace, pair: Pair, listener: i32) needs {
     let next_refresh: u64 = 0
     while true {
         if std.sys.Signals.try_recv(signals)? is .Some(_) { break }
-        if reload || (!w.demo && (w.page == .List || w.page == .Sleep) && std.sys.Clock.now() >= next_refresh) {
+        if reload || (!w.demo && w.desk.action == .None && (!w.desk.enabled || w.desk.scroll == 0) && (w.page == .List || w.page == .Sleep) && std.sys.Clock.now() >= next_refresh) {
             if w.data.is_empty() { std.sys.Stdio.write_out("\x1b[HBRIDGE / Reading metadata…")? }
             refresh(mut w, pair)
             if w.page == .Cockpit { load_cockpit(mut w) }
-            next_refresh = std.sys.Clock.now() + 60000000000
+            w.desk.sampled = 0
+            w.desk.scroll = 0
+            next_refresh = std.sys.Clock.now() + (if w.desk.enabled { 20000000000 } else { 60000000000 })
             pending = true
             reload = false
         }
@@ -175,6 +193,12 @@ priv fn interact(mut w: Workspace, pair: Pair, listener: i32) needs {
                 pending = true
             }
             next_inbox = std.sys.Clock.now()+3000000000
+        }
+        if w.page == .List && w.desk.enabled {
+            w.desk.inline_reply = false
+            let last = w.desk.sampled
+            desk_sample(mut w)
+            if last != w.desk.sampled { pending = true }
         }
         let size = std.sys.Tty.winsize(stdin)?
         let remote = !w.remote_server.is_empty()
@@ -201,6 +225,8 @@ priv fn interact(mut w: Workspace, pair: Pair, listener: i32) needs {
             let frame = screen(w, columns, height, color).replace("\n", "\x1b[K\r\n")
             std.sys.Stdio.write_out("\x1b[H${heading}${frame}\x1b[K")?
             w.list_presented = visible && (w.page == .Inbox || w.page == .Cockpit) && terminal_fits(columns,height)
+            w.desk.shown = visible && w.page == .List && w.desk.action != .None && terminal_fits(columns,height) &&
+                session_lines(w,columns-1).len() <= height
             w.job.shown = visible && w.page == .Job && terminal_fits(columns,height) && job_lines(w.job,columns-1).len() <= height
             w.control.presented = visible && w.page == .Control && control_fits(w.control,columns,height)
             w.nav_presented = visible && w.page == .Clients && terminal_fits(columns,height)
@@ -242,11 +268,12 @@ priv fn workspace_loop(mut w:Workspace,pair:Pair,listener:i32) needs {
     }
 }
 
-priv fn run_workspace(simulated: bool, once: bool, server:str = "",target:str = "") needs {
+priv fn run_workspace(simulated: bool, once: bool, server:str = "",target:str = "",desk:bool = false) needs {
     std.sys.Stdio, std.sys.Tty, std.sys.Poll, std.sys.Signals, std.sys.Clock, std.sys.Fs,
     std.sys.Process, std.sys.Env, std.sys.Unix, std.os.Libc
 } fails { std.sys.IoError } {
     let w = workspace(simulated)
+    w.desk.enabled = desk
     w.remote_server = server.clone()
     if once {
         refresh(mut w, Pair {})

@@ -1,0 +1,105 @@
+namespace bridge_blood
+
+priv fn desk_badge(w:Workspace,row:Work) -> str {
+    if parked(w,row) { return "parked" }
+    if reply_attempted(w,row) { return "tracked" }
+    if row.item.cached { return "cached" }
+    if desk_rank(w,row) == 0 { return "question" }
+    row.item.state.name()
+}
+
+priv fn desk_thread(w:Workspace,width:u64) -> Vec<str> {
+    let lines:Vec<str> = []
+    if w.selected >= w.rows.len() { return ["No selection · j/k to choose"] }
+    let row = w.rows[w.selected]
+    if !row.item.pane.session_label.is_empty() { detail_wrap(mut lines,"Rex · ${row.item.pane.session_label}",width) }
+    detail_wrap(mut lines,row.item.title,width)
+    if w.desk.key == row.key && !w.desk.lines.is_empty() {
+        lines.push("")
+        for line in w.desk.lines { detail_wrap(mut lines,line,width) }
+    } else {
+        detail_wrap(mut lines,row.item.detail,width)
+        detail_wrap(mut lines,"No verified agent text · e details · o Rex",width)
+    }
+    lines
+}
+
+priv fn desk_footer(w:Workspace,width:u64) -> Vec<str> {
+    let lines:Vec<str> = []
+    if w.page == .Compose && w.composer.stage == .Direct { return direct_lines(w.composer,width) }
+    if w.page == .Compose {
+        let c = w.composer
+        if c.stage == .Await {
+            lines.push("Ivy · waiting for paired draft")
+            lines.push("Ask Ivy to answer the pending draft request · Esc cancel")
+        } else {
+            let i = c.index
+            detail_wrap(mut lines,"${i+1}/${c.questions.len()} · ${c.questions[i]}",width)
+            let label = if c.draft_accepted { "Ivy" } else { "Reply" }
+            detail_wrap(mut lines,"$label > ${c.answers[i]}▏",width)
+            lines.push("Enter next / preview · Tab suggest · Esc save · Ctrl-G help")
+        }
+        if !w.notice.is_empty() { lines.push(w.notice.clone()) }
+    } else {
+        let info = if !w.desk.feedback.is_empty() { w.desk.feedback.clone() }
+            else if !w.notice.is_empty() && w.notice != row_notice(w) { w.notice.clone() }
+            else if !w.composer.key.is_empty() { "Draft saved · Enter on its session" }
+            else if w.desk.scroll > 0 { "Paused · G return to live" }
+            else { w.inbox_banner.clone() }
+        lines.push(move info)
+        lines.push(if width < 66 { "Enter reply  n next  o Rex  ? help" }
+            else { "Enter reply  Tab suggest  v Ivy  n next  o Rex  W list  ? help" })
+    }
+    lines
+}
+
+priv fn desk_screen(w:Workspace,width:u64,height:u64,color:bool) -> str {
+    if w.desk.action != .None { return session_screen(w,width,height) }
+    let needs_user:u64 = 0
+    for row in w.rows { if desk_rank(w,row) < 2 { needs_user += 1 } }
+    let mode = if w.demo { "DEMO" } else { "BRIDGE" }
+    let heading = "$mode / DESK   $needs_user need you   ${w.rows.len()} visible"
+    if filtering(w.filters) { heading.push(" · filtered") }
+    if !w.pin.is_empty() { heading.push(" · pinned") }
+    let out:Vec<str> = [decorate(fit_cell(heading,width),115,color)]
+    let footer = desk_footer(w,width)
+    if w.page == .Compose && w.composer.stage == .Direct && footer.len()+5 > height {
+        return direct_screen(w.composer,width,height)
+    }
+    let count = std.num.min(footer.len(),height-5)
+    let h = height-count-2
+    let left:u64 = if width >= 72 { std.num.min(width/3,38) } else { 0 }
+    let right = if left > 0 { width-left-3 } else { width }
+    let name = if w.selected < w.rows.len() {
+        let o = w.rows[w.selected].item
+        "${o.agent} · ${o.host} · ${o.project} · ${o.title}"
+    } else { "No selected work" }
+    let title = if left > 0 { "${fit_cell("SESSIONS  j/k",left)} │ ${fit_cell(name,right)}" } else { fit_cell(name,width) }
+    out.push(decorate(title,215,color))
+    let thread = desk_thread(w,right)
+    let end = thread.len()-std.num.min(w.desk.scroll,if thread.len() > h { thread.len()-h } else { 0 })
+    let start = if end > h { end-h } else { 0 }
+    let first = if w.selected < w.rows.len() && w.selected >= h { w.selected+1-h } else { 0 }
+    for i in 0..h {
+        let line = ""
+        if left > 0 {
+            let idx = first+i
+            let label = ""
+            if idx < w.rows.len() {
+                let row = w.rows[idx]
+                let mark = if idx == w.selected { "›" } else if desk_rank(w,row) < 2 { "●" } else { " " }
+                let title = if !row.item.pane.session_label.is_empty() { row.item.pane.session_label.clone() } else if row.item.title.is_empty() { row.item.project.clone() } else { row.item.title.clone() }
+                label = "$mark ${desk_badge(w,row)} · $title"
+            }
+            let cell = fit_cell(label,left)
+            line = if idx == w.selected { decorate(cell,115,color) } else { move cell }
+            line.push(" │ ")
+        }
+        if i+start < end { line.push(fit_cell(thread[i+start],right)) }
+        out.push(move line)
+    }
+    for i in footer.len()-count..footer.len() {
+        out.push(decorate(fit_cell(footer[i],width),if i+1 == footer.len() { 115 } else { 215 },color))
+    }
+    std.text.join(out,"\n")
+}

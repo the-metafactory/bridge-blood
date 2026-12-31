@@ -4,6 +4,7 @@ namespace bridge_blood
 pub enum Stage { Choose, Edit, Empty, Discard, Await, Review, Direct, Confirm }
 
 pub struct Composer {
+    pub desk:bool = false,
     pub key: str = "",
     pub target: Obs = Obs {},
     pub questions: Vec<str> = [],
@@ -36,6 +37,7 @@ priv fn start_composer(mut w: Workspace) {
         let error = open_questions(mut w)
         if !error.is_empty() { w.notice = move error; w.offset = 0; return }
     }
+    w.composer.desk = false
     w.composer.from_list = from_list
     w.page = .Compose
     compose_stage(mut w, .Choose)

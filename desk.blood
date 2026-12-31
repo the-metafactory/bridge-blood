@@ -1,0 +1,271 @@
+namespace bridge_blood
+
+@derive(Copy, Eq)
+pub enum SessionAction { None, Create, Rename, Close }
+
+pub struct Desk {
+    pub enabled:bool = false, pub inline_reply:bool = false,
+    pub key:str = "", pub lines:Vec<str> = [], pub scroll:u64 = 0,
+    pub parked:Vec<str> = [], pub sampled:u64 = 0, pub first:bool = true,
+    pub action:SessionAction = .None, pub label:str = "", pub shown:bool = false,
+    pub target:Pane = Pane {}, pub expires:u64 = 0, pub confirming:bool = false,
+    pub created:str = "", pub client:bool = false, pub feedback:str = "",
+}
+
+priv fn desk_active(w:Workspace) -> bool {
+    w.desk.enabled && (w.page == .List || (w.page == .Compose && w.desk.inline_reply &&
+        (w.composer.stage == .Edit || w.composer.stage == .Await || w.composer.stage == .Direct)))
+}
+
+priv fn parked(w:Workspace,row:Work) -> bool {
+    w.desk.parked.contains(row.key)
+}
+
+priv fn desk_rank(w:Workspace,row:Work) -> u64 {
+    let o = row.item
+    if o.cached || parked(w,row) || reply_attempted(w,row) { return 4 }
+    for obs in row.observations {
+        if obs.source == "rex" && obs.pending_questions && !obs.cached { return 0 }
+    }
+    if o.state == .Decision || is_notice(o) { return 1 }
+    if o.state == .Review && !turn_finished(o) { return 2 }
+    4
+}
+
+priv fn desk_agent(row:Work) -> bool {
+    for o in row.observations {
+        if o.source == "rex" && !o.cached && (o.foreground_name == "codex" || o.foreground_name == "claude") { return true }
+    }
+    false
+}
+
+priv fn desk_next(mut w:Workspace,first:bool) {
+    let n = w.rows.len()
+    if n == 0 { return }
+    let start = if first || w.selected >= n { 0 } else { (w.selected+1)%n }
+    let best:u64 = 4
+    let at = w.selected
+    for step in 0..n {
+        let idx = (start+step)%n
+        if !first && idx == w.selected { continue }
+        let rank = desk_rank(w,w.rows[idx])
+        if first && rank != 0 && !w.demo {
+            if !desk_agent(w.rows[idx]) || parked(w,w.rows[idx]) || reply_attempted(w,w.rows[idx]) { continue }
+            if rank == 4 { rank = 3 }
+        }
+        if rank < best { best = rank; at = idx }
+    }
+    if best < 4 {
+        clear_lost(mut w)
+        w.selected = at
+        w.desk.scroll = 0
+    } else if !first && w.desk.feedback.is_empty() { w.desk.feedback = "No other pending items" }
+}
+
+priv fn desk_sample(mut w:Workspace) needs {std.sys.Clock,std.sys.Process,std.sys.Env} {
+    if !w.desk.enabled || w.page != .List || w.help.pane.is_some() || w.desk.action != .None { return }
+    if !w.desk.created.is_empty() {
+        for i in 0..w.rows.len() {
+            let p = w.rows[i].item.pane
+            if p.session == w.desk.created && p.route_label.is_empty() {
+                clear_lost(mut w)
+                w.selected = i
+                break
+            }
+        }
+        w.desk.created = ""
+    }
+    if w.desk.first && !w.rows.is_empty() {
+        w.desk.first = false
+        if w.pin.is_empty() && w.lost_key.is_empty() { desk_next(mut w,true) }
+    }
+    let key = highlighted(w)
+    let changed = key != w.desk.key
+    if !changed && w.desk.sampled != 0 &&
+        (w.desk.scroll > 0 || std.sys.Clock.now() < w.desk.sampled+2000000000) { return }
+    if changed { w.desk.scroll = 0 }
+    w.desk.lines = []
+    w.desk.key = move key
+    if w.selected < w.rows.len() {
+        if w.demo {
+            let row = w.rows[w.selected].clone()
+            w.page = .Detail
+            w.desk.lines = recent_lines(w,row,240)
+            w.page = .List
+        } else {
+            load_recent(mut w,conversation_limit())
+            w.desk.lines = w.recent.clone()
+            clear_recent(mut w)
+        }
+    }
+    w.desk.sampled = std.sys.Clock.now()
+}
+
+priv fn suggested_answer(question:str) -> str {
+    let q = std.text.lower(question)
+    if q.contains("deploy") || q.contains("publish") || q.contains("merge") {
+        return "Hold the release. Show me the checks and rollback plan first."
+    }
+    if q.contains("delete") || q.contains("remove") || q.contains("overwrite") {
+        return "Keep the existing data. Show me the impact and a reversible option."
+    }
+    if q.contains("retry") || q.contains("failed") {
+        return "Check the last attempt and explain the failure before retrying."
+    }
+    if q.contains("test") || q.contains("verify") {
+        return "Which checks cover this change, and what remains unverified?"
+    }
+    "What do you recommend, and what would change if we chose the other option?"
+}
+
+priv fn desk_suggest(mut w:Workspace) {
+    let i = w.composer.index
+    if !w.composer.answers[i].is_empty() { w.notice = "Clear with Ctrl-U before inserting a suggestion"; return }
+    w.composer.answers[i] = suggested_answer(w.composer.questions[i])
+    w.notice = "Local suggestion · edit before approval"
+}
+
+priv fn desk_open(mut w:Workspace,draft:bool) needs {std.sys.Clock,std.sys.Process,std.sys.Env,std.sys.Fs,std.os.Libc} {
+    if w.selected >= w.rows.len() || highlighted(w) != w.desk.key { return }
+    if !w.composer.key.is_empty() && w.composer.key != highlighted(w) {
+        w.desk.feedback = "Saved draft elsewhere · W then a to resume"
+        return
+    }
+    if !w.demo { load_recent(mut w) }
+    start_composer(mut w)
+    clear_recent(mut w)
+    if w.page != .Compose { w.desk.feedback = w.notice.clone(); return }
+    w.desk.inline_reply = true
+    w.composer.desk = true
+    if draft {
+        w.composer.presented = true
+        let _ = compose_key(mut w,"i")
+    } else { begin_answers(mut w) }
+}
+
+priv fn desk_compose(mut w:Workspace,input:str) -> str needs {std.sys.Clock,std.sys.Process,std.sys.Env,std.sys.Fs,std.os.Libc} {
+    if input.contains("\x03") || input.contains("\x04") { return "quit" }
+    let stage = w.composer.stage
+    if input == "\x1b" && (stage == .Edit || stage == .Await) {
+        let empty = w.composer.answers.filter { a => !a.is_empty() }.is_empty()
+        exit_composer(mut w,empty)
+        w.desk.inline_reply = false
+        w.desk.feedback = if empty { "Cancelled" } else { "Draft saved · Enter resume" }
+        return "draw"
+    }
+    if stage == .Edit && input == "\x18" { compose_stage(mut w,.Discard); return "draw" }
+    if stage == .Edit && input == "\t" {
+        desk_suggest(mut w)
+        return "draw"
+    }
+    if stage == .Edit && (input == "\r" || input == "\n") {
+        if !w.composer.presented { return "draw" }
+        let _ = compose_key(mut w,input)
+        if w.composer.stage == .Review && !w.demo && w.composer.target.foreground_name == "codex" {
+            let .Some(approval) = prepare_delivery(w) else {
+                w.notice = "Could not verify turn and empty queue · unsent"
+                return "draw"
+            }
+            w.composer.delivery = move approval
+            compose_stage(mut w,.Direct)
+        }
+        return "draw"
+    }
+    if stage == .Direct && (input == "y" || input == "\r" || input == "\n") {
+        let _ = compose_key(mut w,"y")
+        if w.page == .Detail {
+            w.desk.inline_reply = false
+            w.page = .List
+            w.desk.feedback = w.notice.clone()
+            if !w.watches.is_empty() && w.watches[w.watches.len()-1].delivery == .Queued {
+                desk_next(mut w,false)
+            }
+            w.desk.sampled = 0
+        }
+        return "draw"
+    }
+    if stage == .Edit && (input.contains("\r") || input.contains("\n")) {
+        w.notice = "Use one line per answer"
+        return "draw"
+    }
+    ""
+}
+
+priv fn desk_key(mut w:Workspace,input:str) -> str needs {std.sys.Clock,std.sys.Process,std.sys.Env,std.sys.Fs,std.os.Libc} {
+    if w.page == .Compose && w.desk.inline_reply { return desk_compose(mut w,input) }
+    if w.page != .List { return "" }
+    if w.desk.action != .None { return session_input(mut w,input) }
+    w.desk.feedback = ""
+    if input == "n" { desk_next(mut w,false) }
+    else if input == "J" || input == "K" {
+        if input == "K" && w.desk.scroll < 4000 { w.desk.scroll += 1 }
+        else if w.desk.scroll > 0 { w.desk.scroll -= 1 }
+    } else if input == "G" { w.desk.scroll = 0; w.desk.sampled = 0 }
+    else if input == "\r" || input == "\n" || input == "a" || input == "\t" || input == "v" {
+        desk_open(mut w,input == "v")
+        if input == "\t" && w.page == .Compose && w.composer.stage == .Edit { desk_suggest(mut w) }
+    } else if input == "o" {
+        let notice = open_rex(mut w)
+        w.desk.feedback = move notice
+        if !w.nav_choices.is_empty() {
+            w.desk.client = true
+            w.page = .Clients
+            w.nav_presented = false
+        }
+    } else if input == "e" {
+        if w.selected < w.rows.len() { w.page = .Detail; w.offset = 0; if !w.demo { load_recent(mut w) } }
+    } else if input == "z" && w.selected < w.rows.len() {
+        let key = highlighted(w)
+        if w.desk.parked.contains(key) {
+            w.desk.parked = w.desk.parked.filter { k => k != key }
+            w.desk.feedback = "Restored to queue"
+        } else {
+            w.desk.parked.push(key)
+            w.desk.feedback = "Parked for this visit · z restores"
+            desk_next(mut w,false)
+        }
+    } else if input == "N" || input == "R" || input == "X" {
+        return session_begin(mut w,input)
+    } else { return "" }
+    "draw"
+}
+
+test "desk parking and editable suggestions stay local and never send" {
+    provide { std.sys.Host, std.os.Libc } {
+        let w = workspace(true)
+        w.desk.enabled = true
+        desk_sample(mut w)
+        let original = highlighted(w)
+        let _ = terminal_keys(mut w,"z")
+        assert highlighted(w) != original && w.desk.parked.contains(original)
+        w.selected = 0
+        let _ = terminal_keys(mut w,"z")
+        assert w.desk.parked.is_empty()
+        desk_sample(mut w)
+        let _ = terminal_keys(mut w,"\t")
+        assert w.composer.stage == .Edit && !w.composer.answers[0].is_empty()
+        assert w.watches.is_empty() && !w.composer.approved
+        let _ = terminal_keys(mut w,"\x1b")
+        assert w.page == .List && w.composer.key == original
+        let _ = terminal_keys(mut w,"X")
+        assert w.desk.action == .None
+    }
+}
+
+test "desk keeps session management reachable and narrow previews bounded" {
+    provide { std.sys.Host, std.os.Libc } {
+        let w = workspace(true)
+        w.desk.enabled = true
+        desk_sample(mut w)
+        for cols in [36u64,72,73,110] {
+            let frame = screen(w,cols,10,false)
+            assert frame.lines().len() == 10
+            assert frame.contains("SESSIONS") == (cols >= 73)
+        }
+        let shell = Obs {source:"rex",state:.Idle,title:"New shell"}
+        replace_data(mut w,[Reading {source:"rex",coverage:.Ready,items:[shell]}])
+        assert w.rows.len() == 1
+        let _ = terminal_keys(mut w,"W")
+        assert w.rows.is_empty()
+    }
+}

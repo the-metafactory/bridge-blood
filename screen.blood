@@ -452,6 +452,7 @@ priv fn screen(w: Workspace, columns: u64, height: u64, color: bool) -> str {
     if !terminal_fits(columns,height) { return fit_cell("Bridge · enlarge terminal", if columns > 0 { columns - 1 } else { 0 }) }
     let width = columns - 1
     if w.help.pane is .Some(page) { return help_screen(w,page,width,height,color) }
+    if desk_active(w) { return desk_screen(w,width,height,color) }
     if w.page == .Job { return job_screen(w.job,width,height) }
     if w.page == .Cockpit { return cockpit_screen(w,width,height,color) }
     if w.page == .Inbox { return inbox_screen(w,width,height,color) }
