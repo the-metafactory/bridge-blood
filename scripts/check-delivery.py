@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,7 +24,7 @@ READING = '''
 '''
 
 FIXTURE = r'''
-import json, os, sys
+import json, os, sys, time
 from pathlib import Path
 mode = Path("mode").read_text()
 host = "11111111-1111-4111-8111-111111111111"
@@ -55,6 +56,8 @@ assert sys.argv[1:] == ["app-server","--stdio"]
 assert os.environ["CODEX_HOME"] == str(Path.cwd()/".codex")
 assert "SECRET" not in os.environ
 queue = [{}] if mode=="pending" else []
+if mode=="slow":
+    time.sleep(.5)
 turn_reads = 0
 seen = set()
 for raw in sys.stdin:
@@ -178,6 +181,18 @@ def open_question_alert(root,env,frame):
     assert json.loads(file.read_text()) == view
 
 
+def early_approval(master, setting, attempts, frame):
+    # Keys pressed while Bridge prepares the approval screen must not approve it.
+    setting.write_text("slow")
+    os.write(master,b"s")
+    time.sleep(.1)
+    os.write(master,b"y")
+    frame("","QUEUE IN LOCAL CODEX?")
+    frame("b","UNSENT REPLY")
+    assert not attempts.read_text()
+    setting.write_text("")
+
+
 def exercise(root, thread, turn, mode, real):
     env = dict(PATH=str(root), HOME=str(root), CODEX_HOME=str(root/".codex"),
                XDG_STATE_HOME=str(root/("state-"+mode)), NO_COLOR="1", SECRET="private", BRIDGE_DEMO="0")
@@ -229,6 +244,7 @@ def exercise(root, thread, turn, mode, real):
         assert not attempts.read_text()
         if not real and not mode:
             frame("b","UNSENT REPLY")
+            early_approval(master,setting,attempts,frame)
             for bad in ["untrusted","pid","changed","active","old","question","pending","paged"]:
                 setting.write_text(bad)
                 frame("s","unsent")

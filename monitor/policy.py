@@ -8,6 +8,8 @@ import uuid
 ZONE = ZoneInfo("Europe/Zurich")
 START_HOUR, END_HOUR = 8, 18
 URGENT = {"question", "failure", "decision"}
+# These describe a live subject. Outcomes such as a failure outlive their pane.
+NEEDS_SUBJECT = {"question", "decision", "notice", "silent", "gap"}
 LABEL = {
     "question": "Unanswered question", "failure": "Failure", "decision": "Decision needed",
     "ready": "Review ready", "overdue": "Review overdue", "finished": "Work completed",
@@ -181,6 +183,25 @@ def ranger_node(link):
         return link["host"], parts[1], parts[2]
 
 
+def retire(state, item, now):
+    item.update(open=False, changed=now)
+    # Alert again if the same evidence returns.
+    state["watermarks"].pop(item["subject"], None)
+
+
+def close_missing(state, sample, now):
+    """Only a complete reading without the subject proves that it is gone."""
+    complete = {(s["host"], s["source"]): {r["id"] for r in s["rows"]}
+                for s in sample["sources"] if s["coverage"] == "ready"}
+    for item in state["incidents"].values():
+        link = item.get("link", {})
+        if not item["open"] or item["kind"] not in NEEDS_SUBJECT or link.get("page") != "task":
+            continue
+        present = complete.get((link["host"], link["source"]))
+        if present is not None and link["id"] not in present:
+            retire(state, item, now)
+
+
 def reconcile(state, sample, now):
     previous = state["sampled"]
     items = state["incidents"]
@@ -227,6 +248,7 @@ def reconcile(state, sample, now):
                 and link.get("at", -1) > 0):
             if next(iter(attempts.values())) > link["at"]:
                 item.update(open=False, changed=now, known=True)
+    close_missing(state, sample, now)
     expire(items, matched, now)
     state["sampled"] = now
     schedule(state, now)
@@ -263,6 +285,8 @@ def apply(state, request, now):
         item.update(until=now+3600, ack=False, elapsed=0)
     elif action == "archive" and item["kind"] in ("failure", "finished", "interrupted"):
         item["open"] = False
+    elif action == "archive" and not item["known"]:
+        retire(state, item, now)
     else:
         raise ValueError("Action unavailable")
     item["generation"] += 1
