@@ -1,0 +1,138 @@
+namespace bridge_blood
+
+priv struct Advice {
+    label:str = "", next:str = "", blocked:bool = false, needs_user:bool = false,
+}
+
+priv fn worker_advice(o:Obs,replied:bool,now:i64) -> Advice {
+    if o.cached || timestamp(o.updated_at) > now {
+        return Advice {label:"Unconfirmed",next:"Refresh the source before acting"}
+    }
+    if o.pending_questions {
+        if replied { return Advice {label:"Reply attempted",next:"Check delivery before sending again"} }
+        return Advice {label:"Question",needs_user:true,next:"Read the question and reply"}
+    }
+    if is_notice(o) {
+        return Advice {label:"Notice · ${clean(o.notice_status)}",next:"Check ownership in Ranger"}
+    }
+    if o.source == "ranger" && o.state == "decision" && o.monitor_status.is_empty() {
+        return Advice {label:"Unconfirmed",next:"Refresh Ranger before acting"}
+    }
+    let principal = o.state == "decision" && o.source == "ranger"
+    if o.monitor_status == "failed" || o.monitor_status == "error" {
+        return Advice {label:"Failure",blocked:true,needs_user:principal,next:"Inspect failure evidence before retrying"}
+    }
+    if o.monitor_status == "blocked" {
+        return Advice {label:"Blocked",blocked:true,next:"Inspect the worker prompt"}
+    }
+    if o.state == "decision" {
+        return Advice {label:"Decision",needs_user:true,next:"Inspect the pending decision"}
+    }
+    if o.state == "waiting" { return Advice {label:"Waiting",next:"Check the wait reason"} }
+    if o.state == "limited" { return Advice {label:"Limited",next:"Check source coverage"} }
+    if o.state == "review" { return Advice {label:"Turn ended",next:"Inspect the latest output"} }
+    Advice {label:clean(o.state),next:"Monitor progress"}
+}
+
+priv fn record_advice(f:Follow,ready:bool,overdue:bool) -> Advice {
+    if f.progress == .Failed || f.progress == .Interrupted {
+        return Advice {label:"Stopped",blocked:true,next:"Check the receipt before retrying"}
+    }
+    if ready { return Advice {label:"Review ready",needs_user:true,next:"Read and verify the report"} }
+    if f.progress == .Uncertain {
+        return Advice {label:"Uncertain",next:"Confirm delivery before retrying"}
+    }
+    if overdue { return Advice {label:"Overdue",next:"Check reviewer progress"} }
+    Advice {label:progress_text(f),next:"Inspect the latest receipt"}
+}
+
+priv fn advice_rank(event:Activity) -> u64 {
+    if event.advice.needs_user { 0 } else if event.advice.blocked { 1 }
+    else if event.decision { 2 } else { 3 }
+}
+
+priv fn activity_id(event:Activity) -> str {
+    if event.record.is_empty() { "work:${event.key}" } else { "record:${event.record}" }
+}
+
+priv fn refresh_changes(mut group:ProjectGroup,old:ProjectGroup) {
+    let previous = Map.new<str,Activity>()
+    for event in old.entries { previous.insert(activity_id(event),event.clone()) }
+    for event in group.entries {
+        let detail = "New · ${event.title}"
+        if previous.get_view(activity_id(event)) is .Some(before) {
+            if event.advice.label != before.advice.label {
+                detail = "${before.advice.label} → ${event.advice.label} · ${event.title}"
+            } else if event.title != before.title || event.at != before.at {
+                detail = "Updated · ${event.title}"
+            } else { continue }
+        }
+        group.changes.push(move detail)
+    }
+    group.compared = true
+}
+
+priv fn project_brief(group:ProjectGroup,now:i64,warning:str) -> str {
+    let lines:Vec<str> = [clean(group.name)]
+    if !warning.is_empty() { lines.push(warning.clone()) }
+    let first = group.entries[0]
+    lines.push("Next · ${first.advice.next} · ${first.title}")
+    lines.push("${group.needs_user} need you · ${group.blocked} blocked")
+    for event in group.entries {
+        if !event.decision { continue }
+        let reason = if event.advice.needs_user && event.advice.blocked { "Blocked · needs you" }
+            else if event.advice.needs_user { "Needs you" } else if event.advice.blocked { "Blocked" } else { "Check" }
+        lines.push("$reason · ${event.advice.label} · ${event.title}")
+    }
+    if group.compared {
+        lines.push("Since refresh · ${group.changes.len()} new or updated")
+        for change in group.changes { lines.push(change.clone()) }
+    } else { lines.push("First view · r in projects compares the next reading") }
+    for event in group.entries {
+        if event.at == group.latest && event.at >= 0 {
+            lines.push("Latest · ${age_label(event.at,now)} · ${event.title}")
+            break
+        }
+    }
+    std.text.join(lines,"\n")
+}
+
+test "worker advice separates a question, a failed job and a wait with no confirmed owner" {
+    let ask = Obs {pending_questions:true,state:"decision"}
+    assert worker_advice(ask,false,1).needs_user
+    assert !worker_advice(ask,true,1).needs_user
+    assert !worker_advice(Obs {cached:true,..ask},false,1).needs_user
+    let failed = worker_advice(Obs {state:"decision",source:"rex",monitor_status:"error"},false,1)
+    assert failed.blocked && !failed.needs_user
+    let wait = worker_advice(Obs {state:"waiting",source:"soma"},false,1)
+    assert !wait.blocked && !wait.needs_user
+    let notice = worker_advice(Obs {state:"limited",source:"ranger",notice_status:"failed"},false,1)
+    assert !notice.blocked && !notice.needs_user
+    let uncertain = worker_advice(Obs {state:"decision",source:"ranger"},false,1)
+    assert !uncertain.needs_user
+}
+
+test "project brief compares stable identities and prioritizes the unanswered question" {
+    provide {std.sys.Host,std.os.Libc} {
+        let w = Workspace {page:"cockpit",list_presented:true}
+        let first = Obs {project:"one",state:"working",title:"Build"}
+        w.all = [Work {key:"a",item:first.clone()}]
+        w.cockpit.groups = project_groups(w,[])
+        let stopped = Obs {project:"one",state:"decision",monitor_status:"error",title:"Build"}
+        let ask = Obs {project:"one",state:"decision",pending_questions:true,title:"Scope"}
+        w.all = [Work {key:"a",item:stopped},Work {key:"b",item:ask},Work {key:"c",item:first}]
+        w.cockpit.groups = project_groups(w,[])
+        let group = w.cockpit.groups[0]
+        assert group.changes.len() == 3 && group.needs_user == 1 && group.blocked == 1
+        assert group.entries[0].key == "b"
+        let _ = terminal_keys(mut w,"i")
+        assert w.page == "alert" && w.history.contains("working → Failure")
+        assert w.history.contains("Read the question") && w.history.contains("New · ")
+        let _ = terminal_keys(mut w,"b")
+        assert w.page == "cockpit"
+        w.cockpit.groups = project_groups(w,[])
+        assert w.cockpit.groups[0].changes.is_empty()
+        let page = screen(w,36,10,false)
+        assert page.lines().len() == 10 && page.contains("i brief")
+    }
+}

@@ -46,7 +46,7 @@ priv fn history_limit(text:str,cols:u64,height:u64) -> u64 {
 
 priv fn history_screen(w:Workspace,width:u64,height:u64,color:bool) -> str {
     let lines = history_lines(w.history,width)
-    let title = if w.page == "alert" { "BRIDGE / ALERT" } else if w.page == "followups" { "BRIDGE / FOLLOW-UPS" } else { "BRIDGE / ACTION HISTORY" }
+    let title = if w.page == "alert" && w.return_page == "cockpit" { "BRIDGE / PROJECT" } else if w.page == "alert" { "BRIDGE / ALERT" } else if w.page == "followups" { "BRIDGE / FOLLOW-UPS" } else { "BRIDGE / ACTION HISTORY" }
     let out:Vec<str> = [decorate(title,115,color)]
     for i in 0..height-2 {
         let at = i+w.offset
