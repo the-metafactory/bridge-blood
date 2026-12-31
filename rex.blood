@@ -448,6 +448,8 @@ priv fn inventory(host:str,pair:Pair,server:str,remote:str,start:u64) -> Reading
             result.coverage = "partial"
         }
     }
+    result.rex_server = server.clone()
+    result.inventory_complete = remote != "" || result.coverage == "ready"
     if remote == "" { collect_panes(mut result,targets,start) }
     let missing:u64 = 0
     let limited:u64 = 0

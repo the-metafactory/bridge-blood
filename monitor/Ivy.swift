@@ -20,6 +20,21 @@ final class Ivy: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelega
         }
     }
 
+    // Acceptance by add() alone does not prove the message reached Notification Center.
+    func verifyDelivery(_ identifier: String, attempts: Int = 6) {
+        center.getDeliveredNotifications { items in
+            if items.contains(where: { $0.request.identifier == identifier }) {
+                self.finish("delivered to Notification Center")
+            } else if attempts == 1 {
+                self.finish("accepted")
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                    self.verifyDelivery(identifier, attempts: attempts - 1)
+                }
+            }
+        }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         center.delegate = self
         guard args.count == 4, let requestID = UUID(uuidString: args[1]),
@@ -44,7 +59,10 @@ final class Ivy: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelega
             content.body = parts.joined(separator: " · ") + ". Open the inbox to review."
             content.threadIdentifier = "bridge"
             let request = UNNotificationRequest(identifier: requestID.uuidString, content: content, trigger: nil)
-            self.center.add(request) { err in self.finish(err == nil ? "accepted" : "delivery failed") }
+            self.center.add(request) { err in
+                guard err == nil else { self.finish("delivery failed"); return }
+                self.verifyDelivery(request.identifier)
+            }
         }
     }
 

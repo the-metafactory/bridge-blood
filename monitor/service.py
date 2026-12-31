@@ -73,6 +73,13 @@ def native(urgent, brief):
     return "permission or delivery unknown"
 
 
+def record_receipt(cache, result):
+    cache["status"] = result
+    if result == "delivered to Notification Center":
+        cache["confirmed"] = cache.get("at", 0)
+    save("presentation.json", cache)
+
+
 def late_receipt():
     # A user can take longer than the synchronous wait to answer the OS prompt.
     key = read("last-request.json", "")
@@ -81,8 +88,7 @@ def late_receipt():
     path = ROOT/(str(uuid.UUID(key)).upper()+".result")
     if path.exists():
         cache = read("presentation.json", {})
-        cache["status"] = path.read_text()
-        save("presentation.json",cache)
+        record_receipt(cache, path.read_text())
         path.unlink()
 
 
@@ -108,5 +114,4 @@ def present(snapshot, now):
     result = native(len(pending), len(brief))
     if result in ("quiet hours", "permission denied", "delivery failed"):
         cache.update(sent=prior, slot=prior_slot)
-    cache["status"] = result
-    save("presentation.json", cache)
+    record_receipt(cache, result)

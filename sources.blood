@@ -164,6 +164,7 @@ pub fn ranger_snapshot(host: str, body: str, now: i64) -> Reading {
                         obs.state = "waiting"
                         obs.detail = clean("$status · external wait")
                     } else if active && !has(card,"waitingOn") && event >= 0 {
+                        obs.monitor_active = !stale
                         if now-event >= 259200000 { obs.state = "dormant" }
                         else if !stale && now-event < 300000 { obs.state = "working" }
                         obs.detail = if obs.state == "working" { status.clone() } else { "No fresh activity" }
@@ -252,4 +253,14 @@ test "Reject trailing or truncated data and failed process output" {
     provide { std.sys.Host } {
         assert run_capture("/usr/bin/false", [],1000000000) == ""
     }
+}
+
+test "Ranger distinguishes ongoing work with old evidence from an explicit wait" {
+    let body = r#"{"generatedAt":"2026-01-01T01:00:00Z","liveWorkVersion":1,"refreshError":null,"current":[{"repo":"a","nodeId":"2","status":"running","attemptId":"A","sessionId":"B","lastEvidenceAt":"2026-01-01T00:00:00Z","stale":false}],"needsYou":[]}"#
+    let now = timestamp("2026-01-01T01:00:00Z")
+    let row = ranger_snapshot("m",body,now).items[0].clone()
+    assert row.monitor_active && row.state == "limited"
+    let wait = ranger_snapshot("m",body.replace(r#""stale":false"#,r#""stale":false,"waitingOn":"other""#),now)
+    assert !wait.items[0].monitor_active && wait.items[0].state == "waiting"
+    assert !ranger_snapshot("m",body.replace("false","true"),now).items[0].monitor_active
 }

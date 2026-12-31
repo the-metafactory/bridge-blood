@@ -76,3 +76,13 @@ Use `monitor pause`, `monitor resume`, `monitor notifications off` or `monitor d
 Check `monitor status` for the last sync, pairing, presentation result and source coverage. Time values are Unix seconds. If state is corrupt, stop the job and recover the ledger from a trusted backup. The service refuses to silently replace missing or damaged initialized state. If a helper fails to start, verify the install path and notification permissions. A terminal view older than 150 seconds warns that monitoring is stale.
 
 Run `/usr/bin/python3 -B scripts/check-monitor.py` after building for isolated policy, replay, privacy, receiver and interactive checks. They never send real notifications.
+
+## Reliability diagnostics
+
+Use `bridge_blood monitor status` on the Mini. Each Rex source reports inventory completeness separately from missing foreground processes, missing program reports and unchecked eligible turns. The collector retries partial Rex probes once within its time budget. It retains verified reports and never combines different turn timestamps, sessions, PIDs or servers to prove a question check. Missing upstream evidence remains visible. Basic Ranger cards and Soma history cannot verify current worker outcomes.
+
+Two complete inventories at least 55 seconds apart must both lose a previously working or blocked Rex process before a nonurgent disconnection check appears. A source outage, a missing process probe, a server change or a stale sampling interval interrupts confirmation. Enter opens coverage for the host. This check means the process left the foreground or its pane disappeared. It does not assert failure. A matching current report clears the check. Watches age out after a day without active evidence.
+
+Only observed work gets a 30-minute silence check. A fresh Ranger card can report that an attempt is still running even when its last activity is old. External waits do not trigger a stall or operator decision. Explicit failures still take priority.
+
+On each Mac, `lastNotificationAttempt` and `lastDeliveryConfirmed` are Unix seconds, or zero without evidence. After macOS accepts an alert, Bridge Ivy checks Notification Center for that exact request for up to two seconds. A confirmed delivery does not mean you saw a banner. Acceptance alone is ambiguous and does not trigger automatic replay. After upgrading an existing helper, use `bridge_blood monitor notifications on` to rebuild it on each opted-in Mac. This checks authorization without sending a test alert. Only macOS can grant permission.

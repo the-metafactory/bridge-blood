@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 import hashlib
 import json
 import uuid
+from itertools import chain
 
 ZONE = ZoneInfo("Europe/Zurich")
 START_HOUR, END_HOUR = 8, 18
@@ -11,12 +12,14 @@ URGENT = {"question", "failure", "decision"}
 # These describe a live subject. Outcomes such as a failure outlive their pane.
 NEEDS_SUBJECT = {"question", "decision", "notice", "silent", "gap"}
 LABEL = {
+    "disconnected": "Rex agent disconnected",
     "question": "Unanswered question", "failure": "Failure", "decision": "Decision needed",
     "ready": "Review ready", "overdue": "Review overdue", "finished": "Work completed",
     "silent": "No update for 30m", "uncertain": "Delivery uncertain",
     "notice": "Worker notice", "gap": "Coverage gap", "interrupted": "Turn interrupted",
 }
 NEXT = {
+    "disconnected": "Check Rex coverage and the worker session",
     "question": "Inspect the turn before replying", "failure": "Check evidence before retrying",
     "decision": "Inspect the decision", "ready": "Read and verify the report",
     "overdue": "Check the Rex reviewer", "silent": "Check worker activity",
@@ -59,11 +62,13 @@ def source_flow(row, now):
         return "question"
     if status in ("error", "failed"):
         return "failure"
+    if row["state"] == "waiting":
+        return ""
     if status == "blocked" or (row["state"] == "decision" and row["attempt"] and status):
         return "decision"
     if row["notice"]:
         return "notice"
-    if row["state"] in ("working", "dormant") and 0 < row["at"] <= (now-1800)*1000:
+    if (row["state"] == "working" or row.get("active")) and 0 < row["at"] <= (now-1800)*1000:
         return "silent"
     if status == "done":
         return "finished"
@@ -202,17 +207,73 @@ def close_missing(state, sample, now):
             retire(state, item, now)
 
 
+WATCH_TTL = 86400
+MISS_DELAY = 55
+
+
+def watch_scope(src):
+    # Labels can be reassigned. Never compare two different Rex servers.
+    return token(src["host"], src.get("label", ""), src["server"])
+
+
+def agent_facts(state, sample, now):
+    """Two consecutive inventories must agree before reporting a lost worker."""
+    watches = state.setdefault("agents", {})
+    current = {}
+    for src in sample["sources"]:
+        if src["source"] != "rex" or src["coverage"] == "unavailable" or not src.get("server"):
+            continue
+        scope = watch_scope(src)
+        rows = {r["id"]: r for r in src["rows"]}
+        current[scope] = src, rows
+        for row in rows.values():
+            if (row["status"] not in ("working", "blocked") or not row["pid"]
+                    or not 0 < row["at"] <= now*1000):
+                continue
+            key = token(scope, row["id"], row["session"], row["pid"])
+            watches[key] = dict(scope=scope, pane=row["id"], pid=row["pid"],
+                                session=row["session"], seen=now, title=clean(row["title"]))
+
+    for key, watch in list(watches.items()):
+        subject = token("disconnect", key)
+        if now-watch["seen"] >= WATCH_TTL:
+            del watches[key]
+            yield subject, "", "", "", {}
+            continue
+        src, rows = current.get(watch["scope"], ({}, {}))
+        row = rows.get(watch["pane"])
+        if row and row["session"] == watch["session"] and row["pid"] == watch["pid"]:
+            watch.pop("missing", None)
+            if row["status"] and 0 < row["at"] <= now*1000:
+                if row["status"] not in ("working", "blocked"):
+                    del watches[key]
+                yield subject, "", "", "", {}
+            continue
+        if not src.get("inventoryComplete") or (row and not row["pid"]):
+            watch.pop("missing", None)
+            continue
+        if not is_fresh(state["sampled"], now) or state.get("failed"):
+            watch.pop("missing", None)
+        since = watch.setdefault("missing", now)
+        if now-since < MISS_DELAY:
+            continue
+        link = dict(page="coverage", host=src["host"], source="rex", laptop=src.get("role") == "laptop",
+                    label=src.get("label",""), detail="Previously active process absent from two Rex inventories")
+        yield subject, "disconnected", str(watch["seen"]), clean(src["host"]+" · "+watch["title"]), link
+
+
+
 def reconcile(state, sample, now):
     previous = state["sampled"]
     items = state["incidents"]
     by_subject = {x["subject"]: x for x in items.values() if x["open"]}
     matched = set()
-    state["failed"] = False
     if state.get("baseline") is None:
         state["baseline"] = previous or now
     baseline = state["baseline"]
     replacements = {}
-    for subject, kind, occurrence, title, link in facts(sample, now, baseline):
+    observations = chain(facts(sample, now, baseline), agent_facts(state, sample, now))
+    for subject, kind, occurrence, title, link in observations:
         node = ranger_node(link)
         if node and link.get("attempt") and link.get("status"):
             replacements.setdefault(node, {})[link["attempt"]] = link["at"]
@@ -250,6 +311,7 @@ def reconcile(state, sample, now):
                 item.update(open=False, changed=now, known=True)
     close_missing(state, sample, now)
     expire(items, matched, now)
+    state["failed"] = False
     state["sampled"] = now
     schedule(state, now)
 
