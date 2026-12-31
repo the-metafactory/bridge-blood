@@ -237,7 +237,7 @@ priv fn desk_key(mut w:Workspace,input:str) -> str needs {std.sys.Clock,std.sys.
     w.desk.feedback = ""
     if w.desk.activity.open { return desk_activity_key(mut w,input) }
     if !w.demo && (input == "d" || input == "M") {
-        return open_report(mut w,if input == "d" { "Changes" } else { "Peer questions" })
+        return open_report(mut w,report_title(if input == "d" { .Changes } else { .Peers }))
     }
     let opens = input == "\r" || input == "\n" || input == "a" || input == "\t" || input == "v"
     let native = opens && desk_enter(w) == .Native
