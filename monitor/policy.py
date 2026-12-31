@@ -320,6 +320,7 @@ def reconcile(state, sample, now):
                 item.update(open=False, changed=now, known=True)
     close_missing(state, sample, now)
     expire(items, matched, now)
+    # agent_facts needs the previous failure flag until iteration finishes.
     state["failed"] = False
     state["sampled"] = now
     schedule(state, now)
