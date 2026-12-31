@@ -37,29 +37,36 @@ def validate(request):
         raise ValueError("Invalid reference")
 
 
-def serve(device, request, now):
-    request = request.copy()
+def take_build(device, request):
     build = ""
     if device and request.get("action") == "pull" and "build" in request:
         build = request.pop("build")
         if not health.valid(build):
             raise ValueError("Invalid build")
+    return build
+
+
+def serve(device, request, now):
+    request = request.copy()
+    build = take_build(device, request)
     validate(request)
-    refresh = now if not device or request["action"] != "pull" else None
+    pull = request["action"] == "pull"
+    changed = False
+    refresh = now if not device or not pull else None
     with transaction(refresh) as state:
         if device and device not in state["devices"]:
             raise ValueError("Unpaired device")
         if device:
             state["devices"][device] = now
-            if request["action"] == "pull":
+            if pull:
                 state.setdefault("builds", {})[device] = build
-        if request["action"] != "pull":
+        if not pull:
             if not policy.view(state, now)["fresh"]:
                 raise ValueError("Monitor unavailable")
             changed = request["nonce"] not in state["actions"]
             policy.apply(state, request, now)
         result = policy.view(state, now, remote=bool(device))
-    if request["action"] != "pull" and changed:
+    if changed:
         item = state["incidents"][request["ref"].split(".")[0]]
         timeline.best_effort(timeline.action, item, request, now)
     return result

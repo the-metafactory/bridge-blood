@@ -84,7 +84,7 @@ def device_key(name="device"):
     print((ROOT/(name+".pub")).read_text().strip())
 
 
-def show_status(receiver, dashboard=False):
+def collect_status(receiver):
     now = int(time.time())
     receipt = read("presentation.json", {})
     status = dict(role="receiver" if receiver else "mini", installed=service.PLIST.exists(),
@@ -97,23 +97,20 @@ def show_status(receiver, dashboard=False):
         status["notificationHelp"] = "Accepted by macOS. Delivery unconfirmed. Check Notification Center and Focus."
     elif status["presentation"] in ("delivery failed", "delivery unknown", "permission or delivery unknown"):
         status["notificationHelp"] = "Check the Bridge Ivy helper and macOS notification settings"
+    panel = read("view.json", {})
+    status["build"] = health.build()
     if receiver:
         status.update(receiver)
+        status["peers"] = [dict(seen=panel.get("updated", 0), build=panel.get("peerBuild", ""))]
     else:
         with transaction(readonly=True) as state:
             status["coverage"] = state.get("coverage",[])
             status.update({k:state[k] for k in ("enabled","paused","sampled","notify","devices")})
             status["peers"] = [dict(seen=at, build=state.get("builds", {}).get(device, ""))
                                for device, at in state["devices"].items()]
-    panel = read("view.json", {})
-    status["build"] = health.build()
-    if receiver:
-        status["peers"] = [dict(seen=panel.get("updated", 0), build=panel.get("peerBuild", ""))]
     status.update(lastSync=panel.get("updated",0), banner=panel.get("banner","No sample"),
                   stale=not panel.get("fresh") or not policy.is_fresh(panel.get("updated",0),now))
-    if dashboard:
-        return health.report(status)
-    print(json.dumps(status, indent=2))
+    return status
 
 
 def set_enrollment(name, args, receiver):
@@ -200,8 +197,10 @@ def control(args):
         return workspace_key(args.server)
     if name == "device-key":
         return device_key()
-    if name in ("status","health"):
-        return show_status(receiver, name == "health")
+    if name == "health":
+        return health.report(collect_status(receiver))
+    if name == "status":
+        return print(json.dumps(collect_status(receiver), indent=2))
     if name in ("enroll","revoke"):
         return set_enrollment(name,args,receiver)
     if name == "receive":
