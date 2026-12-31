@@ -23,7 +23,7 @@ priv fn worker_advice(o:Obs,replied:bool,now:i64) -> Advice {
         return Advice {label:"Failure",blocked:true,needs_user:principal,next:"Inspect failure evidence before retrying"}
     }
     if o.monitor_status == "blocked" {
-        return Advice {label:"Blocked",blocked:true,next:"Inspect the worker prompt"}
+        return Advice {label:"Blocked",blocked:true,needs_user:principal,next:"Inspect the worker prompt"}
     }
     if o.state == "decision" {
         return Advice {label:"Decision",needs_user:true,next:"Inspect the pending decision"}
@@ -60,7 +60,7 @@ priv fn refresh_changes(mut group:ProjectGroup,old:ProjectGroup) {
     for event in old.entries { previous.insert(activity_id(event),event.clone()) }
     for event in group.entries {
         let detail = "New · ${event.title}"
-        if previous.get_view(activity_id(event)) is .Some(before) {
+        if previous.remove(activity_id(event)) is .Some(before) {
             if event.advice.label != before.advice.label {
                 detail = "${before.advice.label} → ${event.advice.label} · ${event.title}"
             } else if event.title != before.title || event.at != before.at {
@@ -69,6 +69,7 @@ priv fn refresh_changes(mut group:ProjectGroup,old:ProjectGroup) {
         }
         group.changes.push(move detail)
     }
+    for (_,lost) in previous.entries() { group.missing.push(lost.title.clone()) }
     group.compared = true
 }
 
@@ -87,6 +88,7 @@ priv fn project_brief(group:ProjectGroup,now:i64,warning:str) -> str {
     if group.compared {
         lines.push("Since refresh · ${group.changes.len()} new or updated")
         for change in group.changes { lines.push(change.clone()) }
+        for title in group.missing { lines.push("Missing · outcome unknown · $title") }
     } else { lines.push("First view · r in projects compares the next reading") }
     for event in group.entries {
         if event.at == group.latest && event.at >= 0 {
@@ -134,5 +136,20 @@ test "project brief compares stable identities and prioritizes the unanswered qu
         assert w.cockpit.groups[0].changes.is_empty()
         let page = screen(w,36,10,false)
         assert page.lines().len() == 10 && page.contains("i brief")
+    }
+}
+
+test "new projects, missing entries and uncertain decisions stay visible on refresh" {
+    provide {std.sys.Host,std.os.Libc} {
+        let w = Workspace {page:"cockpit",cockpit:Cockpit {loaded:true}}
+        let card = Obs {project:"first",source:"ranger",state:"decision",title:"Pipeline"}
+        w.all = [Work {key:"a",item:card.clone()},Work {key:"b",item:card.clone()}]
+        w.cockpit.groups = project_groups(w,[])
+        assert w.cockpit.groups[0].changes.len() == 2
+        w.all = [Work {key:"a",item:card}]
+        let group = project_groups(w,[])[0]
+        assert group.decisions == 1 && group.needs_user == 0 && group.missing.len() == 1
+        let brief = project_brief(group,1,"")
+        assert brief.contains("Check · Unconfirmed") && brief.contains("Missing · outcome unknown")
     }
 }

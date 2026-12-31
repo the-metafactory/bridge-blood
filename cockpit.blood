@@ -7,13 +7,13 @@ priv struct Activity {
 
 priv struct ProjectGroup {
     name:str, entries:Vec<Activity> = [], agents:Vec<str> = [],
-    blocked:u64 = 0, needs_user:u64 = 0, changes:Vec<str> = [], compared:bool = false,
+    blocked:u64 = 0, needs_user:u64 = 0, changes:Vec<str> = [], compared:bool = false, missing:Vec<str> = [],
     tasks:u64 = 0, reviews:u64 = 0, decisions:u64 = 0, latest:i64 = -1,
 }
 
 pub struct Cockpit {
     groups:Vec<ProjectGroup> = [], selected:u64 = 0, index:u64 = 0,
-    inside:bool = false, warning:str = "",
+    inside:bool = false, loaded:bool = false, warning:str = "",
 }
 
 priv fn project_scope(o:Obs) -> str {
@@ -44,7 +44,7 @@ priv fn project_groups(w:Workspace,records:Vec<Follow>) -> Vec<ProjectGroup>
     for row in w.all {
         let o = row.item.clone()
         let advice = worker_advice(o,reply_attempted(w,row),now)
-        let decision = advice.blocked || advice.needs_user || is_notice(o)
+        let decision = !o.cached && (advice.blocked || o.pending_questions || o.state == "decision" || is_notice(o))
         let title = "${o.agent} · ${o.host} · ${o.state} · ${o.title}"
         add_activity(mut groups,project_scope(o),Activity { key:row.key.clone(),title:clean(title),
             agent:clean(o.agent),at:timestamp(o.updated_at),decision,advice })
@@ -69,6 +69,10 @@ priv fn project_groups(w:Workspace,records:Vec<Follow>) -> Vec<ProjectGroup>
             else { advice_rank(a).cmp(advice_rank(b)) }
         }
         if prior.get_view(g.name) is .Some(old) { refresh_changes(mut g,old) }
+        else if w.cockpit.loaded {
+            let empty = ProjectGroup {name:g.name.clone()}
+            refresh_changes(mut g,empty)
+        }
         result.push(move g)
     }
     result.sort_by { a,b =>
@@ -105,7 +109,14 @@ priv fn load_cockpit(mut w:Workspace) needs {std.sys.Fs,std.sys.Env,std.os.Libc}
     let warnings:Vec<str> = []
     let records = load_follows(mut warnings) ?? { warnings.push("Tracking unavailable"); [] }
     let groups = project_groups(w,records)
-    let next = Cockpit {groups:move groups,warning:if warnings.is_empty() { "" } else { "Tracking incomplete" }}
+    let notices:Vec<str> = []
+    if !warnings.is_empty() { notices.push("Tracking incomplete") }
+    let names = Set.new<str>()
+    for g in groups { let _ = names.insert(g.name.clone()) }
+    let absent:u64 = 0
+    for g in w.cockpit.groups { if !names.contains(g.name) { absent += 1 } }
+    if absent > 0 { notices.push("$absent projects missing · outcomes unknown") }
+    let next = Cockpit {groups:move groups,loaded:true,warning:std.text.join(notices," · ")}
     restore_project_selection(mut next,w.cockpit)
     w.cockpit = move next
     w.page = "cockpit"
@@ -114,7 +125,7 @@ priv fn load_cockpit(mut w:Workspace) needs {std.sys.Fs,std.sys.Env,std.os.Libc}
 priv fn cockpit_key(mut w:Workspace,input:str) -> str
     needs {std.sys.Env,std.sys.Fs,std.os.Libc,std.sys.Process,std.sys.Clock} {
     if is_quit(input) { return "quit" }
-    if input == "P" { load_cockpit(mut w); return "draw" }
+    if input == "P" && w.page == "list" { load_cockpit(mut w); return "draw" }
     if input == "r" { return "refresh" }
     let c = w.cockpit.clone()
     if is_back(input) {
@@ -159,7 +170,7 @@ priv fn cockpit_screen(w:Workspace,width:u64,height:u64,color:bool) -> str {
     let next = ""
     if c.selected < c.groups.len() {
         let g = c.groups[c.selected].clone()
-        let changes = if g.compared { " · ${g.changes.len()} new or updated" } else { "" }
+        let changes = if g.compared { " · ${g.changes.len()} new or updated · ${g.missing.len()} missing" } else { "" }
         insight = "${g.needs_user} need you · ${g.blocked} blocked$changes"
         let event = g.entries[if c.inside { c.index } else { 0 }]
         next = "Next · ${event.advice.next} · ${event.title}"
