@@ -73,6 +73,12 @@ pub struct Context {
     pub unknown: u64 = 0,
 }
 
+@derive(Copy, Eq)
+pub enum Page {
+    List, Detail, Compose, Clients, Sleep, Inbox, Search, Filters, Evidence,
+    Control, Alert, Job, Followups, Sources, History, Cockpit,
+}
+
 pub struct Workspace {
     pub job: JobProposal = JobProposal {},
     pub remote_server: str = "",
@@ -80,7 +86,7 @@ pub struct Workspace {
     pub remote_alert:bool = false,
     pub remote_ref:str = "",
     pub actions_only:bool = false,
-    pub return_page:str = "",
+    pub return_page:Option<Page> = .None,
     pub inbox_previous:str = "",
     pub inbox_banner:str = "",
     pub inbox_rows:Vec<str> = [],
@@ -114,7 +120,7 @@ pub struct Workspace {
     pub old_finished: u64 = 0,
     pub show_finished: bool = false,
     pub previous_show_finished: bool = false,
-    pub page: str = "list",
+    pub page: Page = .List,
     pub notice: str = "",
     pub offset: u64 = 0,
     pub cursor: u64 = 0,

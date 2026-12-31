@@ -43,7 +43,7 @@ test "a manual confirmation skips previously handled visible turns and leaves an
     assert w.watches.is_empty() && w.composer.key == recipient && highlighted(w) == recipient
     w.composer.approved = true
     let _ = confirm_delivery(mut w)
-    assert w.watches.len() == 1 && w.composer.key.is_empty() && w.page == "list"
+    assert w.watches.len() == 1 && w.composer.key.is_empty() && w.page == .List
     assert w.rows[w.selected].item.id == "draft" && w.watches[0].key == recipient
 }
 
@@ -316,7 +316,7 @@ pub fn confirm_delivery(mut w: Workspace) -> str {
     w.watches.push(ReplyWatch {key:c.key.clone(),target:c.target.clone(),partial})
     w.composer = Composer {}
     clear_recent(mut w)
-    w.page = "list"
+    w.page = .List
     w.offset = 0
     w.selected = next_attention(w)
     if w.demo { return "Simulated · no message sent" }

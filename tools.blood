@@ -282,7 +282,7 @@ test "missing selection stays unavailable through unrelated refresh until delibe
     let w = workspace(true)
     key(mut w, "\r")
     replace_data(mut w, [Reading { items: [Obs { id: "new", state: "review" }] }])
-    assert w.page == "list" && highlighted(w).is_empty()
+    assert w.page == .List && highlighted(w).is_empty()
     assert reply(w, ["selected"]).contains("no-selection")
     replace_data(mut w, [Reading { items: [Obs { id: "other", state: "working" }] }])
     assert highlighted(w).is_empty()

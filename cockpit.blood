@@ -99,7 +99,7 @@ priv fn load_cockpit(mut w:Workspace) needs {std.sys.Fs,std.sys.Env,std.os.Libc}
     let next = Cockpit {groups:move groups,warning:if warnings.is_empty() { "" } else { "Tracking incomplete" }}
     restore_project_selection(mut next,w.cockpit)
     w.cockpit = move next
-    w.page = "cockpit"
+    w.page = .Cockpit
 }
 
 priv fn cockpit_key(mut w:Workspace,input:str) -> str
@@ -110,7 +110,7 @@ priv fn cockpit_key(mut w:Workspace,input:str) -> str
     let c = w.cockpit.clone()
     if is_back(input) {
         if c.inside { w.cockpit.inside = false }
-        else { w.page = "list"; w.cockpit = Cockpit {} }
+        else { w.page = .List; w.cockpit = Cockpit {} }
         return "draw"
     }
     if c.selected >= c.groups.len() { return "draw" }
@@ -184,7 +184,7 @@ test "project decisions lead, separate checkout paths stay separate and back res
         assert groups.len() == 2 && groups[0].name == "/two/app"
         assert groups[0].tasks == 2 && groups[0].decisions == 1
         w.cockpit = Cockpit {groups:move groups}
-        w.page = "cockpit"
+        w.page = .Cockpit
         assert screen(w,100,20,false).contains("Codex")
         let _ = terminal_keys(mut w,"\r")
         assert !w.cockpit.inside
@@ -192,13 +192,13 @@ test "project decisions lead, separate checkout paths stay separate and back res
         let _ = terminal_keys(mut w,"\r")
         assert w.cockpit.inside
         let _ = terminal_keys(mut w,"\r")
-        assert w.page == "detail" && w.rows[w.selected].item.id == "other"
+        assert w.page == .Detail && w.rows[w.selected].item.id == "other"
         let _ = terminal_keys(mut w,"b")
-        assert w.page == "cockpit" && w.cockpit.inside
+        assert w.page == .Cockpit && w.cockpit.inside
         load_cockpit(mut w)
         assert w.cockpit.inside && w.cockpit.groups[w.cockpit.selected].name == "/two/app"
         let _ = terminal_keys(mut w,"b")
         let _ = terminal_keys(mut w,"b")
-        assert w.page == "list" && highlighted(w) == before && w.pin == "keep"
+        assert w.page == .List && highlighted(w) == before && w.pin == "keep"
     }
 }

@@ -181,11 +181,11 @@ priv fn evidence_lines(row: Work, width: u64) -> Vec<str> {
 }
 
 priv fn inspect_screen(w: Workspace, width: u64, height: u64, color: bool) -> str {
-    let evidence = w.page == "evidence"
+    let evidence = w.page == .Evidence
     let mode = if w.demo { "DEMO" } else { "LIVE" }
     let page = if evidence { "EVIDENCE" } else { "DETAIL" }
     let heading = "$page · $mode"
-    if !w.return_page.is_empty() { heading.push(" · ${origin_help(w)}") }
+    if w.return_page.is_some() { heading.push(" · ${origin_help(w)}") }
     let lines: Vec<str> = []
     if w.selected < w.rows.len() {
         let row = w.rows[w.selected]
@@ -285,9 +285,9 @@ priv fn filter_line(w: Workspace) -> str {
 
 priv fn info(w: Workspace, width: u64) -> Vec<str> {
     let lines: Vec<str> = []
-    if w.page == "sleep" {
+    if w.page == .Sleep {
         for line in sleep_lines(w) { add_wrapped(mut lines, line, width) }
-    } else if w.page == "sources" {
+    } else if w.page == .Sources {
         lines.push("SOURCE COVERAGE")
         for d in w.data {
             add_wrapped(mut lines, "${d.host} / ${d.source} · ${d.coverage} · ${d.items.len()}", width)
@@ -295,7 +295,7 @@ priv fn info(w: Workspace, width: u64) -> Vec<str> {
         }
         lines.push("Enter may show a terminal excerpt.")
         lines.push("No worker commands are sent.")
-    } else if w.page == "filters" {
+    } else if w.page == .Filters {
         lines.push("FILTERS · ${w.rows.len()} matches")
         let names = ["Source", "Project", "Agent", "Host", "Status"]
         let fs = fields()
@@ -426,14 +426,14 @@ priv fn terminal_fits(columns:u64,height:u64) -> bool {
 priv fn screen(w: Workspace, columns: u64, height: u64, color: bool) -> str {
     if !terminal_fits(columns,height) { return fit_cell("Bridge · enlarge terminal", if columns > 0 { columns - 1 } else { 0 }) }
     let width = columns - 1
-    if w.page == "job" { return job_screen(w.job,width,height) }
-    if w.page == "cockpit" { return cockpit_screen(w,width,height,color) }
-    if w.page == "inbox" { return inbox_screen(w,width,height,color) }
+    if w.page == .Job { return job_screen(w.job,width,height) }
+    if w.page == .Cockpit { return cockpit_screen(w,width,height,color) }
+    if w.page == .Inbox { return inbox_screen(w,width,height,color) }
     if history_page(w.page) { return history_screen(w,width,height,color) }
-    if w.page == "control" { return control_screen(w.control,width,height,color) }
-    if w.page == "compose" { return compose_screen(w,width,height,color) }
-    if w.page == "clients" { return client_screen(w, width, height, color) }
-    if w.page == "detail" || w.page == "evidence" { return inspect_screen(w, width, height, color) }
+    if w.page == .Control { return control_screen(w.control,width,height,color) }
+    if w.page == .Compose { return compose_screen(w,width,height,color) }
+    if w.page == .Clients { return client_screen(w, width, height, color) }
+    if w.page == .Detail || w.page == .Evidence { return inspect_screen(w, width, height, color) }
     let out: Vec<str> = []
     let decisions: u64 = 0
     let working: u64 = 0
@@ -466,7 +466,7 @@ priv fn screen(w: Workspace, columns: u64, height: u64, color: bool) -> str {
     if finished == 1 { extra.push(" · 1 turn ended") } else if finished > 1 { extra.push(" · $finished turns ended") }
     if !w.review_alert.is_empty() { extra = "${w.review_alert} · $extra" }
     let together = "$headline · $extra"
-    if w.page == "sleep" {
+    if w.page == .Sleep {
         out.push(decorate(fit_cell("$mode / LAPTOP SLEEP · unfiltered", width), 115, color))
     } else if std.text.char_count(together) <= width {
         out.push(decorate(fit_cell(together, width), 115, color))
@@ -492,14 +492,14 @@ priv fn screen(w: Workspace, columns: u64, height: u64, color: bool) -> str {
     }
     out.push(fit_cell(std.text.join(coverage, " · "), width))
     let active = filter_line(w)
-    if !w.pin.is_empty() && w.page != "sleep" {
+    if !w.pin.is_empty() && w.page != .Sleep {
         let pin = "Pin unavailable · p release"
         for x in w.all {
             if x.key == w.pin { pin = "Pinned · p release · ${x.item.title}"; break }
         }
         out.push(fit_cell(pin, width))
     }
-    let listing = w.page == "list" || w.page == "search"
+    let listing = w.page == .List || w.page == .Search
     let lost = listing && !w.lost_key.is_empty() && w.selected >= w.rows.len()
     if lost { out.push(decorate(fit_cell("Lost highlight · ${w.lost_title}", width), 215, color)) }
     if listing && w.old_finished > 0 {
@@ -511,7 +511,7 @@ priv fn screen(w: Workspace, columns: u64, height: u64, color: bool) -> str {
         out.push(fit_cell("Soma sessions ${w.context.total} · m $action", width))
         if height >= 13 { out.push(fit_cell("${w.context.ended} ended · ${w.context.unknown} unknown", width)) }
     }
-    if w.page == "search" { out.push(fit_cell("Search /${w.filters.query}", width)) }
+    if w.page == .Search { out.push(fit_cell("Search /${w.filters.query}", width)) }
     else if !active.is_empty() && listing { out.push(fit_cell("Filters · $active", width)) }
     let h = height - out.len() - 2
     if !listing {
@@ -558,23 +558,23 @@ priv fn screen(w: Workspace, columns: u64, height: u64, color: bool) -> str {
             }
         }
     }
-    let status = if w.page == "sleep" {
+    let status = if w.page == .Sleep {
         if w.demo { if w.online { "Simulated · Laptop online" } else { "Simulated · Laptop offline" } }
         else { "Read only · s for source coverage" }
-    } else if lost && w.page == "list" {
+    } else if lost && w.page == .List {
         if w.rows.is_empty() { "No rows · x clear or r refresh" } else { "↑↓ or j/k to choose · ${w.rows.len()} rows" }
     } else { w.notice.clone() }
-    if w.page == "list" && !w.inbox_banner.is_empty() {
+    if w.page == .List && !w.inbox_banner.is_empty() {
         let line = if status.is_empty() { w.inbox_banner.clone() } else { "${w.inbox_banner} · $status" }
         out.push(decorate(fit_cell(line,width),215,color))
     } else { out.push(fit_cell(status, width)) }
     let footer = match w.page {
-        "filters" => "↑↓ field  Space change  Enter save  b back",
-        "search" => "Enter save   Ctrl-U clear   Esc cancel",
-        "list" if !w.composer.key.is_empty() => "a resume reply  Enter view  q quit",
-        "list" => list_help(w.demo,width),
-        "sleep" if w.demo => "b back ↑↓ scroll d laptop q quit",
-        "sleep" => "b back ↑↓ scroll r refresh q quit",
+        .Filters => "↑↓ field  Space change  Enter save  b back",
+        .Search => "Enter save   Ctrl-U clear   Esc cancel",
+        .List if !w.composer.key.is_empty() => "a resume reply  Enter view  q quit",
+        .List => list_help(w.demo,width),
+        .Sleep if w.demo => "b back ↑↓ scroll d laptop q quit",
+        .Sleep => "b back ↑↓ scroll r refresh q quit",
         _ => "b back (Esc)   ↑↓ scroll   q quit",
     }
     out.push(decorate(fit_cell(footer, width), 115, color))
@@ -683,11 +683,11 @@ test "sleep view keeps both hosts visible, tracks disconnects and returns to the
         key(mut w, "d")
         assert screen(w, cols, 20, false).contains("Could stop · 1")
         key(mut w, "b")
-        assert w.page == "list" && highlighted(w) == selected
+        assert w.page == .List && highlighted(w) == selected
     }
     key(mut w, "/")
     key(mut w, "c")
-    assert w.page == "search" && w.filters.query == "c"
+    assert w.page == .Search && w.filters.query == "c"
     key(mut w, "zzzz")
     key(mut w, "\r")
     assert w.rows.is_empty()
@@ -708,7 +708,7 @@ test "a narrow live header keeps each Rex coverage gap attributed" {
 
 test "detail keeps identifiers behind evidence and wraps long words at terminal widths" {
     let w = workspace(true)
-    w.page = "detail"
+    w.page = .Detail
     let id = "block:11111111-1111-4111-8111-111111111111"
     w.rows[0].item.pane.block = id.clone()
     w.rows[0].observations[0].pane.block = id.clone()
@@ -720,11 +720,11 @@ test "detail keeps identifiers behind evidence and wraps long words at terminal 
         assert view.contains("Recent conversation") && view.contains("o open Rex")
         assert view.contains("p pin") && view.contains("e evidence") && view.contains("b back")
         assert !view.contains("111111") && !view.contains("Rex location")
-        w.page = "evidence"
+        w.page = .Evidence
         let evidence = screen(w, cols, 24, false)
         assert evidence.contains("Rex location") && evidence.contains("111111")
         assert !evidence.contains("Recent conversation")
-        w.page = "detail"
+        w.page = .Detail
         assert screen(w, cols, 10, false).lines().len() == 10
     }
     let lines: Vec<str> = []
@@ -758,7 +758,7 @@ test "client picker preserves work highlight, pin and detail on cancel" {
             key: selected.clone(), origin: Pane {}, target: Pane {} })
     }
     w.nav_index = 10
-    w.page = "clients"
+    w.page = .Clients
     for cols in [36u64, 60u64, 120u64] {
         let out = screen(w, cols, 10, false)
         assert out.lines().len() == 10 && out.contains("CHOOSE REX CLIENT")
@@ -770,7 +770,7 @@ test "client picker preserves work highlight, pin and detail on cancel" {
     assert w.nav_index == 10
     key(mut w, "p")
     key(mut w, "b")
-    assert w.page == "detail" && w.nav_choices.is_empty()
+    assert w.page == .Detail && w.nav_choices.is_empty()
     assert highlighted(w) == selected && w.pin == pin
 }
 
@@ -795,16 +795,16 @@ test "ended Rex turns remain uncertain until host evidence shows questions" {
     let ask = Obs { state: "decision", pending_questions: true, detail: "Questions detected in finished turn", ..ended.clone() }
     for cols in [36u64, 47u64, 120u64] {
         w.rows = [Work { item: ended.clone() }]
-        w.page = "list"
+        w.page = .List
         let list = screen(w, cols, 24, false)
         assert list.contains("Turn ended") && !list.contains("Turn finished")
-        w.page = "detail"
+        w.page = .Detail
         let detail = screen(w, cols, 24, false)
         assert detail.contains("Check for questions") && !detail.contains("No request")
         w.rows = [Work { item: ask.clone() }]
         let selected = screen(w, cols, 24, false)
         assert selected.contains("Needs input") && selected.contains("Review the questions")
-        w.page = "list"
+        w.page = .List
         let promoted = screen(w, cols, 24, false)
         assert promoted.contains("1 decision") && promoted.contains("Needs input")
         assert !promoted.contains("Turn ended")
@@ -822,8 +822,8 @@ test "source column stays aligned across linked work, search, pins and narrow wi
         Work {key:"s",item:soma.clone(),observations:[soma.clone()]}]
     w.pin = "linked"
     for cols in [36u64,47u64,80u64,100u64,125u64] {
-        for page in ["list","search"] {
-            w.page = page.clone()
+        for page in [Page.List,Page.Search] {
+            w.page = page
             let out = screen(w,cols,24,false)
             assert out.contains("›*Waiting     Ranger+ ")
             assert out.contains("  Working     Rex     ") && !out.contains("Rex+")
