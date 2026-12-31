@@ -4,8 +4,6 @@ import json
 import time
 
 import policy
-import argparse
-import json
 import timeline
 from insights import clean
 from storage import lock, read, save, transaction
