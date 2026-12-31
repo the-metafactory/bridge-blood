@@ -158,39 +158,90 @@ def match_values(tokens, at):
 OPEN_FIELDS = {"id", "name", "title"}
 
 
-@rule("text-enum")
-def text_enum(sources):
-    """A text field that the code compares with several fixed values should be an enum."""
+PAIRS = {"(": ")", "[": "]", ")": "(", "]": "["}
+
+
+def skip_group(tokens, at, step):
+    """Return the index of the bracket that pairs with the one at `at`."""
+    opener, closer, depth = tokens[at].text, PAIRS[tokens[at].text], 0
+    while True:
+        depth += {opener: 1, closer: -1}.get(tokens[at].text, 0)
+        if depth == 0:
+            return at
+        at += step
+
+
+def receiver_start(tokens, at):
+    """Return the first token of an expression such as a.load(x)[0].phase that ends at `at`."""
+    while tokens[at-1].text == ".":
+        at -= 2
+        while tokens[at].text in (")", "]"):
+            at = skip_group(tokens, at, -1)-1
+    return at
+
+
+def member_read(tokens, at):
+    """Return the field that an expression such as a[0].phase, starting at `at`, reads."""
+    name = None
+    while tokens[at].kind == "word":
+        at += 1
+        called = False
+        while tokens[at].text in ("(", "["):
+            called = tokens[at].text == "("
+            at = skip_group(tokens, at, 1)+1
+        if tokens[at].text != ".":
+            return None if called else name
+        at += 1
+        name = tokens[at].text
+    return None
+
+
+def field_values(sources):
+    """Return the fixed values that the code compares with, and assigns to, each field name.
+
+    Struct literals do not count: they often hold sample data, such as a title.
+    """
     compared, assigned = defaultdict(set), defaultdict(set)
-    # Struct literals do not count: they often hold sample data, such as a title.
     for source in sources:
         tokens = source.tokens
         for at in range(1, len(tokens)-2):
             name, operator, value = tokens[at:at+3]
+            equality = operator.text in ("==", "!=")
+            if equality and fixed_value(name) and (field_name := member_read(tokens, at+2)):
+                compared[field_name].add(fixed_value(name))
             if name.kind != "word" or tokens[at-1].text != ".":
                 continue
-            if operator.text in ("==", "!=") and fixed_value(value):
+            if equality and fixed_value(value):
                 compared[name.text].add(fixed_value(value))
-            elif operator.text == "{":
-                start = at
-                while tokens[start-1].text == "." and tokens[start-2].kind == "word":
-                    start -= 2
-                if tokens[start-1].text == "match":
-                    compared[name.text].update(match_values(tokens, at+1))
             elif operator.text == "=" and fixed_value(value):
                 assigned[name.text].add(fixed_value(value))
+            elif operator.text == "{" and tokens[receiver_start(tokens, at)-1].text == "match":
+                compared[name.text].update(match_values(tokens, at+1))
+    return compared, assigned
+
+
+def text_fields(source):
+    """Yield (struct, field token) for each field declared as str."""
+    for struct, start, end in source.structs:
+        for at in range(start+1, end-1):
+            name, colon, kind = source.tokens[at:at+3]
+            if name.kind == "word" and colon.text == ":" and kind.text == "str":
+                yield struct, name
+
+
+@rule("text-enum")
+def text_enum(sources):
+    """A text field that the code compares with several fixed values should be an enum."""
+    compared, assigned = field_values(sources)
     for source in sources:
-        for struct, start, end in source.structs:
-            for at in range(start+1, end-1):
-                name, colon, kind = source.tokens[at:at+3]
-                if name.kind != "word" or colon.text != ":" or kind.text != "str" or name.text in OPEN_FIELDS:
-                    continue
-                values = compared[name.text] | assigned[name.text]
-                if compared[name.text] and len(values) > 1:
-                    yield Finding(f"{struct}.{name.text}", source.name, name.line,
-                                  f"{struct}.{name.text} is text, but the code uses it as a fixed set: "
-                                  f"{', '.join(sorted(values))}. Declare an enum, as WorkState in "
-                                  "model.blood does, and convert text where it enters or leaves.")
+        for struct, name in text_fields(source):
+            values = compared[name.text] | assigned[name.text]
+            if name.text in OPEN_FIELDS or not compared[name.text] or len(values) < 2:
+                continue
+            yield Finding(f"{struct}.{name.text}", source.name, name.line,
+                          f"{struct}.{name.text} is text, but the code uses it as a fixed set: "
+                          f"{', '.join(sorted(values))}. Declare an enum, as WorkState in "
+                          "model.blood does, and convert text where it enters or leaves.")
 
 
 def lint(directory):

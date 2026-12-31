@@ -8,7 +8,9 @@ Use an enum for a value from a fixed set. Convert text where it enters or leaves
 
 | Rule | Enforced by | Proven on |
 | --- | --- | --- |
-| A text field that the code compares with several fixed values is an enum. | `text-enum` in `scripts/lint.py` | `534914f` |
+| A struct field declared as `str` that the code compares with several fixed values is an enum. | `text-enum` in `scripts/lint.py` | `534914f` |
+
+`text-enum` does not see function arguments, local variables, other text types or fields named `id`, `name` or `title`. Use an enum there too when the set is fixed.
 
 When a mistake repeats, add a rule there with a test in `scripts/check-lint.py`. Add to `lint-baseline.json` only with the operator's approval.
 

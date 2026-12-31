@@ -31,6 +31,9 @@ def finds_fixed_sets():
     flags(JOB+'fn f(j: Job) -> u64 { match j.phase { "ready" | "done" => 1, _ => 0 } }', "Job.phase")
     flags(JOB+'fn f(w: Work) -> u64 { match w.job.phase { "ready" if x => { 1 } "done" => 2, _ => 0 } }', "Job.phase")
     flags(JOB+'fn f(mut j: Job) { if j.phase == "ready" { j.phase = "done" } }', "Job.phase")
+    flags(JOB+'fn f(j: Vec<Job>) -> u64 { match j[g(0)].phase { "ready" | "done" => 1, _ => 0 } }', "Job.phase")
+    flags(JOB+'fn f() -> u64 { match a.load(x).phase { "ready" | "done" => 1, _ => 0 } }', "Job.phase")
+    flags(JOB+'fn f(j: Vec<Job>) -> bool { "ready" == j[0].phase || "done" != j[0].phase }', "Job.phase")
 
 
 def ignores_other_text():
@@ -38,6 +41,7 @@ def ignores_other_text():
     flags(JOB+'fn f(j: Job) -> bool { j.phase == "two words" || j.phase == "$x" || j.phase == "" }')
     flags(JOB+'fn f(j: Job) -> str { match j.phase { "ready" => "one", _ => "two" } }')
     flags(JOB+'test "phases" { assert j.phase == "ready" || j.phase == "done" }')
+    flags(JOB+'fn f(j: Job) -> bool { "ready" == j.phase.trim() || "done" == j.phase.trim() }')
     flags(JOB.replace("str = \"\"", "Phase = .Ready")+COMPARE)
     flags(JOB.replace("phase", "id")+COMPARE.replace("phase", "id"))
 
