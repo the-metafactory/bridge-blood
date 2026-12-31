@@ -72,6 +72,8 @@ priv fn inbox_key(mut w:Workspace,input:str) -> str
     } else if w.list_presented && (input == "\r" || input == "\n") {
         open_alert(mut w)
         if !w.remote_ref.is_empty() { return "quit" }
+    } else if w.list_presented && (input == "Q" || input == "R" || input == "V" || input == "F") {
+        inbox_action(mut w,input)
     } else if w.list_presented && w.inbox_at < w.inbox_ids.len() && (input == "a" || input == "z" || input == "A") {
         let verb = if input == "a" { "ack" } else if input == "z" { "snooze" } else { "archive" }
         let cmd = monitor_command(["inbox",verb.clone(),w.inbox_ids[w.inbox_at].clone()])
@@ -92,7 +94,7 @@ priv fn inbox_screen(w:Workspace,width:u64,height:u64,color:bool) -> str {
     let detail:Vec<str> = []
     detail_wrap(mut detail,selected,width)
     let lines = std.num.min(height/2,detail.len())
-    let count = height-3-lines
+    let count = height-4-lines
     let start = if w.inbox_at >= count { w.inbox_at+1-count } else { 0 }
     for i in start..start+count {
         if i >= n { out.push(""); continue }
@@ -101,6 +103,8 @@ priv fn inbox_screen(w:Workspace,width:u64,height:u64,color:bool) -> str {
     }
     for i in 0..lines { out.push(decorate(fit_cell(detail[i],width),215,color)) }
     out.push(fit_cell(w.inbox_message,width))
+    let actions = if width < 44 { "Q reply R retry V review F assign" } else { "Q answer  R retry  V review  F delegate" }
+    out.push(decorate(fit_cell(actions,width),115,color))
     let help = if width < 56 { "Enter open t filter a ack b back" } else { "Enter open  t filter  a ack  z 1h  A archive  r  b back" }
     out.push(decorate(fit_cell(help,width),115,color))
     std.text.join(out,"\n")

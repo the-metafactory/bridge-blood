@@ -10,7 +10,11 @@ priv fn refresh(mut w: Workspace, pair: Pair) needs {std.sys.Clock, std.sys.Env,
 
 priv fn terminal_keys(mut w: Workspace, input: str) -> str needs {std.sys.Fs, std.sys.Env, std.os.Libc, std.sys.Clock, std.sys.Process} {
     if !w.remote_server.is_empty() && confirms_action(w,input) && !matches_server(w.remote_server) {
-        refuse_remote(mut w)
+        refuse_confirmation(mut w)
+        return "draw"
+    }
+    if w.return_page == "inbox" && confirms_action(w,input) && !alert_task_current(w) {
+        refuse_confirmation(mut w,"Alert changed or offline · nothing sent")
         return "draw"
     }
     if !w.demo && (w.page == "cockpit" || (w.page == "list" && input == "P")) {

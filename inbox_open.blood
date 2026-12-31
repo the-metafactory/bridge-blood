@@ -151,19 +151,9 @@ priv fn open_destination(mut w:Workspace,link:std.json.Cursor)
 priv fn open_alert(mut w:Workspace) needs {std.sys.Fs,std.sys.Env,std.sys.Process,std.sys.Clock,std.os.Libc} {
     if w.inbox_at >= w.inbox_ids.len() { return }
     w.inbox_message = "Alert changed or offline · r refresh"
-    let body = inbox_view()
-    if !valid_document(body) { return }
-    let data = std.json.Cursor.new(body)
-    if !(data.bool_or("fresh",false) ?? false) || !inbox_current(data,now_ms()/1000) { return }
-    let rows = data.field("rows") ?? return
-    loop {
-        let .Some(row) = rows.next_elem() ?? .None else { break }
-        if jtext(row,"ref") != w.inbox_ids[w.inbox_at] { continue }
-        let link = row.field("link") ?? return
-        w.inbox_message = ""
-        open_destination(mut w,link)
-        return
-    }
+    let link = std.json.Cursor.new(current_alert(w.inbox_ids[w.inbox_at]) ?? return)
+    w.inbox_message = ""
+    open_destination(mut w,link)
 }
 
 test "inbox navigation ignores filters for one task and restores the original selection" {

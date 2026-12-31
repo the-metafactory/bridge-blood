@@ -25,6 +25,15 @@ with open("starts","a") as f: print(json.dumps(args),file=f)
 print(json.dumps(dict(session_id="session:"+server,initial_windows=[dict(block_ids=["block:"+server])])))
 '''
 
+LOCAL_TURN = """
+    let host = "SERVER"
+    let pane = Pane {server:host.clone(),session:"session:$host",window:"window:$host",block:"block:$host"}
+    let item = Obs {source:"rex",id:"task-id",host:"Fixture",state:"review",foreground_pid:42,
+        session_id:pane.session.clone(),pane,updated_at:"2026-01-01T00:00:00Z",monitor_status:"done",
+        directory:REPOSITORY}
+    [Reading {source:"rex",host:"Fixture",coverage:"ready",items:[item]}]
+"""
+
 SSH = '''
 import sys,os,json
 from pathlib import Path
@@ -61,6 +70,9 @@ class Fixture:
             if src.name=="remote.blood":
                 assert '"/usr/bin/ssh"' in text
                 text=text.replace('"/usr/bin/ssh"',json.dumps(str(self.home/"ssh")))
+            if src.name=="inbox_open.blood":
+                reading = LOCAL_TURN.replace("SERVER",SERVER).replace("REPOSITORY",json.dumps(str(self.home/"repos"/"Test project")))
+                text=text.replace("    live(read_pair(),label)",reading)
             if src.name=="terminal.blood":
                 text=text.replace("else { live(pair) }",'else { let fixtures:Vec<Reading> = [Reading {source:"rex",coverage:"unavailable"}]; fixtures }')
             (self.home/src.name).write_text(text)
@@ -182,11 +194,54 @@ class Fixture:
         assert self.observe(request)["status"]=="verified"
         assert "sentinel" in self.run("handoff","--report",request)
 
+    def inbox_jobs(self, request):
+        path, view = write_inbox_view(self.env,"Review ready",dict(page="record",id=request))
+        before = self.starts.read_text()
+        self.open("start")
+        self.frame("BRIDGE")
+        self.frame("V review","i")
+        self.frame("INBOX PROPOSAL","V")
+        self.frame("INBOX PROPOSAL","yy")
+        self.frame("Cancelled","b")
+        self.frame("INBOX PROPOSAL","V")
+        view["rows"][0]["ref"] = "a"*32+".2"
+        path.write_text(json.dumps(view))
+        self.frame("Alert or project changed","y")
+        self.frame("INBOX PROPOSAL","F")
+        self.frame("Enter preview","\r")
+        self.frame("Cancelled","\x1b")
+        assert self.starts.read_text()==before
+        self.frame(self.sha,"F")
+        task = "Check tests for --flag $(false) | cat"
+        self.frame(task,task)
+        self.frame("Enter preview","\ry")
+        assert "y start once" in self.frame(task,"\r")
+        assert self.starts.read_text()==before
+        self.frame("Session created","y")
+        args=json.loads(self.starts.read_text().splitlines()[-1])
+        assert args[-6:]==["--sandbox","read-only","--ask-for-approval","never","--",task]
+        link=dict(page="task",source="rex",id="task-id",session="session:"+SERVER,pid=42,question=False,
+                  status="done",at=1767225600000,project=str(self.repo))
+        write_inbox_view(self.env,"Turn finished",link)
+        self.frame("Turn finished","r")
+        self.frame(self.sha,"V")
+        (self.home/"server").write_text(str(uuid.uuid4()))
+        self.frame("Alert or project changed","y")
+        (self.home/"server").write_text(SERVER)
+        self.frame(self.sha,"V")
+        self.frame("Session created","y")
+        args=json.loads(self.starts.read_text().splitlines()[-1])
+        assert args[args.index("--sandbox")+1]=="read-only" and self.sha in args[-1]
+        assert len(self.starts.read_text().splitlines())==len(before.splitlines())+2
+        self.frame("","q",end=b"\x1b[?1049l")
+        self.close()
+
     def handoff(self):
         request, report, rows = self.propose_and_launch()
         self.check_report_states(request, report)
-        self.check_verification(request, report)
         assert self.starts.read_text().splitlines()==rows
+        self.inbox_jobs(request)
+        self.check_verification(request, report)
 
     def remote(self):
         for name,server in [("-oProxyCommand=bad",SERVER),("laptop",SERVER+";bad")]:

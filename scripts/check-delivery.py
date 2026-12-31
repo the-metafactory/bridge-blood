@@ -172,12 +172,12 @@ def open_question_alert(root,env,frame):
                 session="session:11111111-1111-4111-8111-111111111111",question=True)
     file, view = write_inbox_view(env,"Synthetic alert",link,urgent=True)
     frame("i","Enter open")
-    frame("\r","Task changed")
+    frame("Q","Task changed")
     link["at"] = at
     file.write_text(json.dumps(view))
     frame("\r","DETAIL")
     frame("b","Synthetic alert")
-    frame("\r","Q1: Continue?")
+    frame("Q","ANSWER QUESTIONS")
     assert json.loads(file.read_text()) == view
 
 
@@ -234,7 +234,6 @@ def exercise(root, thread, turn, mode, real):
         if mode=="mismatch": assert "REMOTE" in first
         if not mode:
             open_question_alert(root,env,frame)
-            frame("a","ANSWER QUESTIONS")
             frame("\r","ANSWER 1/1")
         else:
             open_answer()
@@ -243,7 +242,12 @@ def exercise(root, thread, turn, mode, real):
         assert thread in approval and turn in approval and reviewed in approval
         assert not attempts.read_text()
         if not real and not mode:
-            frame("b","UNSENT REPLY")
+            inbox = Path(env["XDG_STATE_HOME"])/"bridge-blood/monitor/view.json"
+            original = inbox.read_text()
+            inbox.write_text("{}")
+            frame("y","Alert changed")
+            assert not attempts.read_text()
+            inbox.write_text(original)
             early_approval(master,setting,attempts,frame)
             for bad in ["untrusted","pid","changed","active","old","question","pending","paged"]:
                 setting.write_text(bad)

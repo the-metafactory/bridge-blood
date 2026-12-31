@@ -26,13 +26,12 @@ priv fn confirms_action(w:Workspace,input:str) -> bool {
     match w.page {
         "control" => w.control.result.is_empty() && (input == "\r" || input == "\n"),
         "compose" => w.composer.stage == "direct" && input.contains("y"),
-        "job" => input == "y",
+        "job" => !w.job.editing && input == "y",
         _ => false,
     }
 }
 
-priv fn refuse_remote(mut w:Workspace) {
-    let reason = "Rex identity check failed · nothing sent"
+priv fn refuse_confirmation(mut w:Workspace,reason:str = "Rex identity check failed · nothing sent") {
     if w.page == "control" {
         w.control.result = reason.clone()
         w.control.config = ""
@@ -43,13 +42,13 @@ priv fn refuse_remote(mut w:Workspace) {
         w.job = JobProposal {}
         w.page = "list"
     }
-    w.notice = reason
+    w.notice = reason.clone()
 }
 
 test "remote refusal retains the draft and clears direct approval" {
     let w = Workspace { page:"compose",composer:Composer {stage:"direct",answers:["draft"],delivery:DirectApproval {thread:"example"}} }
     assert confirms_action(w,"jy") && confirms_action(w,"y")
-    refuse_remote(mut w)
+    refuse_confirmation(mut w)
     assert w.composer.answers[0] == "draft" && w.composer.stage == "review"
     assert w.composer.delivery.thread.is_empty() && w.notice.contains("nothing sent")
 }

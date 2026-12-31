@@ -1,4 +1,5 @@
 """Exercise the production keyboard and paired socket with isolated Ranger fixtures."""
+from pty_harness import write_inbox_view
 import fcntl
 import json
 import os
@@ -37,7 +38,7 @@ if Path(sys.argv[0]).name == "dashboard":
     current = [dict(**base,pid=pid,startedAt=stamp,title="Test",stale=False)] if running and not stopped else []
     if flag("other"): current.append(dict(current[0],nodeId="10"))
     reason = dict(detail="Timed out\x1b[2J",**{"class":"transient"})
-    notice = dict(**base,key=key,endedAt=stamp,title="Test",reason=reason,queued=None,
+    notice = dict(**base,key=key,endedAt=stamp,stale=False,title="Test",reason=reason,queued=None,
                   actions=dict(resume=True),operatorHold=flag("hold"))
     entries = [dict(key=key,repo=repo,nodeId=node,root=root,queuedAt=stamp)] if flag("queued") else []
     print(json.dumps(dict(current=current,needsYou=[] if running else [notice],
@@ -85,6 +86,8 @@ def exercise(home):
         if source.name == "sources.blood":
             assert '"/usr/bin/curl"' in text
             text = text.replace('"/usr/bin/curl"',json.dumps(str(home/"dashboard")))
+        if source.name == "inbox_open.blood":
+            text = text.replace("    live(read_pair(),label)",'    [ranger_snapshot("Fixture",ranger_document(),now_ms())]')
         if source.name == "terminal.blood":
             assert "else { live(pair) }" in text
             text = text.replace("else { live(pair) }",'else { let d:Vec<Reading> = [ranger_snapshot("Fixture",ranger_document(),now_ms())]; d }')
@@ -251,8 +254,15 @@ def exercise(home):
             if queued: (home/"queue").touch()
             frame("b")
             frame("r")
-            frame("\r")
-            view = frame("R","Timed out") if queued else worker_proposal("resume")
+            if queued:
+                key = json.dumps(["needsYou","acme/tool","9"],separators=(",",":"))
+                write_inbox_view(dict(XDG_STATE_HOME=str(home/".local/state")),"Retry fixture",
+                                 dict(page="task",source="ranger",host="Fixture",id=key,notice="parked"))
+                frame("i","Retry fixture")
+                view = frame("R","Timed out")
+            else:
+                frame("\r")
+                view = worker_proposal("resume")
             assert "\x1b[2J" not in view and "Timed out" in view
             confirm("cleared","hold status unknown")
             assert not raw("request-resume",parked_target,"resume")["ok"]
