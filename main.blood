@@ -76,11 +76,12 @@ priv fn live_command(args:Vec<str>) -> Option<u8> needs {
         "followups" => .Some(if demo { 2 } else { follow_cli(args) }),
         "remote" => .Some(if demo || args.len() != 3 { 2 } else { remote_workspace(args[1],args[2]) }),
         "remote-start" => {
-            if demo || args.len() != 2 { return .Some(2) }
+            if demo || (args.len() != 2 && args.len() != 3) { return .Some(2) }
+            let target = if args.len() == 3 { args[2].clone() } else { "" }
             if !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(1) || !matches_server(args[1]) {
                 return .Some(operation_error("Rex identity mismatch or missing terminal. Remote workspace refused."))
             }
-            run_workspace(false,false,args[1]) ?? return .Some(operation_error("Remote terminal failed."))
+            run_workspace(false,false,args[1],target) ?? return .Some(operation_error("Remote terminal failed."))
             .Some(0)
         },
         "handoff" if args.len() > 1 => match args[1] {

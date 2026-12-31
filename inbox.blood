@@ -45,6 +45,7 @@ priv fn read_inbox(mut w:Workspace) needs {std.sys.Env,std.sys.Fs,std.os.Libc,st
     let rows = data.field("rows") ?? return
     loop {
         let .Some(item) = rows.next_elem() ?? .None else { break }
+        if w.actions_only && !(item.bool_or("actionable",false) ?? false) { continue }
         let label = clean(jtext(item,"label"))
         let next = clean(jtext(item,"next"))
         let id = jtext(item,"ref")
@@ -64,11 +65,13 @@ priv fn inbox_key(mut w:Workspace,input:str) -> str
     needs {std.sys.Env,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Process} {
     if input == "q" || input == "\x03" || input == "\x04" { return "quit" }
     if input == "b" || input == "\x1b" { w.page = "list"; return "draw" }
-    if input == "i" || input == "r" {
+    if input == "t" { w.actions_only = !w.actions_only }
+    if input == "i" || input == "r" || input == "t" {
         w.page = "inbox"
         read_inbox(mut w)
     } else if w.inbox_shown && (input == "\r" || input == "\n") {
         open_alert(mut w)
+        if !w.remote_ref.is_empty() { return "quit" }
     } else if (input == "j" || input == "\x1b[B") && w.inbox_at+1 < w.inbox_rows.len() {
         w.inbox_at += 1
     } else if (input == "k" || input == "\x1b[A") && w.inbox_at > 0 {
@@ -86,7 +89,8 @@ priv fn inbox_key(mut w:Workspace,input:str) -> str
 }
 
 priv fn inbox_screen(w:Workspace,width:u64,height:u64,color:bool) -> str {
-    let out:Vec<str> = [decorate(fit_cell("BRIDGE / INBOX · ${w.inbox_banner}",width),115,color)]
+    let mode = if w.actions_only { "To act" } else { "All" }
+    let out:Vec<str> = [decorate(fit_cell("BRIDGE / INBOX · $mode · ${w.inbox_banner}",width),115,color)]
     let n = w.inbox_rows.len()
     let selected = if w.inbox_at < n { w.inbox_rows[w.inbox_at].clone() } else { "No alerts" }
     let detail:Vec<str> = []
@@ -101,7 +105,7 @@ priv fn inbox_screen(w:Workspace,width:u64,height:u64,color:bool) -> str {
     }
     for i in 0..lines { out.push(decorate(fit_cell(detail[i],width),215,color)) }
     out.push(fit_cell(w.inbox_message,width))
-    let help = if width < 56 { "Enter open  a ack  z 1h  r  b back" } else { "Enter open  a ack  z 1h  A archive  r refresh  b back" }
+    let help = if width < 56 { "Enter open t filter a ack b back" } else { "Enter open  t filter  a ack  z 1h  A archive  r  b back" }
     out.push(decorate(fit_cell(help,width),115,color))
     std.text.join(out,"\n")
 }

@@ -171,6 +171,64 @@ def routing():
     assert not {"host","laptop","label","attempt"}.intersection(remote["rows"][0]["link"])
 
 
+def triage():
+    now = stamp("2026-12-30T08:00")
+    state, sample, row = fresh_state(now)
+    source = sample["sources"][0]
+    source.update(coverage="partial",message="Missing process")
+    row.update(project="/private/scope")
+    source["rows"].append(dict(row,id="other"))
+    policy.reconcile(state,sample,now+1)
+    rows = policy.view(state,now+1)["rows"]
+    assert [r["lane"] for r in rows] == ["Blocker","Blocker","Coverage"]
+    assert "1/2" in rows[0]["label"] and "2/2" in rows[1]["label"]
+    assert not rows[-1]["actionable"] and "Missing process" in rows[-1]["label"]
+    assert "/private/" not in json.dumps(policy.view(state,now+1,True))
+    source["rows"].clear()
+    policy.reconcile(state,sample,now+2)
+    assert all(not r["actionable"] for r in policy.view(state,now+2)["rows"])
+    state = policy.initial()
+    state["enabled"] = True
+    source.update(source="ranger",coverage="ready",rows=[row])
+    row.update(id=json.dumps(["current","repo","node","old"]),attempt="old",status="failed",question=False)
+    policy.reconcile(state,sample,now)
+    row.update(id=json.dumps(["current","repo","node","new"]),attempt="new",status="running",state="working")
+    policy.reconcile(state,sample,now+1)
+    assert policy.view(state,now+1)["rows"][0]["lane"] == "History"
+    row["at"] += 1000
+    policy.reconcile(state,sample,now+2)
+    assert not policy.view(state,now+2)["rows"]
+
+
+def workspace_boundary():
+    import workspace
+    device, now = seed_ledger()
+    server = str(uuid.uuid4())
+    ref, = feed.serve(device,dict(action="pull"),now)["pending"]
+    command = f"bridge-open {server} {ref}"
+    with patch.object(workspace,"terminal"), patch.object(os,"execve") as launch, patch.object(os,"chdir"):
+        for bad in ("",command+" extra", command+";true",command.replace(server,str(uuid.uuid4())),
+                    command.replace(".1",".2")):
+            with patch.dict(os.environ,SSH_ORIGINAL_COMMAND=bad):
+                try:
+                    workspace.accept(device,server,now)
+                    raise AssertionError("Invalid request accepted")
+                except ValueError:
+                    pass
+        launch.assert_not_called()
+        with patch.dict(os.environ,SSH_ORIGINAL_COMMAND=command,BRIDGE_INSTANCE="injected"):
+            workspace.accept(device,server,now)
+            launch.assert_called_once()
+            assert launch.call_args.args[1][1:] == ["remote-start",server,ref]
+            assert "BRIDGE_INSTANCE" not in launch.call_args.args[2]
+            for identity, at in ((uuid.uuid4().hex,now),(device,now+151)):
+                try:
+                    workspace.accept(identity,server,at)
+                    raise AssertionError("Revoked or stale access")
+                except ValueError:
+                    pass
+
+
 def exclusive_lock():
     with storage.lock("sample.lock"):
         try:
@@ -224,7 +282,9 @@ def inbox_pty():
     try:
         read_frame(master,"1 urgent","",REDRAW)
         read_frame(master,"BRIDGE / INBOX","i",REDRAW)
+        read_frame(master,"To act","t",REDRAW)
         read_frame(master,"Saved · ack","a",REDRAW)
+        read_frame(master,"acknowledged","t",REDRAW)
         assert not feed.serve(device,dict(action="pull"),now+1)["pending"]
         read_frame(master,"","q",b"\x1b[?1049l")
         assert proc.wait(timeout=5)==0
@@ -262,9 +322,9 @@ with tempfile.TemporaryDirectory() as folder:
         os.environ.pop(k,None)
     import policy, storage, service, feed, bridge
     storage.prepare()
-    for check in (quiet_hours,historical,dedup,snoozing,reminders,failures,briefing,routing):
+    for check in (quiet_hours,historical,dedup,snoozing,reminders,failures,briefing,routing,triage):
         check()
-    for check in (failed_tick,exclusive_lock,feed_boundary,inbox_pty,revocation,corruption):
+    for check in (failed_tick,workspace_boundary,exclusive_lock,feed_boundary,inbox_pty,revocation,corruption):
         base = Path(folder)/check.__name__
         with patch.dict(os.environ, XDG_STATE_HOME=str(base)), patch.object(storage,"BASE",base), \
                 patch.object(storage,"ROOT",base/"bridge-blood/monitor"):

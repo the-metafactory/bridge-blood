@@ -13,6 +13,7 @@ import collector
 import feed
 import policy
 import service
+import workspace
 from storage import ROOT, lock, prepare, read, save, save_view, transaction
 
 
@@ -48,7 +49,7 @@ def sample_mini():
             policy.reconcile(state, sample, now)
             state["cursor"] = cursor
             state["coverage"] = [dict(source=s["source"], host=s["host"], coverage=s["coverage"],
-                                      count=len(s["rows"]), checked=sum(r["checked"] for r in s["rows"]))
+                                      message=s.get("message",""), count=len(s["rows"]), checked=sum(r["checked"] for r in s["rows"]))
                                  for s in sample["sources"]]
     return feed.inbox()
 
@@ -72,17 +73,19 @@ def print_inbox(snapshot, brief=False):
         print(policy.clean(row["label"],300), "·", policy.clean(row["next"]), "\n ", row["ref"])
 
 
-def device_key():
-    if not (ROOT/"device").exists():
-        subprocess.run(["/usr/bin/ssh-keygen","-q","-t","ed25519","-N","","-C","BridgeReceiver",
-                        "-f",ROOT/"device"],check=True)
-    print((ROOT/"device.pub").read_text().strip())
+def device_key(name="device"):
+    if not (ROOT/name).exists():
+        subprocess.run(["/usr/bin/ssh-keygen","-q","-t","ed25519","-N","","-C","BridgeReceiver" if name=="device" else "BridgeWorkspace",
+                        "-f",ROOT/name],check=True)
+    print((ROOT/(name+".pub")).read_text().strip())
 
 
 def show_status(receiver):
     now = int(time.time())
     status = dict(role="receiver" if receiver else "mini", installed=service.PLIST.exists(),
                   presentation=read("presentation.json", {}).get("status","not requested"))
+    if status["presentation"] == "permission denied":
+        status["notificationHelp"] = "System Settings → Notifications → Bridge Ivy → Allow Notifications"
     if receiver:
         status.update(receiver)
     else:
@@ -138,6 +141,22 @@ def control(args):
     if name == "feed":
         return feed.forced(args.device)
     receiver = read("receiver.json", None)
+    if name == "accept":
+        return workspace.accept(args.device,args.server,int(time.time()))
+    if name == "connect":
+        return workspace.connect(args.ref)
+    if name == "workspace-key":
+        if not receiver:
+            raise ValueError("Pair the receiver first")
+        import uuid
+        server = str(uuid.UUID(args.server))
+        with lock("sample.lock"):
+            receiver = read("receiver.json", {})
+            if not receiver.get("host"):
+                raise ValueError("Pair the receiver first")
+            device_key("workspace")
+            save("receiver.json",dict(receiver,workspace=server))
+        return
     if name == "device-key":
         return device_key()
     if name == "status":
@@ -147,7 +166,7 @@ def control(args):
     if name == "receive":
         feed.exchange(args.host, dict(action="pull"))
         prior = receiver or {}
-        receiver = dict(host=args.host, enabled=True, notify=prior.get("host")==args.host and prior.get("notify",False))
+        receiver = dict(prior, enabled=True) if prior.get("host")==args.host else dict(host=args.host, enabled=True, notify=False)
     if name == "enable" and (receiver or os.getenv("BRIDGE_LOCAL_ROLE") != "mini"):
         raise ValueError("Set BRIDGE_LOCAL_ROLE=mini on the confirmed Mini only")
     if name == "notifications" and args.mode == "on":
@@ -177,6 +196,11 @@ def main():
         monitor.add_parser(name)
     monitor.add_parser("preview").add_argument("--once",action="store_true")
     monitor.add_parser("notifications").add_argument("mode",choices=["on","off"])
+    monitor.add_parser("workspace-key").add_argument("server")
+    monitor.add_parser("connect").add_argument("ref")
+    accept = monitor.add_parser("accept")
+    accept.add_argument("device")
+    accept.add_argument("server")
     monitor.add_parser("receive").add_argument("host")
     for name in ("enroll","revoke","feed"):
         monitor.add_parser(name).add_argument("device")

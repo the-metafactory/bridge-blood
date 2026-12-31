@@ -27,7 +27,8 @@ priv fn return_to_inbox(mut w:Workspace) -> str needs {std.sys.Env,std.os.Libc,s
     w.offset = 0
     w.history = ""
     w.history_limit = 0
-    read_inbox(mut w)
+    if w.cockpit.inside { w.page = "cockpit" }
+    else { read_inbox(mut w) }
     "draw"
 }
 
@@ -84,6 +85,10 @@ priv fn open_alert_task(mut w:Workspace,link:std.json.Cursor,readings:Vec<Readin
     w.now = now
     replace_data(mut w,readings)
     clear_lost(mut w)
+    inspect_target(mut w,target)
+}
+
+priv fn inspect_target(mut w:Workspace,target:Work) needs {std.sys.Env,std.sys.Clock,std.sys.Process} {
     // An alert may be outside the current filters. Show it only while inspecting it.
     let index = w.rows.len()
     for i in 0..w.rows.len() {
@@ -125,7 +130,10 @@ priv fn alert_readings(link:std.json.Cursor) -> Vec<Reading>
 priv fn open_destination(mut w:Workspace,link:std.json.Cursor)
     needs {std.sys.Fs,std.sys.Env,std.sys.Process,std.sys.Clock,std.os.Libc} {
     match jtext(link,"page") {
-        "mini" => alert_note(mut w,"This alert belongs to the Mini. Open i on the Mini and select the same # reference.\n${w.inbox_rows[w.inbox_at]}"),
+        "mini" => {
+            if w.remote_server.is_empty() { w.remote_ref = w.inbox_ids[w.inbox_at].clone() }
+            else { w.inbox_message = "Remote destination unavailable" }
+        },
         "record" => alert_note(mut w,alert_record(jtext(link,"id"))),
         "tracking" => alert_note(mut w,tracking_note()),
         "task" => open_alert_task(mut w,link,alert_readings(link)),

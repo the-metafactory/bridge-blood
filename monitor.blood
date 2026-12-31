@@ -31,6 +31,7 @@ priv fn monitor_row(o:Obs) -> std.json.Value {
     obj.push("checked",.Bool(o.question_checked))
     obj.push("notice",.Bool(is_notice(o)))
     obj.push("noticeStatus",text_value(o.notice_status))
+    obj.push("project",text_value(project_scope(o)))
     obj.push("title",text_value(clean(o.title)))
     obj.finish()
 }
@@ -39,6 +40,7 @@ priv fn monitor_record(f:Follow) -> std.json.Value needs {std.sys.Env,std.sys.Fs
     let obj = std.json.object()
     obj.push("id",text_value(f.id))
     obj.push("kind",text_value(match f.kind { .Review => "review", .Reply => "reply", .Project => "project" }))
+    obj.push("project",text_value(f.repo))
     obj.push("pendingReply",.Bool(pending_reply(f)))
     obj.push("progress",text_value(match f.progress {
         .Queued => "queued", .Active => "active", .Returned => "returned", .Failed => "failed",
@@ -81,6 +83,7 @@ priv fn monitor_sample(mode:str) -> u8 needs {std.sys.Process,std.sys.Clock,std.
         src.push("role",text_value(reading.execution_role))
         if reading.execution_role == "laptop" { src.push("label",text_value(std.os.env("BRIDGE_LAPTOP_REX") ?? "")) }
         src.push("source",text_value(reading.source))
+        src.push("message",text_value(reading.message))
         src.push("coverage",text_value(reading.coverage))
         let rows:Vec<std.json.Value> = []
         for o in reading.items { if !o.cached { rows.push(monitor_row(o)) } }

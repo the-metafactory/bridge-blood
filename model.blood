@@ -25,6 +25,7 @@ pub struct Obs {
     pub host: str = "",
     pub source: str = "",
     pub title: str = "",
+    pub directory:str = "",
     pub project: str = "",
     pub agent: str = "",
     pub state: str = "",
@@ -75,6 +76,10 @@ pub struct Context {
 pub struct Workspace {
     pub job: JobProposal = JobProposal {},
     pub remote_server: str = "",
+    pub cockpit:Cockpit = Cockpit {},
+    pub remote_alert:bool = false,
+    pub remote_ref:str = "",
+    pub actions_only:bool = false,
     pub from_inbox:bool = false,
     pub inbox_previous:str = "",
     pub inbox_banner:str = "",

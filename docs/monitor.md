@@ -4,7 +4,9 @@ The Mini samples workload metadata about once a minute while awake and logged in
 
 Press **Enter** to open the selected alert without acknowledging it. Questions and worker alerts open task details. Use **a** there to answer questions, **o** to open a verified Rex pane or **e** for evidence. **b** returns to the same inbox item. Bridge rechecks the task first, even when it is hidden by your filters. If the turn, attempt or alert changed, refresh the inbox instead of acting on a different task.
 
-Review alerts open the report when available. Other tracked work opens its individual receipt. A coverage warning opens the relevant source reading. On the paired laptop, alerts for laptop Rex panes carry the pane and turn identifiers needed to resolve them locally. Mini-only alerts show where to find the matching reference on the Mini. The restricted receiver cannot open a shell on the Mini.
+Review alerts open the report when available. Other tracked work opens its individual receipt. A coverage warning opens the relevant source reading. On the paired laptop, alerts for laptop Rex panes carry the pane and turn identifiers needed to resolve them locally. With optional workspace access, Enter on a Mini alert opens that exact item on the Mini. Press **b** from the destination or **q** to return to the laptop. The restricted notification key cannot start a workspace.
+
+Press **t** to switch between all alerts and those needing action. Blockers lead, then checks, partial coverage, completions and acknowledged, snoozed or unconfirmed items. Related items are numbered within a group. Each keeps its own acknowledgement. A missing source leaves an alert unconfirmed. A unique, newer Ranger attempt with fresh status for the same host, repository and node retires the old attempt.
 
 The Mini holds the evidence. Match the short # reference across devices. Laptop labels omit titles, paths and worker text. An acknowledgement or snooze applies to that occurrence on both Macs. A new turn can alert again. Check **u** for follow-ups and inspect the target before replying. Neither the service nor a notification executes a worker action.
 
@@ -53,6 +55,19 @@ Install the matching executable and companion directory on the laptop. Use the s
 
 3. On the laptop run `./bridge_blood monitor receive mini-hostname.local`, then `./bridge_blood monitor notifications on`. Check status and the inbox on both devices. The laptop retrieves a redacted current snapshot and can submit explicit inbox actions. On disconnect its cached view ages and actions cannot complete. A banner already in flight can race an acknowledgement.
 4. Revoke with `./bridge_blood monitor revoke "$DEVICE"` on the Mini and remove the corresponding restricted public key line. Disable the receiver on the laptop. A revoked device cannot fetch or change the inbox.
+
+## Optional access to Mini work
+
+This grants interactive Bridge access, including normal operator actions for the opened work. Only install it on a trusted laptop. Use a separate key from the receiver. Verify the Mini's Rex host UUID locally with `rex whoami --json` and use the enrolled device ID above.
+
+1. On the receiver run `bridge_blood monitor workspace-key <rex-host-uuid>`. Transfer only the public output.
+2. Append the following single line to the Mini's authorized_keys, replacing all placeholders. Keep the original receiver line unchanged.
+
+```text
+restrict,pty,command="/usr/bin/python3 -I /absolute/path/monitor/bridge.py monitor accept DEVICE UUID" ssh-ed25519 PUBLIC_KEY BridgeWorkspace
+```
+
+3. Open a Mini item from the laptop inbox. The Mini checks enrollment, freshness, current reference and Rex identity. SSH uses the paired host and strict known-host verification. A changed task or stale reference fails closed. Remove the workspace key line to withdraw workspace access. Device revocation blocks new sessions for both keys. End existing sessions separately.
 
 ## Operation and recovery
 

@@ -7,7 +7,7 @@ priv fn remote_workspace(alias:str,server:str) -> u8 needs {std.sys.Process,std.
         return operation_error("Use a terminal, an SSH host alias and the expected Rex host UUID.")
     }
     let cmd = std.sys.command("/usr/bin/ssh")
-    let entry = r#"exec /usr/bin/env -u BRIDGE_INSTANCE -u BRIDGE_EXPECT_PAIR -u REX_SERVER -u BRIDGE_LAPTOP_REX PATH="$HOME/.local/bin:/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin" "$HOME/.local/bin/bridge_blood" remote-start"#
+    let entry = r#"exec /usr/bin/env -u BRIDGE_INSTANCE -u BRIDGE_EXPECT_PAIR -u REX_SERVER -u BRIDGE_LAPTOP_REX PATH="$HOME/bin:$HOME/.local/bin:/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin" "$HOME/.local/bin/bridge_blood" remote-start"#
     for arg in ["-t","-x","-a","-oBatchMode=yes","-oStrictHostKeyChecking=yes","-oClearAllForwardings=yes",
         "-oConnectTimeout=8","--",alias.clone(),"$entry $server"] { std.sys.arg(mut cmd,arg) }
     let child = std.sys.spawn_io(cmd,std.sys.SpawnOptions {stdin:.Inherit,stdout:.Inherit,stderr:.Inherit,

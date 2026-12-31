@@ -96,7 +96,9 @@ def publish(snapshot, now):
     elif count:
         banner = f'{count} urgent · {rows[0]["label"].split(" · ")[0]}'
     else:
-        banner = f'{len(rows)} open'
+        banner = f'{sum(bool(r.get("actionable")) for r in rows)} to act · {len(rows)} open'
     if snapshot["brief"]:
         banner += " · briefing"
+    if read("presentation.json", {}).get("status") == "permission denied":
+        banner += " · Last notification denied · Settings → Notifications → Bridge Ivy"
     save_view(banner, now, snapshot["fresh"], rows, snapshot["brief"])

@@ -105,7 +105,7 @@ def facts(sample, now, baseline):
         name = clean(host + " · " + source)
         location = dict(source=source, host=host, laptop=src.get("role") == "laptop", label=src.get("label",""))
         yield (token(host, source, "coverage"), "gap" if src["coverage"] != "ready" else "",
-               "", name, dict(location, page="coverage"))
+               "", name, dict(location, page="coverage", detail=clean(src.get("message","")), offline=src["coverage"] == "unavailable"))
         if src["coverage"] == "unavailable":
             continue
         for r in src["rows"]:
@@ -113,7 +113,7 @@ def facts(sample, now, baseline):
                 continue
             key = token(host, source, r["id"])
             title = name + " · " + clean(r["title"])
-            link = dict(location, page="task", id=r["id"], attempt=r["attempt"], session=r["session"],
+            link = dict(location, page="task", project=r.get("project",""), id=r["id"], attempt=r["attempt"], session=r["session"],
                         pid=r["pid"], at=r["at"], status=r["status"], question=r["question"],
                         notice=r.get("noticeStatus",""))
             if r["eligible"]:
@@ -133,7 +133,7 @@ def facts(sample, now, baseline):
     for record in sample["records"]:
         rid = record["id"]
         kind = after_baseline(record_flow(record, now),record.get("finished",0),baseline)
-        yield token("follow", rid), kind, rid, record["kind"] + " · " + rid, dict(page="record", id=rid)
+        yield token("follow", rid), kind, rid, record["kind"] + " · " + rid, dict(page="record", id=rid, project=record.get("project",""))
 
 
 def unmuted(item, now):
@@ -170,6 +170,17 @@ def expire(items, matched, now):
             del items[ident]
 
 
+def ranger_node(link):
+    if link.get("source") != "ranger" or link.get("page") != "task":
+        return None
+    try:
+        parts = json.loads(link["id"])
+    except (ValueError, KeyError, TypeError):
+        return None
+    if isinstance(parts, list) and len(parts) in (3, 4) and all(isinstance(p, str) and p for p in parts):
+        return link["host"], parts[1], parts[2]
+
+
 def reconcile(state, sample, now):
     previous = state["sampled"]
     items = state["incidents"]
@@ -179,7 +190,11 @@ def reconcile(state, sample, now):
     if state.get("baseline") is None:
         state["baseline"] = previous or now
     baseline = state["baseline"]
+    replacements = {}
     for subject, kind, occurrence, title, link in facts(sample, now, baseline):
+        node = ranger_node(link)
+        if node and link.get("attempt") and link.get("status"):
+            replacements.setdefault(node, {})[link["attempt"]] = link["at"]
         prior = by_subject.get(subject)
         identity = token(subject, kind, occurrence)
         if prior and prior["identity"] != identity:
@@ -201,8 +216,17 @@ def reconcile(state, sample, now):
             items[ident] = prior
         else:
             advance_reminder(prior, previous, now)
-        prior.update(known=True, seen=now, link=link)
+        prior.update(known=True, seen=now, link=link, title=title)
         matched.add(prior["id"])
+    # Only retire a missing attempt when the same node has a unique successor.
+    for item in by_subject.values():
+        link = item.get("link", {})
+        attempts = replacements.get(ranger_node(link), {})
+        if (item["open"] and item["id"] not in matched and len(attempts) == 1
+                and link.get("attempt") and link["attempt"] not in attempts
+                and link.get("at", -1) > 0):
+            if next(iter(attempts.values())) > link["at"]:
+                item.update(open=False, changed=now, known=True)
     expire(items, matched, now)
     state["sampled"] = now
     schedule(state, now)
@@ -267,6 +291,17 @@ def destination(item, remote):
     return dict(page="mini")
 
 
+def category(item, fresh, now):
+    if not fresh or not item["known"] or not unmuted(item, now):
+        return "History"
+    if item["kind"] in URGENT:
+        return "Blocker"
+    if item["kind"] == "gap":
+        link = item.get("link", {})
+        return "Coverage" if link.get("page") == "coverage" and not link.get("offline") else "Check"
+    return "Info" if item["kind"] == "finished" else "Check"
+
+
 def view(state, now, remote=False):
     fresh = state["enabled"] and not state["paused"] and not state.get("failed") and is_fresh(state["sampled"],now)
     rows, pending, brief = [], [], []
@@ -291,8 +326,25 @@ def view(state, now, remote=False):
         link = destination(i, remote)
         if link.get("page") == "mini":
             label += " · on Mini"
-        rows.append(dict(ref=reference(i), label=label, kind=k, urgent=urgent, link=link,
+        lane = category(i, fresh, now)
+        original = i.get("link", {})
+        project = original.get("project", "")
+        group = project if project and project not in ("Unlinked","Unassigned") else " / ".join(
+            part for part in (original.get("host"), original.get("source", k)) if part)
+        if not remote and original.get("detail"):
+            label += " · " + original["detail"]
+        rows.append(dict(lane=lane, actionable=lane in ("Blocker", "Check"), _group=group, ref=reference(i), label=label, kind=k, urgent=urgent, link=link,
                          next=NEXT.get(k, "Inspect follow-ups"), at=i["opened"]))
-    rows.sort(key=lambda r: (not r["urgent"], -r["at"]))
+    lanes = ["Blocker", "Check", "Coverage", "Info", "History"]
+    groups = {}
+    for row in sorted(rows, key=lambda r: -r["at"]):
+        groups.setdefault((row["lane"], row.pop("_group")), []).append(row)
+    rows = []
+    for (lane, group), related in sorted(groups.items(), key=lambda p: lanes.index(p[0][0])):
+        for idx, row in enumerate(related, 1):
+            name = "" if remote else " " + clean(group.rsplit("/",1)[-1].strip() if group.startswith("/") else group, 45)
+            position = f" {idx}/{len(related)}" if len(related) > 1 else ""
+            row["label"] = lane + name + position + " · " + row["label"]
+            rows.append(row)
     return dict(rows=rows, pending=pending, sampled=state["sampled"], fresh=fresh, brief=brief,
                 slot=digest.get("key",""), notify=(remote or state["notify"]) and fresh and daytime(now))
