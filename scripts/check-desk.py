@@ -66,9 +66,14 @@ import sys, json
 if sys.argv[1:] == ["peer","held"]:
     print(json.dumps(dict(text="agent-1 to agent-2 · held · can continue")))
     sys.exit()
+from pathlib import Path
 assert sys.argv[1] == "insights"
 args = sys.argv[3:]
-if sys.argv[2] == "session":
+if sys.argv[2] == "watch":
+    with Path("watchers").open("a") as stream:
+        print("watch", file=stream)
+    sys.stdin.read()
+elif sys.argv[2] == "session":
     name, pid, cwd, block, session = args
     assert block[6:] == session[8:] and pid == "11" and name == "codex"
     print(json.dumps(dict(coverage="Transcript ready", objective="Check delivery "+block[-1],
@@ -85,8 +90,11 @@ elif sys.argv[2] == "timeline":
         name, pid, cwd, block, session = args[i:i+5]
         if block[-1] in "12":
             events.append(dict(block=block, session=session, pid=pid, at="12:0"+block[-1],
-                project="Repo "+block[-1], activity="Saved turn "+block[-1]))
-    print(json.dumps(sorted(events,key=lambda e:e["at"],reverse=True)))
+                project="Repo "+block[-1], activity="Saved turn "+block[-1],coverage="Partial transcript · inferred link · stale"))
+    if Path("mode").read_text() == "unavailable":
+        print(json.dumps(dict(events=[], unavailable=10)))
+    else:
+        print(json.dumps(dict(events=sorted(events,key=lambda e:e["at"],reverse=True), unavailable=1)))
 """)
 
 
@@ -120,6 +128,12 @@ def exercise(root):
         frame("L", "Transcript ready")
         timeline = frame("A", "ACTIVITY · 2 turns")
         assert timeline.index("Saved turn 2") < timeline.index("Saved turn 1")
+        assert "inferred partial stale" in timeline and "Transcripts unavailable · 1" in timeline
+        mode.write_text("unavailable")
+        outage = frame("r", "Transcripts unavailable · 10")
+        assert "No recorded activity" not in outage
+        mode.write_text("")
+        frame("r", "Saved turn 2")
         frame("?", "Select turn")
         frame("?", "ACTIVITY")
         fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack("HHHH",10,36,0,0))
@@ -169,6 +183,7 @@ def exercise(root):
         frame("?","DESK")
         frame("W","projects")
         frame("W","BRIDGE / DESK")
+        assert (root/"watchers").read_text().splitlines() == ["watch","watch"]
         frame("N","New shell")
         frame("new-one","new-one")
         frame("\r","y confirm")

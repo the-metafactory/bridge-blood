@@ -10,12 +10,12 @@ pub struct DeskInsights {
 
 pub struct DeskEvent {
     pub project:str, pub activity:str, pub at:str,
-    pub block:str, pub session:str, pub pid:str,
+    pub block:str, pub session:str, pub pid:str, pub coverage:str = "",
 }
 
 pub struct DeskActivity {
     pub open:bool = false, pub events:Vec<DeskEvent> = [],
-    pub index:u64 = 0, pub notice:str = "",
+    pub index:u64 = 0, pub notice:str = "", pub unavailable:u64 = 0,
 }
 
 priv fn insight_call(args:Vec<str>,timeout:u64) -> str needs {std.sys.Process} {
@@ -91,13 +91,15 @@ priv fn collect_activity(w:Workspace) -> DeskActivity needs {std.sys.Process} {
         }
     }
     let body = insight_call(args,3000000000)
-    let rows = std.json.Cursor.new(body)
+    let obj = std.json.Cursor.new(body)
+    let rows = obj.field("events") ?? return DeskActivity {open:true,notice:"Activity unavailable"}
+    feed.unavailable = obj.u64_or("unavailable",0) ?? 0
     loop {
         let .Some(event) = rows.next_elem() ?? { feed.notice = "Activity unavailable"; return feed } else { break }
-        feed.events.push(DeskEvent {at:clean(jtext(event,"at")),project:clean(jtext(event,"project")),
+        feed.events.push(DeskEvent {coverage:clean(jtext(event,"coverage")),at:clean(jtext(event,"at")),project:clean(jtext(event,"project")),
             activity:clean(jtext(event,"activity")),block:jtext(event,"block"),session:jtext(event,"session"),pid:jtext(event,"pid")})
     }
-    if feed.events.is_empty() { feed.notice = "No recorded activity" }
+    if feed.events.is_empty() && feed.unavailable == 0 { feed.notice = "No recorded activity" }
     feed
 }
 
@@ -150,12 +152,18 @@ priv fn desk_activity_screen(w:Workspace,width:u64,height:u64,color:bool) -> str
     for i in first..std.num.min(n,first+count) {
         let event = feed.events[i]
         let mark = if i == feed.index { "›" } else { " " }
-        let label = fit_cell("$mark ${event.at} · ${event.project}",width)
+        let flags = ""
+        if event.coverage.contains("inferred link") { flags.push("inferred ") }
+        if event.coverage.contains("Partial transcript") { flags.push("partial ") }
+        if event.coverage.contains("stale") { flags.push("stale ") }
+        let label = fit_cell("$mark $flags${event.at} · ${event.project}",width)
         out.push(if i == feed.index { decorate(label,215,color) } else { label.clone() })
         out.push(fit_cell("  ${event.activity}",width))
     }
     for _ in out.len()..height-2 { out.push("") }
-    let note = if feed.notice.is_empty() { "Visible local sessions · up to 50" } else { feed.notice.clone() }
+    let note = if !feed.notice.is_empty() { feed.notice.clone() }
+        else if feed.unavailable > 0 { "Transcripts unavailable · ${feed.unavailable}" }
+        else { "Visible local sessions · up to 50" }
     out.push(fit_cell(note,width))
     out.push(decorate(fit_cell("j/k move  Enter session  Esc back  r refresh",width),115,color))
     std.text.join(out,"\n")

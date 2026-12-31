@@ -169,14 +169,20 @@ priv fn interact(mut w: Workspace, pair: Pair, listener: i32) needs {
     let pending = true
     let reload = w.page == .List
     let next_inbox:u64 = 0
-    let watching = !w.demo && w.desk.enabled && w.remote_server.is_empty()
-    let watcher = watch_desk(watching)
+    let watching = false
+    let watcher:Option<std.sys.IoChild> = .None
     defer { stop_watch(move watcher) }
     let marker = ""
     let next_event:u64 = 0
     let next_refresh: u64 = 0
     while true {
         if std.sys.Signals.try_recv(signals)? is .Some(_) { break }
+        let want_watch = !w.demo && w.desk.enabled && w.remote_server.is_empty()
+        if want_watch != watching {
+            stop_watch(move watcher)
+            watcher = if want_watch { watch_desk() } else { .None }
+            watching = want_watch
+        }
         if watching && w.desk.enabled && w.page == .List && !w.desk.activity.open && std.sys.Clock.now() >= next_event {
             let current = event_marker()
             if current != marker {
