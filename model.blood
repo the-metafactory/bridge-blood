@@ -162,3 +162,12 @@ pub struct Workspace {
     pub previous_expanded: bool = false,
     pub dirty: bool = false,
 }
+
+test "names in JSON output stay fixed" {
+    let states:Vec<WorkState> = [.Decision,.Review,.Working,.Waiting,.Limited,.Dormant,.Archived,.Idle]
+    let names = states.map { s => s.name() }
+    assert std.text.join(names," ") == "decision review working waiting limited dormant archived idle"
+    let coverage:Vec<Coverage> = [.Ready,.Partial,.Unavailable,.Offline]
+    let words = coverage.map { c => c.name() }
+    assert std.text.join(words," ") == "ready partial unavailable offline"
+}

@@ -118,9 +118,9 @@ test "status facets and search follow visible tags without rewriting wire states
         let rows = w.all.filter { row => matches(row, Filters { status: tag.clone() }) }
         assert rows.len() == 1
         assert matches(rows[0], Filters { query: std.text.lower(tag) })
-        let original = if tag == "Finished" || tag == "Turn ended" { WorkState.Review } else { WorkState.Limited }
-        assert !matches(rows[0], Filters { status: label(original) })
+        let original = if tag == "Finished" || tag == "Turn ended" { "review" } else { "limited" }
+        assert !matches(rows[0], Filters { status: if original == "review" { "Review" } else { "Limited" } })
         let inspected = std.json.Value.parse(reply(w, ["inspect", rows[0].key.clone()]))?
-        assert inspected.get("item")?.get("state")?.as_str() == .Some(original.name())
+        assert inspected.get("item")?.get("state")?.as_str() == .Some(original)
     }
 }
