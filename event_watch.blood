@@ -1,7 +1,6 @@
 namespace bridge_blood
 
-priv fn watch_desk(enabled:bool) -> Option<std.sys.IoChild> needs {std.sys.Process} {
-    if !enabled { return .None }
+priv fn watch_desk() -> Option<std.sys.IoChild> needs {std.sys.Process} {
     let cmd = monitor_command(["insights","watch"])
     let child = std.sys.spawn_io(cmd,std.sys.SpawnOptions {stdin:.Pipe,stdout:.Null,stderr:.Null,
         own_group:true,reset_sigpipe:true}) ?? return .None

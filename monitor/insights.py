@@ -17,12 +17,14 @@ from storage import save, prepare
 
 REX = ["rex", "--autostart=false", "--timeout", "1s"]
 ENV = {k: v for k, v in os.environ.items() if k != "REX_SERVER"}
-SECRET = re.compile(r"(?i)(?:password|passwd|secret|api[-_ ]?key|access[-_ ]?token|token\s*[:=]|bearer\s|private key|://\S+@|sk-\w|gh[pousr]_|github_pat_|AKIA[A-Z0-9]|[A-Za-z0-9_+/=-]{36,})")
+MARKERS = r"(?i)(?:password|passwd|secret|api[-_ ]?key|access[-_ ]?token|token\s*[:=]|bearer\s|private key|://\S+@|\bsk-[a-z0-9_-]{16,}|gh[pousr]_|github_pat_|AKIA[A-Z0-9])"
+SECRET = re.compile(MARKERS + r"|[A-Za-z0-9_+/=-]{36,}")
+PATH_SECRET = re.compile(MARKERS + r"|[A-Za-z0-9_+=-]{36,}")
 
 
-def clean(text, limit=128):
+def clean(text, limit=128, pattern=SECRET):
     text = " ".join(str(text).split())
-    if SECRET.search(text):
+    if pattern.search(text):
         return "[sensitive content hidden]"
     return "".join(c for c in text if not unicodedata.category(c).startswith("C"))[:limit]
 
@@ -72,112 +74,157 @@ def records(path):
             raise ValueError()
         partial = st.st_size > 3000000
         raw = stream.read(3000000)
+        chunks = [raw]
         if partial:
             stream.seek(-2500000, 2)
-            raw = raw[:500000].rpartition(b"\n")[0]+b"\n"+stream.read().partition(b"\n")[2]
+            chunks = [raw[:500000].rpartition(b"\n")[0], stream.read(2500000).partition(b"\n")[2]]
         rows = []
-        for line in raw.splitlines():
-            try:
-                obj = json.loads(line)
-                if isinstance(obj, dict):
-                    rows.append(obj)
-            except (ValueError, RecursionError):
-                partial = True
+        for i, chunk in enumerate(chunks):
+            if i:
+                rows.append(None)
+            for line in chunk.splitlines():
+                try:
+                    obj = json.loads(line)
+                    if isinstance(obj, dict):
+                        rows.append(obj)
+                except (ValueError, RecursionError):
+                    partial = True
+                    rows.append(None)
         return rows, partial
 
 
-def rollup(rows, agent, partial=False):
-    objective = plan = agents = resources = ""
-    turns = []
-    tools = {}
-    current = None
-    native = any(isinstance(r.get("payload"),dict) and r["payload"].get("type") == "user_message" for r in rows)
+def parse_claude(p):
+    kind = p.get("type")
+    if kind not in ("user", "assistant"):
+        return "", []
+    parts = p["message"].get("content", [])
+    if isinstance(parts, str):
+        parts = [dict(type="text", text=parts)]
+    question, calls = "", []
+    for item in parts:
+        if item.get("type") == "text" and kind == "user" and not p.get("isMeta"):
+            question = item["text"]
+        elif item.get("type") in ("tool_use", "tool_result"):
+            calls.append(item)
+    return question, calls
+
+
+def parse_codex(p, native):
+    kind = p.get("type")
+    if kind == "message" and p.get("role") == "user" and not native:
+        return " ".join(x.get("text", "") for x in p.get("content", []) if x.get("type") == "input_text"), []
+    if kind == "user_message":
+        return p.get("message"), []
+    if kind == "function_call":
+        try:
+            args = json.loads(p["arguments"])
+        except ValueError:
+            args = {}
+        return "", [dict(type="tool_use", name=p["name"], id=p.get("call_id"), input=args)]
+    if kind == "function_call_output":
+        return "", [dict(type="tool_result", tool_use_id=p.get("call_id"), content=p.get("output", ""))]
+    return "", []
+
+
+def apply_call(current, call, tools, result):
+    if call["type"] == "tool_use":
+        name, args = call["name"], call.get("input") or {}
+        tools[call.get("id")] = (name, args)
+        current["activity"] = "Tool · "+clean(name)
+        if name in ("update_plan", "TodoWrite"):
+            items = args.get("plan", args.get("todos", []))
+            active = next((t.get("step", t.get("content", "")) for t in items if t.get("status") == "in_progress"), "")
+            result["plan"] = "%d/%d %s" % (sum(t.get("status") == "completed" for t in items), len(items), clean(active))
+        if name in ("Task", "Agent", "spawn_agent"):
+            task = clean(args.get("description") or args.get("task_name") or "delegated task", 52)
+            result["agents"] = (result["agents"]+" · "+task).strip(" ·")[-160:]
+        return
+    name, args = tools.pop(call.get("tool_use_id"), ("", {}))
+    output = str(call.get("content", ""))
+    failed = call.get("is_error") or re.search(r"(?im)^(?:process exited with code|exit code:?) [1-9]", output)
+    if failed:
+        current["failures"] += 1
+    elif name in ("Edit", "Write", "MultiEdit") and args.get("file_path"):
+        current["paths"].add(args["file_path"])
+    if name in ("Bash", "exec_command") and re.search(r"\b(?:test|pytest|unittest|cargo test|go test)\b", args.get("command", args.get("cmd", ""))):
+        current["tests"].extend(re.findall(r"\b\d+ (?:passed|failed)\b", output)[:4])
+
+
+def format_receipt(last):
+    duration = ""
+    try:
+        duration = "%ds · " % (parse_date(last["end"])-parse_date(last["at"])).total_seconds()
+    except ValueError:
+        pass
+    tests = ", ".join(last["tests"][-4:]) or "tests unknown"
+    return f'{duration}{len(last["paths"])} observed edits · {tests} · {last["failures"]} reported errors'
+
+
+def display_path(path, cwd):
+    if os.path.isabs(path) and os.path.isabs(cwd):
+        try:
+            path = str(Path(path).relative_to(cwd))
+        except ValueError:
+            pass
+    return clean(path, 240, pattern=PATH_SECRET)
+
+
+WRAPPERS = ("<environment_context>", "# AGENTS.md", "<system-reminder>", "<permissions instructions>",
+            "<skills_instructions>", "<subagent_notification>", "<command-name>", "<command-message>",
+            "<local-command-stdout>", "[Request interrupted")
+
+
+def rollup(rows, agent, partial=False, cwd=""):
+    result = dict(objective="", plan="", agents="", resources="",
+                  coverage="Partial transcript" if partial else "Local transcript")
+    turns, tools, current = [], {}, None
+    native = any(isinstance(r.get("payload"),dict) and r["payload"].get("type") == "user_message" for r in rows if r is not None)
     for row in rows:
+        if row is None:
+            # No attribution across a sampling gap or unreadable record. Keep
+            # observed history but resume only at a new, verified user request.
+            current = None
+            tools.clear()
+            result.update(plan="", agents="", resources="")
+            continue
         stamp = row.get("timestamp", "")
         p = row.get("payload") if agent == "codex" else row
         if not isinstance(p, dict):
             continue
         kind = p.get("type")
-        content = p.get("message", {})
-        question = ""
-        calls = []
-        if agent == "claude":
-            if kind not in ("user","assistant"):
-                continue
-            parts = content.get("content", [])
-            if isinstance(parts,str):
-                parts = [dict(type="text",text=parts)]
-            for item in parts:
-                if item.get("type") == "text" and kind == "user" and not p.get("isMeta"):
-                    question = item["text"]
-                elif item.get("type") in ("tool_use","tool_result"):
-                    calls.append(item)
-        elif kind == "message" and p.get("role") == "user" and not native:
-            question = " ".join(x.get("text","") for x in p.get("content",[]) if x.get("type") == "input_text")
-        elif kind == "user_message":
-            question = content
-        elif kind == "function_call":
-            try:
-                args = json.loads(p["arguments"])
-            except ValueError:
-                args = {}
-            calls.append(dict(type="tool_use",name=p["name"],id=p.get("call_id"),input=args))
-        elif kind == "function_call_output":
-            calls.append(dict(type="tool_result",tool_use_id=p.get("call_id"),content=p.get("output","")))
-        elif kind == "token_count" and p.get("info"):
+        question, calls = parse_claude(p) if agent == "claude" else parse_codex(p, native)
+        if kind == "token_count" and p.get("info"):
             info = p["info"]
             if info.get("model_context_window"):
-                resources = "Context %d%%" % (100*info["last_token_usage"]["total_tokens"]/info["model_context_window"])
-        if question and isinstance(question,str) and not question.startswith(("<environment_context>", "# AGENTS.md", "<system-reminder>", "<permissions instructions>", "<skills_instructions>", "<subagent_notification>")):
-            objective = objective or clean(question)
-            current = dict(at=stamp, activity="Requested · "+clean(question), paths=set(), failures=0,
-                           tests=[], end="", done=False)
+                result["resources"] = "Context %d%%" % (100*info["last_token_usage"]["total_tokens"]/info["model_context_window"])
+        if isinstance(question, str) and question.strip() and not question.lstrip().startswith(WRAPPERS):
+            request = clean(question)
+            result["objective"] = result["objective"] or request
+            current = dict(at=stamp, request=request, activity="Requested · "+request, paths=set(),
+                           failures=0, tests=[], end="", done=False)
             turns.append(current)
+            tools.clear()
         if current is None:
             continue
-        if kind == "task_complete" or (kind == "assistant" and content.get("stop_reason") == "end_turn"):
-            current.update(done=True, end=stamp, activity="Turn finished · "+clean(question or current["activity"].split(" · ")[-1]))
-        if kind == "turn_aborted":
-            current["activity"] = "Interrupted"
         if kind == "patch_apply_end" and p.get("success"):
-            current["paths"].update(p.get("changes",{}))
+            current["paths"].update(p.get("changes", {}))
         for call in calls:
-            if call["type"] == "tool_use":
-                name, args = call["name"], call.get("input") or {}
-                tools[call.get("id")] = (name,args)
-                current["activity"] = "Tool · "+clean(name)
-                if name in ("update_plan","TodoWrite"):
-                    items = args.get("plan", args.get("todos",[]))
-                    active = next((t.get("step",t.get("content","")) for t in items if t.get("status") == "in_progress"), "")
-                    plan = "%d/%d %s" % (sum(t.get("status") == "completed" for t in items),len(items),clean(active))
-                if name in ("Task","Agent","spawn_agent"):
-                    agents = (agents+" · "+clean(args.get("description") or args.get("task_name") or "delegated task",52)).strip(" ·")[-160:]
-                continue
-            name, args = tools.pop(call.get("tool_use_id"), ("",{}))
-            output = str(call.get("content",""))
-            failed = call.get("is_error") or re.search(r"(?im)^(?:process exited with code|exit code:?) [1-9]",output)
-            if failed:
-                current["failures"] += 1
-            elif name in ("Edit","Write","MultiEdit") and args.get("file_path"):
-                current["paths"].add(args["file_path"])
-            if name in ("Bash","exec_command") and re.search(r"\b(?:test|pytest|unittest|cargo test|go test)\b",args.get("command",args.get("cmd",""))):
-                current["tests"].extend(re.findall(r"\b\d+ (?:passed|failed)\b",output)[:4])
-    result = dict(objective=objective, plan=plan, agents=agents, resources=resources,
-                  coverage="Partial transcript" if partial else "Local transcript")
+            apply_call(current, call, tools, result)
+        if kind == "task_complete" or (kind == "assistant" and p["message"].get("stop_reason") == "end_turn"):
+            current.update(done=True, end=stamp, activity="Turn finished · "+current["request"])
+            current = None
+        elif kind == "turn_aborted":
+            current["activity"] = "Interrupted"
+            current = None
     if not turns:
-        return dict(coverage="No verified user turn"), []
+        result["coverage"] += " · no verified user turn"
+        return result, []
     t = turns[-1]
     last = next((x for x in reversed(turns) if x["done"]), None)
     result["activity"] = t["activity"]
-    result["changes"] = "\n".join(clean(f,240) for f in sorted(t["paths"])[:60])
+    result["changes"] = "\n".join(display_path(f, cwd) for f in sorted(t["paths"])[:60])
     if last:
-        duration = ""
-        try:
-            duration = "%ds · " % (parse_date(last["end"])-parse_date(last["at"])).total_seconds()
-        except ValueError:
-            pass
-        tests = ", ".join(last["tests"][-4:]) or "tests unknown"
-        result["receipt"] = f'{duration}{len(last["paths"])} observed edits · {tests} · {last["failures"]} reported errors'
+        result["receipt"] = format_receipt(last)
     if not t["done"]:
         result["coverage"] += " · completion unconfirmed"
     return result, turns[-40:]
@@ -191,15 +238,15 @@ def parse_date(stamp):
 def inspect(group):
     agent, pid, cwd, block, session = group
     try:
-        path = resume_path(*group)
-        if path:
-            path, inferred, thread = path
+        found = resume_path(*group)
+        if found:
+            path, inferred, thread = found
             rows, partial = records(path)
             if inferred:
                 meta = rows[0]["payload"] if rows else {}
                 if meta.get("id") != thread or meta.get("cwd") != cwd or not os.path.isabs(cwd):
                     raise ValueError()
-            result, turns = rollup(rows, agent, partial)
+            result, turns = rollup(rows, agent, partial, cwd)
             if inferred:
                 result["coverage"] += " · inferred link"
             if time.time()-path.stat().st_mtime > 3600:
@@ -210,7 +257,8 @@ def inspect(group):
                     continue
                 at = parse_date(t["end"] or t["at"])
                 events.append(dict(block=block,pid=pid,session=session,at=at.strftime("%m-%d %H:%M"),
-                                   project=clean(Path(cwd).name),activity=t["activity"],epoch=at.timestamp()))
+                                   project=clean(Path(cwd).name),activity=t["activity"],epoch=at.timestamp(),
+                                   coverage=result["coverage"]))
             return result, events
     except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError, subprocess.SubprocessError):
         pass
@@ -261,6 +309,8 @@ def main(args):
     elif args[0] == "timeline" and len(args)%5 == 1:
         groups = [args[i:i+5] for i in range(1,min(len(args),251),5)]
         with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
-            events = [e for _, rows in pool.map(inspect,groups) for e in rows]
+            snapshots = list(pool.map(inspect, groups))
+        unavailable = sum(result["coverage"] == "Transcript unavailable" for result, _ in snapshots)
+        events = [event for _, rows in snapshots for event in rows]
         events.sort(key=lambda e:e["epoch"], reverse=True)
-        print(json.dumps(events[:150]))
+        print(json.dumps(dict(events=events[:150], unavailable=unavailable)))

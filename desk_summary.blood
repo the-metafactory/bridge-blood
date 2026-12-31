@@ -14,14 +14,32 @@ priv fn desk_enter(w:Workspace) -> DeskEnter {
     .Answer
 }
 
+priv fn desk_word_byte(c:u8) -> bool {
+    (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95
+}
+
+// Only flag a standalone key prefix followed by at least 16 token characters.
+priv fn desk_has_key(lower:str) -> bool {
+    if !lower.contains("sk-") || lower.len() < 19 { return false }
+    for i in 0..lower.len()-18 {
+        if i > 0 && desk_word_byte(lower.byte(i-1)) { continue }
+        if lower.byte(i) != 115 || lower.byte(i+1) != 107 || lower.byte(i+2) != 45 { continue }
+        let j = i+3
+        while j < i+19 && (desk_word_byte(lower.byte(j)) || lower.byte(j) == 45) { j += 1 }
+        if j == i+19 { return true }
+    }
+    false
+}
+
 // Rex titles and metadata are separate from the transcript provider's redaction.
 priv fn desk_text(raw:str) -> str {
     let line = clean(raw)
     let lower = std.text.lower(line)
     for marker in ["password","passwd","secret","api_key","api-key","api key","apikey","token=",
-        "token:","access token","access_token","private key","bearer ","sk-","ghp_","github_pat_","akia"] {
+        "token:","access token","access_token","private key","bearer ","ghp_","github_pat_","akia"] {
         if lower.contains(marker) { return "[sensitive content hidden]" }
     }
+    if desk_has_key(lower) { return "[sensitive content hidden]" }
     if lower.contains("://") && lower.contains("@") { return "[sensitive content hidden]" }
     line
 }
@@ -205,4 +223,13 @@ test "desk counts only live work and never presents cached questions as actionab
     assert desk_enter(w) == .Details
     let body = screen(w,90,16,false)
     assert body.contains("Cached reading") && !body.contains("YOUR DECISION")
+}
+
+test "desk distinguishes ordinary hyphenated words from access keys" {
+    for text in ["task-runner","desk-ui","disk-usage","Should we run the task-runner-with-long-name?"] {
+        assert desk_text(text) == text
+    }
+    for text in ["sk-0123456789abcdef","key (SK-0123456789abcdef)?"] {
+        assert desk_text(text) == "[sensitive content hidden]"
+    }
 }
