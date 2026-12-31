@@ -1,0 +1,28 @@
+{
+  "text-enum": {
+    "ActionEntry.action": "Fixed set from before this rule. Convert to an enum.",
+    "Activity.agent": "Open set. Agents report their own names.",
+    "Filters.agent": "Search text from the user.",
+    "Filters.source": "Search text from the user.",
+    "Filters.status": "Search text from the user.",
+    "FollowItem.kind": "JSON output. follow_item converts it from FollowKind.",
+    "FollowItem.status": "JSON output. follow_item converts it from Progress.",
+    "HandoffStep.state": "Fixed set from before this rule. Convert to an enum.",
+    "LaunchPlan.agent": "Open set. Agents report their own names.",
+    "MapResolution.kind": "Fixed set from before this rule. Convert to an enum.",
+    "Obs.agent": "Open set. Agents report their own names.",
+    "Obs.foreground_name": "Open set. It is the name of any foreground process.",
+    "Obs.monitor_status": "Open set. Rex and Ranger define the words.",
+    "Obs.source": "Fixed set from before this rule. Convert to an enum.",
+    "Pair.agent": "Open set. Agents report their own names.",
+    "ProjectSuggestion.kind": "Fixed set from before this rule. Convert to an enum.",
+    "RangerTarget.list": "Field name in the Ranger dashboard JSON.",
+    "RangerTarget.status": "Open set. Ranger defines the words.",
+    "Reading.execution_role": "Fixed set from before this rule. Convert to an enum.",
+    "Reading.source": "Fixed set from before this rule. Convert to an enum.",
+    "SleepItem.role": "Fixed set from before this rule. Convert to an enum.",
+    "TimingAssessment.finish": "Fixed set from before this rule. Convert to an enum.",
+    "Trial.state": "Fixed set from before this rule. Convert to an enum.",
+    "WorkerCheck.status": "Open set. Ranger defines the words."
+  }
+}
