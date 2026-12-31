@@ -18,15 +18,25 @@ priv fn desk_word_byte(c:u8) -> bool {
     (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95
 }
 
-// Only flag a standalone key prefix followed by at least 16 token characters.
+priv fn desk_prefix_at(text:str,index:u64,prefix:str) -> bool {
+    if index + prefix.len() > text.len() { return false }
+    for j in 0..prefix.len() {
+        if text.byte(index+j) != prefix.byte(j) { return false }
+    }
+    true
+}
+
 priv fn desk_has_key(lower:str) -> bool {
-    if !lower.contains("sk-") || lower.len() < 19 { return false }
-    for i in 0..lower.len()-18 {
+    let prefix = "sk-"
+    let minimum:u64 = 16
+    let size = prefix.len()+minimum
+    if !lower.contains(prefix) || lower.len() < size { return false }
+    for i in 0..lower.len()-size+1 {
         if i > 0 && desk_word_byte(lower.byte(i-1)) { continue }
-        if lower.byte(i) != 115 || lower.byte(i+1) != 107 || lower.byte(i+2) != 45 { continue }
-        let j = i+3
-        while j < i+19 && (desk_word_byte(lower.byte(j)) || lower.byte(j) == 45) { j += 1 }
-        if j == i+19 { return true }
+        if !desk_prefix_at(lower,i,prefix) { continue }
+        let j = i+prefix.len()
+        while j < i+size && (desk_word_byte(lower.byte(j)) || lower.byte(j) == 45) { j += 1 }
+        if j == i+size { return true }
     }
     false
 }
