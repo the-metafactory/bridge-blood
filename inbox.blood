@@ -81,11 +81,11 @@ priv fn daily_plan(body:str,now:i64) -> str {
 priv fn inbox_key(mut w:Workspace,input:str) -> str
     needs {std.sys.Env,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Process} {
     if is_quit(input) { return "quit" }
-    if is_back(input) { w.page = "list"; return "draw" }
+    if is_back(input) { w.page = .List; return "draw" }
     if input == "B" { alert_note(mut w,daily_plan(inbox_view(),now_ms()/1000)); return "draw" }
     if input == "t" { w.actions_only = !w.actions_only }
     if input == "i" || input == "r" || input == "t" {
-        w.page = "inbox"
+        w.page = .Inbox
         read_inbox(mut w)
     } else if w.list_presented && (input == "\r" || input == "\n") {
         open_alert(mut w)
@@ -128,7 +128,7 @@ test "alerts stay visible on the list and stale inboxes do not claim fresh evide
     let w = Workspace { inbox_banner:"i inbox · 2 urgent" }
     assert screen(w,80,20,false).contains("2 urgent")
     assert inbox_label(r#"{"updated":1,"banner":"old"}"#,152).contains("stale")
-    w.page = "inbox"
+    w.page = .Inbox
     w.inbox_rows = ["Unanswered question"]
     assert screen(w,80,20,false).contains("Unanswered question")
 }

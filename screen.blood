@@ -72,11 +72,11 @@ priv fn needs_operator(o: Obs) -> str {
     if o.pending_questions { return "Yes. Review the questions in Rex." }
     if turn_finished(o) { return "Check for questions in the pane." }
     match o.state {
-        "decision" if o.detail.starts_with("Program reported an error") => "Check the error. No specific request reported.",
-        "decision" => "Yes. A decision or input was requested.",
-        "review" => "Review is pending. Assignee unconfirmed.",
-        "working" | "waiting" | "archived" => "No request reported.",
-        _ => "Unknown from the available evidence.",
+        .Decision if o.detail.starts_with("Program reported an error") => "Check the error. No specific request reported.",
+        .Decision => "Yes. A decision or input was requested.",
+        .Review => "Review is pending. Assignee unconfirmed.",
+        .Working | .Waiting | .Archived => "No request reported.",
+        .Limited | .Dormant | .Idle => "Unknown from the available evidence.",
     }
 }
 
@@ -111,7 +111,7 @@ priv fn detail_lines(w: Workspace, row: Work, width: u64) -> Vec<str> {
     let o = row.item
     let title = if o.title.is_empty() { "Untitled work" } else { o.title.clone() }
     detail_wrap(mut lines, title, width)
-    let tag = if o.state == "decision" && !o.cached && !o.pending_questions { "Decision" } else { display_tag(o) }
+    let tag = if o.state == .Decision && !o.cached && !o.pending_questions { "Decision" } else { display_tag(o) }
     let location: Vec<str> = [tag.clone()]
     for name in [o.project.clone(), o.agent.clone(), o.host.clone()] {
         if !name.is_empty() { location.push(name.clone()) }
@@ -123,7 +123,7 @@ priv fn detail_lines(w: Workspace, row: Work, width: u64) -> Vec<str> {
     lines.push("What’s happening")
     let activity = if o.cached { "Offline · no live target. Last report only." }
         else if turn_finished(o) { "The task outcome is unconfirmed." }
-        else if o.state == "dormant" { "No recent activity confirmed." }
+        else if o.state == .Dormant { "No recent activity confirmed." }
         else if o.detail.is_empty() || o.detail == title || o.detail == tag { "No further progress details reported." }
         else { o.detail.clone() }
     detail_wrap(mut lines, activity, width)
@@ -181,11 +181,11 @@ priv fn evidence_lines(row: Work, width: u64) -> Vec<str> {
 }
 
 priv fn inspect_screen(w: Workspace, width: u64, height: u64, color: bool) -> str {
-    let evidence = w.page == "evidence"
+    let evidence = w.page == .Evidence
     let mode = if w.demo { "DEMO" } else { "LIVE" }
     let page = if evidence { "EVIDENCE" } else { "DETAIL" }
     let heading = "$page · $mode"
-    if !w.return_page.is_empty() { heading.push(" · ${origin_help(w)}") }
+    if w.return_page.is_some() { heading.push(" · ${origin_help(w)}") }
     let lines: Vec<str> = []
     if w.selected < w.rows.len() {
         let row = w.rows[w.selected]
@@ -285,17 +285,17 @@ priv fn filter_line(w: Workspace) -> str {
 
 priv fn info(w: Workspace, width: u64) -> Vec<str> {
     let lines: Vec<str> = []
-    if w.page == "sleep" {
+    if w.page == .Sleep {
         for line in sleep_lines(w) { add_wrapped(mut lines, line, width) }
-    } else if w.page == "sources" {
+    } else if w.page == .Sources {
         lines.push("SOURCE COVERAGE")
         for d in w.data {
-            add_wrapped(mut lines, "${d.host} / ${d.source} · ${d.coverage} · ${d.items.len()}", width)
+            add_wrapped(mut lines, "${d.host} / ${d.source} · ${d.coverage.name()} · ${d.items.len()}", width)
             add_wrapped(mut lines, d.message, width)
         }
         lines.push("Enter may show a terminal excerpt.")
         lines.push("No worker commands are sent.")
-    } else if w.page == "filters" {
+    } else if w.page == .Filters {
         lines.push("FILTERS · ${w.rows.len()} matches")
         let names = ["Source", "Project", "Agent", "Host", "Status"]
         let fs = fields()
@@ -314,7 +314,7 @@ priv fn decorate(s: str, shade: u64, color: bool) -> str {
 }
 
 priv fn turn_finished(o: Obs) -> bool {
-    o.source == "rex" && o.state == "review" && o.detail.starts_with("Turn finished")
+    o.source == "rex" && o.state == .Review && o.detail.starts_with("Turn finished")
 }
 
 priv fn display_tag(o: Obs) -> str {
@@ -322,7 +322,7 @@ priv fn display_tag(o: Obs) -> str {
     if is_notice(o) { return "Notice" }
     if o.pending_questions { return "Needs input" }
     if turn_finished(o) { return "Turn ended" }
-    if o.source == "ranger" && o.state == "limited" && o.detail == "awaiting-merge · ownership unknown" {
+    if o.source == "ranger" && o.state == .Limited && o.detail == "awaiting-merge · ownership unknown" {
         return "Merge wait"
     }
     label(o.state)
@@ -359,7 +359,7 @@ priv fn ui_row(row: Work, selected: bool, pinned: bool, width: u64, color: bool,
     let name = if width >= 60 { "${o.project} / ${o.title}" } else { o.title.clone() }
     let n = width - 22 - host_cells
     let line = "$mark$pin${fit_cell(tag, 11)} ${fit_cell(source, 7)} $host${fit_cell(name, n)}"
-    let tone: u64 = if o.state == "decision" { 215 } else if o.state == "working" { 115 } else if o.state == "review" { 147 } else { 180 }
+    let tone: u64 = if o.state == .Decision { 215 } else if o.state == .Working { 115 } else if o.state == .Review { 147 } else { 180 }
     if color && selected { return "\x1b[48;5;23m${line}\x1b[0m" }
     decorate(line, tone, color)
 }
@@ -426,14 +426,14 @@ priv fn terminal_fits(columns:u64,height:u64) -> bool {
 priv fn screen(w: Workspace, columns: u64, height: u64, color: bool) -> str {
     if !terminal_fits(columns,height) { return fit_cell("Bridge · enlarge terminal", if columns > 0 { columns - 1 } else { 0 }) }
     let width = columns - 1
-    if w.page == "job" { return job_screen(w.job,width,height) }
-    if w.page == "cockpit" { return cockpit_screen(w,width,height,color) }
-    if w.page == "inbox" { return inbox_screen(w,width,height,color) }
+    if w.page == .Job { return job_screen(w.job,width,height) }
+    if w.page == .Cockpit { return cockpit_screen(w,width,height,color) }
+    if w.page == .Inbox { return inbox_screen(w,width,height,color) }
     if history_page(w.page) { return history_screen(w,width,height,color) }
-    if w.page == "control" { return control_screen(w.control,width,height,color) }
-    if w.page == "compose" { return compose_screen(w,width,height,color) }
-    if w.page == "clients" { return client_screen(w, width, height, color) }
-    if w.page == "detail" || w.page == "evidence" { return inspect_screen(w, width, height, color) }
+    if w.page == .Control { return control_screen(w.control,width,height,color) }
+    if w.page == .Compose { return compose_screen(w,width,height,color) }
+    if w.page == .Clients { return client_screen(w, width, height, color) }
+    if w.page == .Detail || w.page == .Evidence { return inspect_screen(w, width, height, color) }
     let out: Vec<str> = []
     let decisions: u64 = 0
     let working: u64 = 0
@@ -445,12 +445,12 @@ priv fn screen(w: Workspace, columns: u64, height: u64, color: bool) -> str {
     let notices: u64 = 0
     let first = ""
     for row in w.rows {
-        if row.item.state == "decision" && !handled(w,row) {
+        if row.item.state == .Decision && !handled(w,row) {
             decisions += 1
             if decisions == 1 { first = "First decision · ${row.item.title}" }
-        } else if row.item.state == "working" && !row.item.cached { working += 1 }
+        } else if row.item.state == .Working && !row.item.cached { working += 1 }
         else if turn_finished(row.item) { finished += 1 }
-        else if row.item.state == "review" { reviews += 1 }
+        else if row.item.state == .Review { reviews += 1 }
         else if !row.item.notice_status.is_empty() && !row.item.cached {
             notices += 1
             if first.is_empty() { first = "Ranger notice · ownership unknown · ${row.item.title}" }
@@ -466,7 +466,7 @@ priv fn screen(w: Workspace, columns: u64, height: u64, color: bool) -> str {
     if finished == 1 { extra.push(" · 1 turn ended") } else if finished > 1 { extra.push(" · $finished turns ended") }
     if !w.review_alert.is_empty() { extra = "${w.review_alert} · $extra" }
     let together = "$headline · $extra"
-    if w.page == "sleep" {
+    if w.page == .Sleep {
         out.push(decorate(fit_cell("$mode / LAPTOP SLEEP · unfiltered", width), 115, color))
     } else if std.text.char_count(together) <= width {
         out.push(decorate(fit_cell(together, width), 115, color))
@@ -481,25 +481,25 @@ priv fn screen(w: Workspace, columns: u64, height: u64, color: bool) -> str {
             if d.source != "rex" { continue }
             if d.execution_role == "mini" { mini = d.host.clone() }
             let host = if d.execution_role == "mini" { "Mini" } else { d.host.clone() }
-            let status = if width < 40 && d.coverage == "unavailable" { "no data" } else { d.coverage.clone() }
+            let status = if width < 40 && d.coverage == .Unavailable { "no data" } else { d.coverage.name() }
             coverage.push("$host $status")
         }
         let rex = std.text.join(coverage, " ")
         coverage = ["Rex $rex"]
     }
     for d in w.data {
-        if !multiple || d.source != "rex" { coverage.push("${d.source} ${d.coverage}") }
+        if !multiple || d.source != "rex" { coverage.push("${d.source} ${d.coverage.name()}") }
     }
     out.push(fit_cell(std.text.join(coverage, " · "), width))
     let active = filter_line(w)
-    if !w.pin.is_empty() && w.page != "sleep" {
+    if !w.pin.is_empty() && w.page != .Sleep {
         let pin = "Pin unavailable · p release"
         for x in w.all {
             if x.key == w.pin { pin = "Pinned · p release · ${x.item.title}"; break }
         }
         out.push(fit_cell(pin, width))
     }
-    let listing = w.page == "list" || w.page == "search"
+    let listing = w.page == .List || w.page == .Search
     let lost = listing && !w.lost_key.is_empty() && w.selected >= w.rows.len()
     if lost { out.push(decorate(fit_cell("Lost highlight · ${w.lost_title}", width), 215, color)) }
     if listing && w.old_finished > 0 {
@@ -511,7 +511,7 @@ priv fn screen(w: Workspace, columns: u64, height: u64, color: bool) -> str {
         out.push(fit_cell("Soma sessions ${w.context.total} · m $action", width))
         if height >= 13 { out.push(fit_cell("${w.context.ended} ended · ${w.context.unknown} unknown", width)) }
     }
-    if w.page == "search" { out.push(fit_cell("Search /${w.filters.query}", width)) }
+    if w.page == .Search { out.push(fit_cell("Search /${w.filters.query}", width)) }
     else if !active.is_empty() && listing { out.push(fit_cell("Filters · $active", width)) }
     let h = height - out.len() - 2
     if !listing {
@@ -558,23 +558,23 @@ priv fn screen(w: Workspace, columns: u64, height: u64, color: bool) -> str {
             }
         }
     }
-    let status = if w.page == "sleep" {
+    let status = if w.page == .Sleep {
         if w.demo { if w.online { "Simulated · Laptop online" } else { "Simulated · Laptop offline" } }
         else { "Read only · s for source coverage" }
-    } else if lost && w.page == "list" {
+    } else if lost && w.page == .List {
         if w.rows.is_empty() { "No rows · x clear or r refresh" } else { "↑↓ or j/k to choose · ${w.rows.len()} rows" }
     } else { w.notice.clone() }
-    if w.page == "list" && !w.inbox_banner.is_empty() {
+    if w.page == .List && !w.inbox_banner.is_empty() {
         let line = if status.is_empty() { w.inbox_banner.clone() } else { "${w.inbox_banner} · $status" }
         out.push(decorate(fit_cell(line,width),215,color))
     } else { out.push(fit_cell(status, width)) }
     let footer = match w.page {
-        "filters" => "↑↓ field  Space change  Enter save  b back",
-        "search" => "Enter save   Ctrl-U clear   Esc cancel",
-        "list" if !w.composer.key.is_empty() => "a resume reply  Enter view  q quit",
-        "list" => list_help(w.demo,width),
-        "sleep" if w.demo => "b back ↑↓ scroll d laptop q quit",
-        "sleep" => "b back ↑↓ scroll r refresh q quit",
+        .Filters => "↑↓ field  Space change  Enter save  b back",
+        .Search => "Enter save   Ctrl-U clear   Esc cancel",
+        .List if !w.composer.key.is_empty() => "a resume reply  Enter view  q quit",
+        .List => list_help(w.demo,width),
+        .Sleep if w.demo => "b back ↑↓ scroll d laptop q quit",
+        .Sleep => "b back ↑↓ scroll r refresh q quit",
         _ => "b back (Esc)   ↑↓ scroll   q quit",
     }
     out.push(decorate(fit_cell(footer, width), 115, color))
@@ -588,13 +588,13 @@ test "screen keeps small displays safe" {
 }
 
 test "display labels keep session evidence distinct from requests" {
-    let turn = Obs { source: "rex", state: "review", detail: "Turn finished · 2/2 current reports" }
+    let turn = Obs { source: "rex", state: .Review, detail: "Turn finished · 2/2 current reports" }
     assert display_tag(turn) == "Turn ended"
     let row = Work { item: move turn }
     let w = Workspace { rows: [move row] }
     let out = screen(w, 120, 20, false)
     assert out.contains("0 reviews") && out.contains("1 turn ended")
-    let merge = Obs { source: "ranger", state: "limited", detail: "awaiting-merge · ownership unknown" }
+    let merge = Obs { source: "ranger", state: .Limited, detail: "awaiting-merge · ownership unknown" }
     assert display_tag(merge) == "Merge wait"
     merge.notice_status = "awaiting-merge"
     assert display_tag(merge) == "Notice"
@@ -683,11 +683,11 @@ test "sleep view keeps both hosts visible, tracks disconnects and returns to the
         key(mut w, "d")
         assert screen(w, cols, 20, false).contains("Could stop · 1")
         key(mut w, "b")
-        assert w.page == "list" && highlighted(w) == selected
+        assert w.page == .List && highlighted(w) == selected
     }
     key(mut w, "/")
     key(mut w, "c")
-    assert w.page == "search" && w.filters.query == "c"
+    assert w.page == .Search && w.filters.query == "c"
     key(mut w, "zzzz")
     key(mut w, "\r")
     assert w.rows.is_empty()
@@ -699,8 +699,8 @@ test "sleep view keeps both hosts visible, tracks disconnects and returns to the
 
 test "a narrow live header keeps each Rex coverage gap attributed" {
     let w = Workspace { data: [
-        Reading { source: "rex", host: "local-host", execution_role: "mini", coverage: "unavailable" },
-        Reading { source: "rex", host: "Laptop", execution_role: "laptop", coverage: "unavailable" },
+        Reading { source: "rex", host: "local-host", execution_role: "mini", coverage: .Unavailable },
+        Reading { source: "rex", host: "Laptop", execution_role: "laptop", coverage: .Unavailable },
     ] }
     assert screen(w, 36, 10, false).contains("Rex Mini no data Laptop no data")
     assert screen(w, 47, 20, false).contains("Rex Mini unavailable Laptop unavailable")
@@ -708,7 +708,7 @@ test "a narrow live header keeps each Rex coverage gap attributed" {
 
 test "detail keeps identifiers behind evidence and wraps long words at terminal widths" {
     let w = workspace(true)
-    w.page = "detail"
+    w.page = .Detail
     let id = "block:11111111-1111-4111-8111-111111111111"
     w.rows[0].item.pane.block = id.clone()
     w.rows[0].observations[0].pane.block = id.clone()
@@ -720,11 +720,11 @@ test "detail keeps identifiers behind evidence and wraps long words at terminal 
         assert view.contains("Recent conversation") && view.contains("o open Rex")
         assert view.contains("p pin") && view.contains("e evidence") && view.contains("b back")
         assert !view.contains("111111") && !view.contains("Rex location")
-        w.page = "evidence"
+        w.page = .Evidence
         let evidence = screen(w, cols, 24, false)
         assert evidence.contains("Rex location") && evidence.contains("111111")
         assert !evidence.contains("Recent conversation")
-        w.page = "detail"
+        w.page = .Detail
         assert screen(w, cols, 10, false).lines().len() == 10
     }
     let lines: Vec<str> = []
@@ -736,13 +736,13 @@ test "detail keeps identifiers behind evidence and wraps long words at terminal 
 }
 
 test "detail does not infer operator decisions from notices, offline work or ended turns" {
-    let row = Obs { state: "limited", source: "ranger", notice_status: "waiting" }
+    let row = Obs { state: .Limited, source: "ranger", notice_status: "waiting" }
     assert needs_operator(row).starts_with("Unconfirmed")
-    let cached = Obs { cached: true, state: "decision" }
+    let cached = Obs { cached: true, state: .Decision }
     assert needs_operator(cached).starts_with("Unknown")
-    let finished = Obs { source: "rex", state: "review", detail: "Turn finished" }
+    let finished = Obs { source: "rex", state: .Review, detail: "Turn finished" }
     assert needs_operator(finished).starts_with("Check for questions")
-    let error = Obs { state: "decision", detail: "Program reported an error" }
+    let error = Obs { state: .Decision, detail: "Program reported an error" }
     assert needs_operator(error).contains("No specific request")
 }
 
@@ -758,7 +758,7 @@ test "client picker preserves work highlight, pin and detail on cancel" {
             key: selected.clone(), origin: Pane {}, target: Pane {} })
     }
     w.nav_index = 10
-    w.page = "clients"
+    w.page = .Clients
     for cols in [36u64, 60u64, 120u64] {
         let out = screen(w, cols, 10, false)
         assert out.lines().len() == 10 && out.contains("CHOOSE REX CLIENT")
@@ -770,7 +770,7 @@ test "client picker preserves work highlight, pin and detail on cancel" {
     assert w.nav_index == 10
     key(mut w, "p")
     key(mut w, "b")
-    assert w.page == "detail" && w.nav_choices.is_empty()
+    assert w.page == .Detail && w.nav_choices.is_empty()
     assert highlighted(w) == selected && w.pin == pin
 }
 
@@ -791,20 +791,20 @@ test "long navigation failure remains readable on compact displays" {
 
 test "ended Rex turns remain uncertain until host evidence shows questions" {
     let w = workspace(false)
-    let ended = Obs { source: "rex", state: "review", title: "Preferences", detail: "Turn finished" }
-    let ask = Obs { state: "decision", pending_questions: true, detail: "Questions detected in finished turn", ..ended.clone() }
+    let ended = Obs { source: "rex", state: .Review, title: "Preferences", detail: "Turn finished" }
+    let ask = Obs { state: .Decision, pending_questions: true, detail: "Questions detected in finished turn", ..ended.clone() }
     for cols in [36u64, 47u64, 120u64] {
         w.rows = [Work { item: ended.clone() }]
-        w.page = "list"
+        w.page = .List
         let list = screen(w, cols, 24, false)
         assert list.contains("Turn ended") && !list.contains("Turn finished")
-        w.page = "detail"
+        w.page = .Detail
         let detail = screen(w, cols, 24, false)
         assert detail.contains("Check for questions") && !detail.contains("No request")
         w.rows = [Work { item: ask.clone() }]
         let selected = screen(w, cols, 24, false)
         assert selected.contains("Needs input") && selected.contains("Review the questions")
-        w.page = "list"
+        w.page = .List
         let promoted = screen(w, cols, 24, false)
         assert promoted.contains("1 decision") && promoted.contains("Needs input")
         assert !promoted.contains("Turn ended")
@@ -813,17 +813,17 @@ test "ended Rex turns remain uncertain until host evidence shows questions" {
 }
 
 test "source column stays aligned across linked work, search, pins and narrow widths" {
-    let rex = Obs {source:"rex", title:"Deploy preview", host:"Mini", state:"working"}
-    let ranger = Obs {source:"ranger", title:"Check builds", host:"Mini", state:"waiting"}
-    let soma = Obs {source:"soma", title:"Review cache", host:"Laptop", state:"review"}
+    let rex = Obs {source:"rex", title:"Deploy preview", host:"Mini", state:.Working}
+    let ranger = Obs {source:"ranger", title:"Check builds", host:"Mini", state:.Waiting}
+    let soma = Obs {source:"soma", title:"Review cache", host:"Laptop", state:.Review}
     let mixed = Work {key:"linked",item:ranger.clone(),observations:[rex.clone(),ranger.clone(),soma.clone(),rex.clone()]}
     let w = workspace(true)
     w.rows = [move mixed, Work {key:"r",item:rex.clone(),observations:[rex.clone(),rex.clone()]},
         Work {key:"s",item:soma.clone(),observations:[soma.clone()]}]
     w.pin = "linked"
     for cols in [36u64,47u64,80u64,100u64,125u64] {
-        for page in ["list","search"] {
-            w.page = page.clone()
+        for page in [Page.List,Page.Search] {
+            w.page = page
             let out = screen(w,cols,24,false)
             assert out.contains("›*Waiting     Ranger+ ")
             assert out.contains("  Working     Rex     ") && !out.contains("Rex+")

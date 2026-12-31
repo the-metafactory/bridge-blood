@@ -1,5 +1,8 @@
 namespace bridge_blood
 
+@derive(Copy, Eq)
+pub enum Stage { Choose, Edit, Empty, Discard, Await, Review, Direct, Confirm }
+
 pub struct Composer {
     pub key: str = "",
     pub target: Obs = Obs {},
@@ -7,7 +10,7 @@ pub struct Composer {
     pub answers: Vec<str> = [],
     pub index: u64 = 0,
     pub context: Vec<str> = [],
-    pub stage: str = "choose",
+    pub stage: Stage = .Choose,
     pub draft_requested: bool = false,
     pub draft_accepted: bool = false,
     pub request_id: str = "",
@@ -20,22 +23,22 @@ pub struct Composer {
     pub from_list: bool = false,
 }
 
-priv fn compose_stage(mut w: Workspace, stage: str) {
-    w.composer.stage = stage.clone()
+priv fn compose_stage(mut w: Workspace, stage: Stage) {
+    w.composer.stage = stage
     w.composer.presented = false
     w.notice = ""
     w.offset = 0
 }
 
 priv fn start_composer(mut w: Workspace) {
-    let from_list = w.page == "list"
+    let from_list = w.page == .List
     if w.composer.key.is_empty() {
         let error = open_questions(mut w)
         if !error.is_empty() { w.notice = move error; w.offset = 0; return }
     }
     w.composer.from_list = from_list
-    w.page = "compose"
-    compose_stage(mut w, "choose")
+    w.page = .Compose
+    compose_stage(mut w, .Choose)
     if highlighted(w) != w.composer.key { w.notice = "Saved reply for another target · editing only" }
 }
 
@@ -44,7 +47,7 @@ priv fn exit_composer(mut w: Workspace, discard: bool) {
     cancel_draft(mut w)
     w.composer.approved = false
     if discard { w.composer = Composer {} }
-    w.page = if list { "list" } else { "detail" }
+    w.page = if list { .List } else { .Detail }
     w.notice = if discard { "Reply discarded" } else { "Reply kept in memory · a resume" }
     w.offset = 0
 }
@@ -52,7 +55,7 @@ priv fn exit_composer(mut w: Workspace, discard: bool) {
 priv fn begin_answers(mut w: Workspace) {
     w.composer.index = 0
     w.composer.approved = false
-    compose_stage(mut w,"edit")
+    compose_stage(mut w,.Edit)
 }
 
 priv fn answer_label(question: str, index: u64) -> str {
@@ -69,25 +72,25 @@ priv fn answer_label(question: str, index: u64) -> str {
 priv fn next_answer(mut w: Workspace) {
     if w.composer.index+1 < w.composer.answers.len() {
         w.composer.index += 1
-        compose_stage(mut w,"edit")
+        compose_stage(mut w,.Edit)
     } else if !w.composer.deferred.contains(false) {
-        compose_stage(mut w,"choose")
+        compose_stage(mut w,.Choose)
         w.notice = "All questions open · edit at least one answer"
-    } else { compose_stage(mut w,"review") }
+    } else { compose_stage(mut w,.Review) }
 }
 
 // Return true at page boundaries to ignore buffered keys intended for the previous page.
 priv fn compose_key(mut w: Workspace, k: str) -> bool needs {std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Fs, std.os.Libc} {
     let enter = k == "\r" || k == "\n"
-    let stage = w.composer.stage.clone()
-    if stage == "edit" {
+    let stage = w.composer.stage
+    if stage == .Edit {
         let i = w.composer.index
         if k == "\x1b" {
-            compose_stage(mut w,"choose")
+            compose_stage(mut w,.Choose)
             return true
         }
         if enter {
-            if clean(w.composer.answers[i]).is_empty() { compose_stage(mut w,"empty"); return true }
+            if clean(w.composer.answers[i]).is_empty() { compose_stage(mut w,.Empty); return true }
             w.composer.answers[i] = clean(w.composer.answers[i])
             w.composer.deferred[i] = w.composer.answers[i] == "Leaving this open for now."
             next_answer(mut w)
@@ -105,31 +108,31 @@ priv fn compose_key(mut w: Workspace, k: str) -> bool needs {std.sys.Clock, std.
         return false
     }
     if k == "b" || k == "\x1b" {
-        if stage == "choose" {
+        if stage == .Choose {
             let empty = w.composer.answers.filter { a => !a.trim().is_empty() }.is_empty()
             exit_composer(mut w,empty)
         }
-        else if stage == "confirm" || stage == "direct" { w.composer.delivery = DirectApproval {}; compose_stage(mut w,"review") }
+        else if stage == .Confirm || stage == .Direct { w.composer.delivery = DirectApproval {}; compose_stage(mut w,.Review) }
         else {
             cancel_draft(mut w)
             w.composer.approved = false
-            compose_stage(mut w,"choose")
+            compose_stage(mut w,.Choose)
         }
         return true
     }
     if k == "j" || k == "\x1b[B" { w.offset += 1; return false }
     if k == "k" || k == "\x1b[A" { if w.offset > 0 { w.offset -= 1 }; return false }
     if !w.composer.presented { return true }
-    if stage == "empty" {
+    if stage == .Empty {
         if k == "d" {
             let i = w.composer.index
             w.composer.answers[i] = "Leaving this open for now."
             w.composer.deferred[i] = true
             next_answer(mut w)
         }
-        if enter { compose_stage(mut w,"edit") }
-    } else if stage == "choose" {
-        if k == "x" { compose_stage(mut w,"discard") }
+        if enter { compose_stage(mut w,.Edit) }
+    } else if stage == .Choose {
+        if k == "x" { compose_stage(mut w,.Discard) }
         if enter { begin_answers(mut w) }
         if k == "i" {
             for a in w.composer.answers {
@@ -142,24 +145,24 @@ priv fn compose_key(mut w: Workspace, k: str) -> bool needs {std.sys.Clock, std.
             } else {
                 let error = recheck_questions(w)
                 if !error.is_empty() { w.notice = move error; return true }
-                compose_stage(mut w,"await")
+                compose_stage(mut w,.Await)
                 let failure = request_draft(mut w)
-                if !failure.is_empty() { compose_stage(mut w,"choose"); w.notice = move failure }
+                if !failure.is_empty() { compose_stage(mut w,.Choose); w.notice = move failure }
             }
         }
-    } else if stage == "discard" && k == "y" {
+    } else if stage == .Discard && k == "y" {
         exit_composer(mut w,true)
-    } else if stage == "review" {
+    } else if stage == .Review {
         if k == "e" { begin_answers(mut w) }
         if k == "s" && !w.demo && w.composer.target.foreground_name == "codex" {
             w.composer.approved = false
-            compose_stage(mut w,"review")
+            compose_stage(mut w,.Review)
             let .Some(proposal) = prepare_delivery(w) else {
                 w.notice = "Cannot verify empty queue and turn · unsent"
                 return true
             }
             w.composer.delivery = move proposal
-            compose_stage(mut w,"direct")
+            compose_stage(mut w,.Direct)
         }
         if k == "o" && !w.demo {
             w.composer.approved = false
@@ -172,7 +175,7 @@ priv fn compose_key(mut w: Workspace, k: str) -> bool needs {std.sys.Clock, std.
             else {
                 w.nav_from_composer = true
                 w.nav_presented = false
-                w.page = "clients"
+                w.page = .Clients
             }
             w.composer.presented = false
         }
@@ -182,16 +185,16 @@ priv fn compose_key(mut w: Workspace, k: str) -> bool needs {std.sys.Clock, std.
                 if !failure.is_empty() { w.notice = move failure; return true }
                 w.composer.approved = true
             }
-            compose_stage(mut w,"confirm")
+            compose_stage(mut w,.Confirm)
         }
-    } else if stage == "direct" && k == "y" {
+    } else if stage == .Direct && k == "y" {
         let outcome = submit_delivery(w)
-        compose_stage(mut w,"review")
+        compose_stage(mut w,.Review)
         w.composer.delivery = DirectApproval {}
         if outcome == .Duplicate { w.notice = "Already attempted or tracking unavailable · check followups" }
         else if outcome == .Blocked { w.notice = "Turn or queue changed or expired · unsent" }
         else { watch_delivery(mut w,outcome == .Uncertain) }
-    } else if stage == "confirm" && k == "y" && w.composer.approved {
+    } else if stage == .Confirm && k == "y" && w.composer.approved {
         let notice = confirm_delivery(mut w)
         w.notice = move notice
     }
@@ -202,23 +205,23 @@ priv fn compose_screen(w: Workspace, width: u64, height: u64, color: bool) -> st
     let c = w.composer
     let demo = w.demo
     let stage = c.stage
-    if stage == "direct" { return direct_screen(c,width,height) }
+    if stage == .Direct { return direct_screen(c,width,height) }
     let heading = if demo { "DEMO · " } else { "LIVE · " }
     let lines: Vec<str> = []
     let help: Vec<str> = []
     if !w.notice.is_empty() { detail_wrap(mut lines,w.notice,width) }
     let target = c.target
     detail_wrap(mut lines,"${target.host} / ${target.title}",width)
-    if stage == "review" || stage == "confirm" {
+    if stage == .Review || stage == .Confirm {
         detail_wrap(mut lines,"${target.project} · ${target.agent}",width)
         if !demo { detail_wrap(mut lines,target.pane.block,width) }
     }
-    if stage == "empty" {
+    if stage == .Empty {
         heading.push("EMPTY ANSWER")
         detail_wrap(mut lines,c.questions[c.index],width)
         detail_wrap(mut lines,"Defer adds “Leaving this open for now.” to your reply.",width)
         help.push("d defer · Enter edit · b back")
-    } else if stage == "edit" {
+    } else if stage == .Edit {
         let i = c.index
         heading.push("ANSWER ${i+1}/${c.questions.len()}")
         if c.draft_accepted { heading.push(" · Ivy draft") } else { heading.push(" · unsent") }
@@ -228,9 +231,9 @@ priv fn compose_screen(w: Workspace, width: u64, height: u64, color: bool) -> st
         detail_wrap(mut lines,"$answer▏",width)
         help.push("Enter next · empty Enter options")
         help.push("↑↓ scroll Ctrl-U clear ${std.text.char_count(answer)}/512")
-    } else if stage == "review" || stage == "confirm" {
-        heading.push(if stage == "review" { "UNSENT REPLY" } else { "CONFIRM" })
-        if stage == "confirm" {
+    } else if stage == .Review || stage == .Confirm {
+        heading.push(if stage == .Review { "UNSENT REPLY" } else { "CONFIRM" })
+        if stage == .Confirm {
             detail_wrap(mut lines,if demo { "Simulate approval and advance?" }
                 else { "Did you deliver this exact message to this agent?" },width)
             help.push(if demo { "y simulate · b back · j/k scroll" } else { "y I delivered · b back · j/k scroll" })
@@ -242,11 +245,11 @@ priv fn compose_screen(w: Workspace, width: u64, height: u64, color: bool) -> st
         }
         lines.push("")
         for line in reviewed_message(c).lines() { detail_wrap(mut lines,line,width) }
-    } else if stage == "discard" {
+    } else if stage == .Discard {
         heading.push("DISCARD REPLY?")
         help.push("y discard · b back")
     } else {
-        if stage == "await" {
+        if stage == .Await {
             heading.push("WAITING FOR IVY")
             detail_wrap(mut lines,"Ask Ivy in the paired pane to draft answers. Review each before delivery.",width)
             help.push("b cancel request · j/k scroll")
@@ -264,7 +267,7 @@ priv fn compose_screen(w: Workspace, width: u64, height: u64, color: bool) -> st
     let h = height - 1 - help.len()
     let last = if lines.len() > h { lines.len()-h } else { 0 }
     let start = std.num.min(w.offset,last)
-    if stage == "edit" { start = last-start }
+    if stage == .Edit { start = last-start }
     if last > 0 { heading.push(" · ${start+1}/${last+1}") }
     let out: Vec<str> = [decorate(fit_cell(heading,width),115,color)]
     for i in 0..h {
@@ -278,14 +281,14 @@ test "Ivy suggestions remain editable with literal hotkeys, buffered keys never 
     provide {std.sys.Host, std.os.Libc} {
         let w = workspace(true)
         let _ = terminal_keys(mut w,"\ra")
-        assert w.page == "compose" && w.composer.stage == "choose"
+        assert w.page == .Compose && w.composer.stage == .Choose
         w.composer.presented = true
         let _ = terminal_keys(mut w,"i")
-        assert w.composer.draft_accepted && w.composer.stage == "edit"
+        assert w.composer.draft_accepted && w.composer.stage == .Edit
         let _ = terminal_keys(mut w,"\x15bqro語\x7f\rdy")
         assert w.composer.answers[0] == "bqro" && w.composer.index == 1
         let _ = terminal_keys(mut w,"\x15No\rdy")
-        assert w.composer.stage == "review" && !w.composer.approved
+        assert w.composer.stage == .Review && !w.composer.approved
         assert terminal_keys(mut w,"\x03") == "quit"
         assert !reply(w,["inspect"]).contains("bqro")
         let original = w.composer.questions.clone()
@@ -297,15 +300,15 @@ test "Ivy suggestions remain editable with literal hotkeys, buffered keys never 
         }
         w.composer.presented = true
         let _ = terminal_keys(mut w,"dy")
-        assert w.composer.stage == "review" && !w.composer.approved
+        assert w.composer.stage == .Review && !w.composer.approved
         w.composer.questions = move original
         let _ = terminal_keys(mut w,"dy")
-        assert w.composer.stage == "confirm" && w.watches.is_empty()
+        assert w.composer.stage == .Confirm && w.watches.is_empty()
         let _ = terminal_keys(mut w,"y")
         assert w.watches.is_empty()
         w.composer.presented = true
         let _ = terminal_keys(mut w,"y")
-        assert w.page == "list" && w.watches.len() == 1
+        assert w.page == .List && w.watches.len() == 1
         assert screen(w,48,20,false).contains("Replied")
         w.selected = 0
         key(mut w,"\r")
@@ -332,17 +335,17 @@ test "empty answers never advance implicitly, and deferring everything leaves wo
         for i in 0..2 {
             let _ = terminal_keys(mut w,"Clear this\x15 \r")
             assert screen(w,36,10,false).contains("d defer")
-            assert w.composer.stage == "empty" && w.composer.index == i
+            assert w.composer.stage == .Empty && w.composer.index == i
             w.composer.presented = true
             let _ = terminal_keys(mut w,"d")
         }
-        assert w.composer.stage == "choose" && w.composer.deferred.contains(true)
+        assert w.composer.stage == .Choose && w.composer.deferred.contains(true)
         assert !w.composer.approved && w.watches.is_empty()
         w.composer.presented = true
         let _ = terminal_keys(mut w,"\r")
         let _ = terminal_keys(mut w,"\x15Yes\r")
         let _ = terminal_keys(mut w,"\r")
-        assert w.composer.stage == "review" && !w.composer.deferred[0] && w.composer.deferred[1]
+        assert w.composer.stage == .Review && !w.composer.deferred[0] && w.composer.deferred[1]
         assert screen(w,36,10,false).contains("Leaving this open for now.")
     }
 }
@@ -367,7 +370,7 @@ test "text survives a vanished recipient, cannot approve, and requires explicit 
         assert !w.composer.approved && w.composer.answers[0] == typed
         let _ = terminal_keys(mut w,"b")
         let _ = terminal_keys(mut w,"b")
-        assert w.page == "list" && w.composer.key == original
+        assert w.page == .List && w.composer.key == original
         let _ = terminal_keys(mut w,"a")
         w.composer.presented = true
         let _ = terminal_keys(mut w,"xy")
