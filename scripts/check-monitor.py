@@ -399,7 +399,19 @@ def feed_boundary():
     data = json.loads(run("inbox","--json"))
     ref, = data["pending"]
     assert "private-title" in run("inbox")
+    import health
+    build = health.build()
+    assert health.valid(build)
+    feed.serve(device,dict(action="pull",build=build),now)
+    assert "build match" in run("monitor","health")
     remote = feed.serve(device,dict(action="pull"),now)
+    assert "build unknown" in run("monitor","health")
+    state = {}
+    for interval in [15,30,55,55]:
+        health.update(state,[dict(source="rex",host="local",coverage="unavailable")],now)
+        assert state["sampleInterval"] == interval
+    health.update(state,[dict(source="rex",host="local",coverage="ready")],now)
+    assert state["coverage"][0]["lastReady"] == now
     assert "private-title" not in json.dumps(remote) and remote["pending"] == [ref]
     forced = [BINARY,"monitor","feed",device]
     request = '{"protocol":1,"action":"pull"}\n'

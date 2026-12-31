@@ -20,6 +20,10 @@ priv fn terminal_keys(mut w: Workspace, input: str) -> str needs {std.sys.Fs, st
         refuse_confirmation(mut w,"Alert changed or offline · nothing sent")
         return "draw"
     }
+    if !w.demo && w.page == .List && input == "H" { return open_report(mut w,"health") }
+    if !w.demo && w.page == .Detail && (input == "C" || w.conversation) {
+        return conversation_key(mut w,input)
+    }
     if !w.demo && (w.page == .Cockpit || (w.page == .List && input == "P")) {
         return cockpit_key(mut w,input)
     }
@@ -185,6 +189,11 @@ priv fn interact(mut w: Workspace, pair: Pair, listener: i32) needs {
             if visible && history_page(w.page) {
                 w.history_limit = history_limit(w.history,columns,height)
                 w.offset = std.num.min(w.offset,w.history_limit)
+            }
+            if w.conversation && w.page == .Detail && terminal_fits(columns,height) {
+                let count = conversation_lines(w,columns-1).len()
+                let visible_rows = if height > 3 { height-3 } else { 1 }
+                w.offset = if count > visible_rows { std.num.min(w.offset,count-visible_rows) } else { 0 }
             }
             let approving = approval_shown(w)
             let heading = if remote && columns > 0 { "${fit_cell("REMOTE · ${w.remote_server}",columns-1)}\x1b[K\r\n" } else { "" }

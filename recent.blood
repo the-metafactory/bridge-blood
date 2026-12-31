@@ -42,6 +42,8 @@ test "recent terminal output is bounded, cleaned, and never leaks into other det
 }
 
 priv fn clear_recent(mut w: Workspace) {
+    w.conversation = false
+    w.question = 0
     w.recent_key = ""
     w.recent = []
 }
@@ -69,15 +71,16 @@ priv fn without_idle_notice(lines: Vec<str>) -> Vec<str> {
     kept
 }
 
-priv fn recent_text(raw: str) -> Vec<str> {
-    if raw.len() > 4096 { return [] }
+priv fn recent_text(raw: str, expanded:bool = false) -> Vec<str> {
+    let limit:u64 = if expanded { 100 } else { 12 }
+    if raw.len() > (if expanded { 16384 } else { 4096 }) { return [] }
     let lines: Vec<str> = []
     for line in raw.lines() {
         let text = clean(line)
         if !text.is_empty() { lines.push(move text) }
     }
     let kept = without_idle_notice(lines)
-    let start = if kept.len() > 12 { kept.len()-12 } else { 0 }
+    let start = if kept.len() > limit { kept.len()-limit } else { 0 }
     let excerpt: Vec<str> = []
     for i in start..kept.len() {
         let text = kept[i]
@@ -90,7 +93,7 @@ priv fn recent_text(raw: str) -> Vec<str> {
 // The format method offers a prefix or a full plain-text result. Keep the
 // result inside the scoped script and return only its UTF-8-safe suffix.
 // Never fetch a blob or retry a failed/oversized capture.
-priv fn recent_args(p: Pane, pid: u64, name: str, turn: str = "") -> Vec<str> {
+priv fn recent_args(p: Pane, pid: u64, name: str, turn: str = "", expanded:bool = false) -> Vec<str> {
     let script = r#"
 local sid,bid=rex.args.sid,rex.args.bid
 if rex.session_id~=sid then return {} end
@@ -116,6 +119,7 @@ local text=data.content:sub(-4096)
 while #text>0 and text:byte(1)>=128 and text:byte(1)<192 do text=text:sub(2) end
 return {session=sid,block=bid,pid=rex.args.pid,text=text,at=rex.args.at}
 "#
+    if expanded && turn.is_empty() { script = script.replace(":sub(-4096)",":sub(-16384)") }
     let args: Vec<str> = ["do", "-s", p.session.clone(), "-e", move script, "sid=${p.session}", "bid=${p.block}",
         "pid=$pid", "name=$name"]
     if turn != "" {
@@ -127,7 +131,7 @@ return {session=sid,block=bid,pid=rex.args.pid,text=text,at=rex.args.at}
     args
 }
 
-priv fn load_recent(mut w: Workspace) needs {std.sys.Process, std.sys.Env, std.sys.Clock} {
+priv fn load_recent(mut w: Workspace, expanded:bool = false) needs {std.sys.Process, std.sys.Env, std.sys.Clock} {
     clear_recent(mut w)
     if w.page != .Detail { return }
     let .Some(p) = unique_pane(w) else { return }
@@ -140,21 +144,21 @@ priv fn load_recent(mut w: Workspace) needs {std.sys.Process, std.sys.Env, std.s
             name = o.foreground_name.clone()
         }
     }
-    w.recent = verified_excerpt(p, pid, name, "")
+    w.recent = verified_excerpt(p, pid, name, "", expanded)
     if !w.recent.is_empty() { w.recent_key = highlighted(w) }
 }
 
-priv fn verified_excerpt(p: Pane, pid: u64, name: str, turn: str) -> Vec<str>
+priv fn verified_excerpt(p: Pane, pid: u64, name: str, turn: str, expanded:bool = false) -> Vec<str>
     needs {std.sys.Process, std.sys.Env, std.sys.Clock} {
     if pid == 0 || (name != "codex" && name != "claude") { return [] }
     let start = std.sys.Clock.now()
     let .Some(remote) = pane_route(p, start) else { return [] }
     if !verified_pane(p, start, remote, pid, name) { return [] }
-    let response = rex_request(recent_args(p, pid, name, turn), start, remote)
+    let response = rex_request(recent_args(p, pid, name, turn, expanded), start, remote)
     let obj = std.json.Cursor.new(response)
     if jtext(obj, "session") != p.session || jtext(obj, "block") != p.block ||
         (obj.u64_or("pid", 0) ?? 0) != pid || jtext(obj, "at") != turn { return [] }
-    recent_text(jtext(obj, "text"))
+    recent_text(jtext(obj, "text"),expanded)
 }
 
 pub fn recent_lines(w: Workspace, row: Work, width: u64) -> Vec<str> {

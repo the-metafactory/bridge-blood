@@ -46,13 +46,13 @@ priv fn history_limit(text:str,cols:u64,height:u64) -> u64 {
 
 priv fn history_screen(w:Workspace,width:u64,height:u64,color:bool) -> str {
     let lines = history_lines(w.history,width)
-    let title = if w.page == .Alert && w.return_page == .Some(.Cockpit) { "BRIDGE / PROJECT" } else if w.page == .Alert { "BRIDGE / ALERT" } else if w.page == .Followups { "BRIDGE / FOLLOW-UPS" } else { "BRIDGE / ACTION HISTORY" }
+    let title = if !w.report.is_empty() { "BRIDGE / ${w.report}" } else if w.page == .Alert && w.return_page == .Some(.Cockpit) { "BRIDGE / PROJECT" } else if w.page == .Alert { "BRIDGE / ALERT" } else if w.page == .Followups { "BRIDGE / FOLLOW-UPS" } else { "BRIDGE / ACTION HISTORY" }
     let out:Vec<str> = [decorate(title,115,color)]
     for i in 0..height-2 {
         let at = i+w.offset
         out.push(if at < lines.len() { lines[at].clone() } else { "" })
     }
-    let help = if w.page == .Alert { "j/k scroll  ${origin_help(w)}" } else { "r recheck  u follow-ups  b back" }
+    let help = if !w.report.is_empty() { "j/k scroll  r refresh  b back" } else if w.page == .Alert { "j/k scroll  ${origin_help(w)}" } else { "r recheck  u follow-ups  b back" }
     out.push(decorate(help,115,color))
     std.text.join(out,"\n")
 }

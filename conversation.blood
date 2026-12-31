@@ -1,0 +1,58 @@
+namespace bridge_blood
+
+// Older questions are for reading only. Replies use the current verified tail.
+priv fn conversation_questions(lines:Vec<str>) -> Vec<str> {
+    let questions:Vec<str> = []
+    for line in lines {
+        if line.contains("?") { questions.push(line.clone()) }
+    }
+    questions
+}
+
+priv fn conversation_lines(w:Workspace,width:u64) -> Vec<str> {
+    let lines:Vec<str> = []
+    if w.recent.is_empty() || w.recent_key != highlighted(w) { return ["No verified conversation available"] }
+    if w.question > 0 {
+        let questions = conversation_questions(w.recent)
+        if w.question <= questions.len() {
+            lines.push("Question line ${w.question}/${questions.len()} · read only")
+            detail_wrap(mut lines,questions[w.question-1],width)
+            detail_wrap(mut lines,"a replies to current pending questions only",width)
+        }
+    } else {
+        for line in w.recent { detail_wrap(mut lines,line,width) }
+    }
+    lines
+}
+
+priv fn conversation_key(mut w:Workspace,input:str) -> str needs {std.sys.Process,std.sys.Env,std.sys.Clock} {
+    if is_quit(input) { return "quit" }
+    if is_back(input) || input == "a" || input == "r" || !w.conversation {
+        let expanded = !is_back(input) && input != "a"
+        load_recent(mut w,expanded)
+        w.conversation = expanded
+        w.offset = if expanded { 4000 } else { 0 }
+        if input == "a" { start_composer(mut w) }
+    } else if input == "C" || input == "[" || input == "]" {
+        let n = conversation_questions(w.recent).len()
+        if input == "C" || n == 0 { w.question = 0 }
+        else if input == "]" { w.question = if w.question >= n { 1 } else { w.question+1 } }
+        else { w.question = if w.question <= 1 { n } else { w.question-1 } }
+        w.offset = 0
+    } else if input == "j" || input == "k" || input == "\x1b[A" || input == "\x1b[B" {
+        w.offset = move_cursor(input,w.offset,4000)
+    }
+    "draw"
+}
+
+test "conversation navigation keeps historical questions read only" {
+    provide {std.sys.Host,std.os.Libc} {
+        let w = Workspace {page:.Detail,conversation:true,recent:["First?","answer","Second?"]}
+        let _ = terminal_keys(mut w,"]")
+        assert w.question == 1 && w.composer.key.is_empty()
+        let _ = terminal_keys(mut w,"[")
+        assert w.question == 2
+        let _ = terminal_keys(mut w,"C")
+        assert w.question == 0
+    }
+}

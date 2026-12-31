@@ -6,6 +6,12 @@ A native terminal workspace for seeing which agent sessions need a decision, wha
 
 Press **?** to see commands for the current pane. Use **←/→** or **h/l** to browse other panes and **↑/↓** or **k/j** to scroll. Press **?**, **Esc**, **b** or **q** to close help. While typing a search, reply or assignment, use **Ctrl-G** for help so **?** stays available as punctuation.
 
+## Operations
+
+* **H** on the live list opens monitor health. Check coverage, last ready times, notification permission and the last build reported by each paired Mac. Use **r** to refresh or run `bridge_blood monitor health`. Unknown means a peer has yet to advertise a comparable build. After an unavailable source, sampling retries at 15, 30 and then 55 seconds, subject to the service tick.
+* **C** in task details reads up to 100 recent nonempty lines from a verified Rex pane (16 KiB, 320 bytes per line). Use **[** and **]** to browse lines containing a question mark, **C** to return to the text and **r** to reload. **a** opens the existing reply workflow for current pending questions. Historical lines never become reply targets. Codex queueing still needs confirmation. Claude replies use manual handoff.
+* **P** opens projects. Select a live local Rex checkout at its Git root and press **N** to enter an objective. **Tab** switches between a read-only Codex analyst and a workspace-write Codex implementer with approvals on request. Objectives are visible in process arguments. **Enter** previews the assignment. **V** instead proposes a read-only review of HEAD. Check the checkout, commit and permissions before **y**. Press **b** to cancel the preview. Use **r** in projects to compare activity and inspect launch records or reviews. A launch receipt only confirms session creation.
+
 ## Alerts and shared inbox
 
 Press **i** on the live list to open the inbox. Select with **j/k** and press **Enter** to open the task, review, receipt or source details. Press **b** to return to the same alert. In the inbox, acknowledge with **a**, snooze one hour with **z**, archive a terminal result with **A**, refresh with **r** and return with **b**. The alert line updates without moving your selection. Acknowledging never answers a worker.

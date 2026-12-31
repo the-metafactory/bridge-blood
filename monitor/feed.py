@@ -6,6 +6,7 @@ import sys
 import time
 import uuid
 
+import health
 import policy
 from storage import ROOT, read, transaction, publish
 
@@ -36,6 +37,12 @@ def validate(request):
 
 
 def serve(device, request, now):
+    request = request.copy()
+    build = ""
+    if device and request.get("action") == "pull" and "build" in request:
+        build = request.pop("build")
+        if not health.valid(build):
+            raise ValueError("Invalid build")
     validate(request)
     refresh = now if not device or request["action"] != "pull" else None
     with transaction(refresh) as state:
@@ -43,6 +50,8 @@ def serve(device, request, now):
             raise ValueError("Unpaired device")
         if device:
             state["devices"][device] = now
+            if request["action"] == "pull":
+                state.setdefault("builds", {})[device] = build
         if request["action"] != "pull":
             if not policy.view(state, now)["fresh"]:
                 raise ValueError("Monitor unavailable")
@@ -64,7 +73,7 @@ def forced(device):
     check_version(request)
     del request["protocol"]
     result = serve(device, request, int(time.time()))
-    print(json.dumps(dict(result, protocol=PROTOCOL)))
+    print(json.dumps(dict(result, protocol=PROTOCOL, build=health.build())))
 
 
 def exchange(host, request):
@@ -74,7 +83,12 @@ def exchange(host, request):
     args = ["/usr/bin/ssh", "-F", "/dev/null", "-T", "-a", "-x", "-oBatchMode=yes",
             "-oConnectTimeout=5", "-oStrictHostKeyChecking=yes", "-oClearAllForwardings=yes",
             "-oIdentitiesOnly=yes", "-oIdentityAgent=none", "-i", str(ROOT/"device"), "--", host]
-    response = subprocess.run(args, input=json.dumps(dict(request,protocol=PROTOCOL))+"\n", text=True, capture_output=True,
+    payload = dict(request, protocol=PROTOCOL)
+    if request["action"] == "pull" and health.valid(read("view.json", {}).get("peerBuild")):
+        local = health.build()
+        if local:
+            payload["build"] = local
+    response = subprocess.run(args, input=json.dumps(payload)+"\n", text=True, capture_output=True,
                          timeout=10)
     if response.returncode == 65:
         raise VersionMismatch()

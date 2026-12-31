@@ -104,6 +104,7 @@ priv fn pane_keys(w:Workspace,page:Page) -> Vec<str> {
                 "f|Filter by field", "/|Find text", "x|Clear filters and search"]
             if !w.composer.key.is_empty() { keys.push("a|Resume saved reply") }
             if !w.demo {
+                keys.push("H|Monitor health and build versions")
                 keys.push("i|Open inbox")
                 keys.push("P|Browse projects")
                 keys.push("u|Check follow-ups")
@@ -114,6 +115,11 @@ priv fn pane_keys(w:Workspace,page:Page) -> Vec<str> {
         },
         .Detail => {
             keys = ["e|Inspect evidence", "p|Pin or release", "o|Open Rex location"]
+            if w.page == .Detail && w.conversation {
+                return ["j / k|Scroll conversation","[ / ]|Previous or next question line","C|Return to recent text",
+                    "a|Answer current questions","r|Reload verified text","b / Esc|Back","q|Quit"]
+            }
+            if !w.demo { keys.push("C|Browse recent conversation") }
             if w.page != .Detail {
                 keys.push("a|Answer questions or resume a draft")
                 if !w.demo {
@@ -131,8 +137,11 @@ priv fn pane_keys(w:Workspace,page:Page) -> Vec<str> {
             "R|Review a Ranger retry", "V|Request a local review", "F|Delegate a read-only follow-up",
             "r / i|Refresh inbox"],
         .Cockpit => keys = ["j / k|Move down or up (also ↓ ↑)", "Enter|Open project, task or review",
-            "i|Read project brief", "r|Refresh and compare activity"],
-        .Alert => keys = ["j / k|Scroll down or up (also ↓ ↑)"],
+            "N|Assign local task", "V|Request HEAD review", "i|Read project brief", "r|Refresh and compare activity"],
+        .Alert => {
+            keys = ["j / k|Scroll down or up (also ↓ ↑)"]
+            if !w.report.is_empty() { keys.push("r|Refresh report") }
+        },
         .Followups | .History => keys = ["j / k|Scroll down or up (also ↓ ↑)", "r|Recheck this view",
             "h|Open action history", "u|Open follow-ups"],
         .Filters => return ["j / k|Choose field (also ↓ ↑)", "h / l|Previous or next value (also ← →)",
@@ -152,6 +161,10 @@ priv fn pane_keys(w:Workspace,page:Page) -> Vec<str> {
         },
         .Job => {
             if w.page == .Job && w.job.editing {
+                if w.job.cockpit {
+                    return ["Type|Write objective","Tab|Switch Codex analyst or implementer","Enter|Preview",
+                        "Backspace|Delete character","Ctrl-U|Clear","Esc|Cancel","Ctrl-G|Help"]
+                }
                 return ["Type|Write a one-line assignment", "Backspace|Delete last character",
                     "Ctrl-U|Clear assignment", "Enter|Preview assignment", "Esc|Cancel", "Ctrl-G|Help while typing"]
             }

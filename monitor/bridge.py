@@ -12,6 +12,7 @@ import uuid
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import collector
 import feed
+import health
 import policy
 import service
 import workspace
@@ -38,7 +39,8 @@ def sample_mini():
         if not state["enabled"] or state["paused"]:
             return None
         cursor, sampled = state["cursor"], state["sampled"]
-    if not 0 <= time.time()-sampled < 55:
+        interval = state.get("sampleInterval", 55)
+    if not 0 <= time.time()-sampled < interval:
         try:
             sample, cursor = collector.collect(cursor)
         except (OSError, ValueError, subprocess.SubprocessError):
@@ -49,8 +51,7 @@ def sample_mini():
         with transaction(now) as state:
             policy.reconcile(state, sample, now)
             state["cursor"] = cursor
-            state["coverage"] = [collector.source_health(s)
-                                 for s in sample["sources"]]
+            health.update(state, [collector.source_health(s) for s in sample["sources"]], now)
     return feed.inbox()
 
 
@@ -80,7 +81,7 @@ def device_key(name="device"):
     print((ROOT/(name+".pub")).read_text().strip())
 
 
-def show_status(receiver):
+def show_status(receiver, dashboard=False):
     now = int(time.time())
     receipt = read("presentation.json", {})
     status = dict(role="receiver" if receiver else "mini", installed=service.PLIST.exists(),
@@ -99,9 +100,16 @@ def show_status(receiver):
         with transaction() as state:
             status["coverage"] = state.get("coverage",[])
             status.update({k:state[k] for k in ("enabled","paused","sampled","notify","devices")})
+            status["peers"] = [dict(seen=at, build=state.get("builds", {}).get(device, ""))
+                               for device, at in state["devices"].items()]
     panel = read("view.json", {})
+    status["build"] = health.build()
+    if receiver:
+        status["peers"] = [dict(seen=panel.get("updated", 0), build=panel.get("peerBuild", ""))]
     status.update(lastSync=panel.get("updated",0), banner=panel.get("banner","No sample"),
                   stale=not panel.get("fresh") or not policy.is_fresh(panel.get("updated",0),now))
+    if dashboard:
+        return health.report(status)
     print(json.dumps(status, indent=2))
 
 
@@ -109,6 +117,7 @@ def set_enrollment(name, args, receiver):
     if receiver or not re.fullmatch(feed.DEVICE,args.device):
         raise ValueError("Invalid device")
     with transaction() as state:
+        state.get("builds", {}).pop(args.device, None)
         if name == "enroll":
             state["devices"][args.device] = 0
         else:
@@ -166,8 +175,8 @@ def control(args):
         return workspace_key(args.server)
     if name == "device-key":
         return device_key()
-    if name == "status":
-        return show_status(receiver)
+    if name in ("status","health"):
+        return show_status(receiver, name == "health")
     if name in ("enroll","revoke"):
         return set_enrollment(name,args,receiver)
     if name == "receive":
@@ -199,7 +208,7 @@ def main():
     parser = argparse.ArgumentParser(prog="bridge_blood")
     commands = parser.add_subparsers(dest="topic",required=True)
     monitor = commands.add_parser("monitor").add_subparsers(dest="command",required=True)
-    for name in ("enable","disable","pause","resume","status","tick","device-key"):
+    for name in ("enable","disable","pause","resume","status","health","tick","device-key"):
         monitor.add_parser(name)
     monitor.add_parser("preview").add_argument("--once",action="store_true")
     monitor.add_parser("notifications").add_argument("mode",choices=["on","off"])

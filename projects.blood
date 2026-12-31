@@ -50,6 +50,7 @@ priv fn verified_project(path:str,revision:str) -> bool needs {std.sys.Process,s
 
 pub struct JobProposal {
     pub id:str = "", pub path:str = "", pub revision:str = "", pub review:bool = false,
+    pub cockpit:bool = false, pub implement:bool = false,
     pub alert_ref:str = "", pub alert_identity:str = "",
     pub editing:bool = false, pub assignment:str = "",
     pub expires:u64 = 0, pub shown:bool = false,
@@ -60,11 +61,13 @@ priv fn from_inbox(job:JobProposal) -> bool {
 }
 
 priv fn is_delegation(job:JobProposal) -> bool {
-    from_inbox(job) && !job.review
+    (from_inbox(job) || job.cockpit) && !job.review
 }
 
 priv fn proposal_summary(job:JobProposal) -> str {
-    let action = if is_delegation(job) {
+    let action = if job.cockpit && job.implement && !job.review {
+        "Codex implementer · workspace-write · approvals on request · model charges may apply"
+    } else if is_delegation(job) {
         "Delegate to read-only Codex in Rex · model charges may apply"
     } else if job.review { "Start a read-only Codex review in Rex · correctness and tests · model charges may apply" }
         else { "Start interactive Codex in Rex · local changes will be visible" }
@@ -86,7 +89,10 @@ priv fn launch_args(job:JobProposal,program:str,report:str) -> Vec<str> {
     if job.review {
         for arg in review_args(report,job.revision) { args.push(arg.clone()) }
     } else if is_delegation(job) {
-        for arg in ["--sandbox","read-only","--ask-for-approval","never","--",job.assignment.clone()] {
+        let write = job.cockpit && job.implement
+        let mode = if write { "workspace-write" } else { "read-only" }
+        let approval = if write { "on-request" } else { "never" }
+        for arg in ["--sandbox",mode,"--ask-for-approval",approval,"--",job.assignment.clone()] {
             args.push(arg.clone())
         }
     }

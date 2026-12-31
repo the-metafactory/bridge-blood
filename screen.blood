@@ -201,20 +201,21 @@ priv fn task_shortcuts(w:Workspace) -> Vec<str> {
 priv fn inspect_screen(w: Workspace, width: u64, height: u64, color: bool) -> str {
     let evidence = w.page == .Evidence
     let mode = if w.demo { "DEMO" } else { "LIVE" }
-    let page = if evidence { "EVIDENCE" } else { "DETAIL" }
+    let page = if w.conversation { "CONVERSATION" } else if evidence { "EVIDENCE" } else { "DETAIL" }
     let heading = "$page · $mode"
     if w.return_page.is_some() { heading.push(" · ${origin_help(w)}") }
     let lines: Vec<str> = []
     if w.selected < w.rows.len() {
         let row = w.rows[w.selected]
         if !w.pin.is_empty() { heading.push(if w.pin == row.key { " · Pinned" } else { " · Other pin" }) }
-        lines = if evidence { evidence_lines(row, width) } else { detail_lines(w, row, width) }
+        lines = if w.conversation { conversation_lines(w,width) } else if evidence { evidence_lines(row, width) } else { detail_lines(w, row, width) }
     } else { lines.push("Selection unavailable") }
     let help: Vec<str> = []
-    if evidence { help.push("b back to detail · j/k scroll") }
+    if w.conversation { help.push("j/k scroll  [ ] questions  a reply"); help.push("C recent  r reload  b back") }
+    else if evidence { help.push("b back to detail · j/k scroll") }
     else if width >= 45 { help.push("o open Rex p pin e evidence b back j/k scroll") }
     else { help.push("o open Rex  p pin  e evidence"); help.push("b back  j/k scroll") }
-    if !evidence {
+    if !evidence && !w.conversation {
         for shortcut in task_shortcuts(w) { help.push(shortcut.replace("|"," ")) }
     }
     let notes: Vec<str> = []

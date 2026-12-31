@@ -122,6 +122,25 @@ priv fn load_cockpit(mut w:Workspace) needs {std.sys.Fs,std.sys.Env,std.os.Libc}
     w.page = .Cockpit
 }
 
+priv fn cockpit_proposal(mut w:Workspace,path:str,review:bool) -> str needs {std.sys.Process,std.sys.Fs,std.sys.Clock} {
+    let local = false
+    for row in w.all {
+        for o in row.observations {
+            if o.source == "rex" && !o.cached && o.pane.route_label.is_empty() && o.directory == path { local = true }
+        }
+    }
+    if !local || w.remote_alert || !w.remote_server.is_empty() || w.demo || !w.composer.key.is_empty() {
+        return "Need a live local Rex checkout and no saved reply"
+    }
+    let .Some(repo) = local_project(path) else { return "Select an exact local Git worktree root" }
+    let .Some(job) = prepare_job(path,repo.revision,review) else { return "Checkout changed · refresh first" }
+    w.job = move job
+    w.job.cockpit = true
+    w.job.editing = !review
+    w.page = .Job
+    ""
+}
+
 priv fn cockpit_key(mut w:Workspace,input:str) -> str
     needs {std.sys.Env,std.sys.Fs,std.os.Libc,std.sys.Process,std.sys.Clock} {
     if is_quit(input) { return "quit" }
@@ -135,6 +154,11 @@ priv fn cockpit_key(mut w:Workspace,input:str) -> str
     }
     if c.selected >= c.groups.len() { return "draw" }
     let g = c.groups[c.selected].clone()
+    if (input == "N" || input == "V") && w.list_presented {
+        let reason = cockpit_proposal(mut w,g.name,input == "V")
+        w.cockpit.warning = move reason
+        return "draw"
+    }
     if input == "i" && w.list_presented {
         alert_note(mut w,project_brief(g,w.now,c.warning))
         return "draw"
@@ -200,7 +224,7 @@ priv fn cockpit_screen(w:Workspace,width:u64,height:u64,color:bool) -> str {
     out.push(fit_cell(insight,width))
     out.push(decorate(fit_cell(next,width),115,color))
     out.push(fit_cell(c.warning,width))
-    out.push(decorate(fit_cell("Enter open  i brief  r refresh  b back",width),115,color))
+    out.push(decorate(fit_cell("Enter open  N task  V review  i brief  r refresh  b back",width),115,color))
     std.text.join(out,"\n")
 }
 
