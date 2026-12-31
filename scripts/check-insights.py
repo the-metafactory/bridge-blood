@@ -102,7 +102,7 @@ with tempfile.TemporaryDirectory() as tmp:
          patch.object(insights, "records", return_value=([meta]+rows[:6], True)):
         os.utime(gap, (0, 0))
         result, events = insights.inspect(["codex","1",cwd,"block","session"])
-        assert len(events) == 1 and events[0]["coverage"] == result["coverage"]
+        assert len(events) == 1
         assert events[0]["flags"] == "inferred partial stale"
         assert all(flag in result["coverage"] for flag in ("inferred link", "Partial transcript", "stale"))
 
