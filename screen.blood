@@ -185,7 +185,7 @@ priv fn inspect_screen(w: Workspace, width: u64, height: u64, color: bool) -> st
     let mode = if w.demo { "DEMO" } else { "LIVE" }
     let page = if evidence { "EVIDENCE" } else { "DETAIL" }
     let heading = "$page · $mode"
-    if w.from_inbox { heading.push(" · b inbox") }
+    if !w.return_page.is_empty() { heading.push(" · ${origin_help(w)}") }
     let lines: Vec<str> = []
     if w.selected < w.rows.len() {
         let row = w.rows[w.selected]
@@ -329,7 +329,10 @@ priv fn display_tag(o: Obs) -> str {
 }
 
 priv fn evidence_age(o: Obs, now: i64) -> str {
-    let at = timestamp(o.updated_at)
+    age_label(timestamp(o.updated_at),now)
+}
+
+priv fn age_label(at:i64,now:i64) -> str {
     if at < 0 || at > now { return "—" }
     let age = (now - at) / 1000
     if age < 60 { return "<1m" }
@@ -393,16 +396,17 @@ priv fn client_screen(w: Workspace, width: u64, height: u64, color: bool) -> str
 }
 
 priv fn list_help(demo:bool,width:u64) -> str {
-    let history = if demo { "" } else { " h history" }
-    if width >= 76 {
-        let wide = if !demo && width >= 88 {
-            "Enter view f filter / find x clear p pin s info c sleep$history u follow-up r reload q"
-        } else { "Enter view f filter / find x clear p pin s info c sleep$history r reload q" }
-        if wide.len() + " quit".len() <= width { wide.push(" quit") }
-        return wide
+    if !demo {
+        if width >= 99 { return "Enter P projects i inbox f filter / find x clear p pin s info c sleep h history u track r reload q" }
+        if width >= 76 { return "Enter P projects i inbox f filter / find c sleep h history u track r reload" }
+        if width >= 45 { return "P projects i inbox f filter / find h history" }
+        return "P projects i inbox h history q"
     }
-    if width >= 45 { return "f filter / find s info c sleep$history q" }
-    "f filter / find c sleep$history q"
+    if width >= 76 {
+        return "Enter view f filter / find x clear p pin s info c sleep r reload q quit"
+    }
+    if width >= 45 { return "f filter / find s info c sleep q" }
+    "f filter / find c sleep q"
 }
 
 test "list help fits each width and advertises history only in live mode" {
@@ -423,6 +427,7 @@ priv fn screen(w: Workspace, columns: u64, height: u64, color: bool) -> str {
     if !terminal_fits(columns,height) { return fit_cell("Bridge · enlarge terminal", if columns > 0 { columns - 1 } else { 0 }) }
     let width = columns - 1
     if w.page == "job" { return job_screen(w.job,width,height) }
+    if w.page == "cockpit" { return cockpit_screen(w,width,height,color) }
     if w.page == "inbox" { return inbox_screen(w,width,height,color) }
     if history_page(w.page) { return history_screen(w,width,height,color) }
     if w.page == "control" { return control_screen(w.control,width,height,color) }

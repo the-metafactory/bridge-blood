@@ -7,7 +7,7 @@ from pathlib import Path
 import stat
 import tempfile
 
-from policy import initial, token, view
+from policy import LABEL, initial, token, view
 
 BASE = Path(os.getenv("XDG_STATE_HOME", ""))
 if not BASE.is_absolute():
@@ -94,9 +94,11 @@ def publish(snapshot, now):
     if not snapshot["fresh"]:
         banner = "Monitor paused or stale"
     elif count:
-        banner = f'{count} urgent · {rows[0]["label"].split(" · ")[0]}'
+        banner = f'{count} urgent · {LABEL.get(rows[0].get("kind"),"Alert")}'
     else:
-        banner = f'{len(rows)} open'
+        banner = f'{sum(bool(r.get("actionable")) for r in rows)} to act · {len(rows)} open'
     if snapshot["brief"]:
         banner += " · briefing"
+    if read("presentation.json", {}).get("status") == "permission denied":
+        banner += " · Last notification denied · Settings → Notifications → Bridge Ivy"
     save_view(banner, now, snapshot["fresh"], rows, snapshot["brief"])

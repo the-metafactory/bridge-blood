@@ -13,9 +13,12 @@ priv fn terminal_keys(mut w: Workspace, input: str) -> str needs {std.sys.Fs, st
         refuse_remote(mut w)
         return "draw"
     }
+    if !w.demo && (w.page == "cockpit" || (w.page == "list" && input == "P")) {
+        return cockpit_key(mut w,input)
+    }
     if w.page == "alert" { return alert_key(mut w,input) }
-    if w.from_inbox && (w.page == "detail" || w.page == "sources" || w.page == "sleep") &&
-        (input == "b" || input == "\x1b") { return return_to_inbox(mut w) }
+    if !w.return_page.is_empty() && (w.page == "detail" || w.page == "sources" || w.page == "sleep") &&
+        is_back(input) { return return_to_origin(mut w) }
     if !w.demo && (w.page == "inbox" || (w.page == "list" && input == "i")) { return inbox_key(mut w,input) }
     if w.page == "job" { return job_key(mut w,input) }
     if history_page(w.page) || ((input == "u" || input == "h") && w.page == "list" && !w.demo) {
@@ -78,6 +81,7 @@ priv fn terminal_keys(mut w: Workspace, input: str) -> str needs {std.sys.Fs, st
         }
         let entering = w.page == "list" && (k == "\r" || k == "\n")
         key(mut w, k)
+        if w.remote_alert && w.page == "list" { return "quit" }
         if entering && w.page == "detail" && !w.demo { load_recent(mut w) }
         if w.dirty { save_settings(mut w) }
     }
@@ -106,7 +110,7 @@ priv fn interact(mut w: Workspace, pair: Pair, listener: i32) needs {
     let previous: u64 = 0
     let events: Vec<std.sys.PollEvent> = []
     let pending = true
-    let reload = true
+    let reload = w.page == "list"
     let next_inbox:u64 = 0
     let next_refresh: u64 = 0
     while true {
@@ -114,11 +118,13 @@ priv fn interact(mut w: Workspace, pair: Pair, listener: i32) needs {
         if reload || (!w.demo && (w.page == "list" || w.page == "sleep") && std.sys.Clock.now() >= next_refresh) {
             if w.data.is_empty() { std.sys.Stdio.write_out("\x1b[HBRIDGE / Reading metadata…")? }
             refresh(mut w, pair)
+            if w.page == "cockpit" { load_cockpit(mut w) }
             next_refresh = std.sys.Clock.now() + 60000000000
             pending = true
             reload = false
         }
-        if w.from_inbox && w.page == "list" { restore_inbox_rows(mut w) }
+        if w.remote_alert && (w.page == "inbox" || w.page == "list") { return }
+        if !w.return_page.is_empty() && w.page == "list" { restore_origin_rows(mut w); w.cockpit = Cockpit {} }
         if w.page == "control" && expire_control(mut w.control,std.sys.Clock.now()) { pending = true }
         if !w.demo && (w.page == "list" || w.page == "inbox") && std.sys.Clock.now() >= next_inbox {
             let label = inbox_label(inbox_view(),now_ms()/1000)
@@ -143,7 +149,7 @@ priv fn interact(mut w: Workspace, pair: Pair, listener: i32) needs {
             let heading = if remote && columns > 0 { "${fit_cell("REMOTE · ${w.remote_server}",columns-1)}\x1b[K\r\n" } else { "" }
             let frame = screen(w, columns, height, color).replace("\n", "\x1b[K\r\n")
             std.sys.Stdio.write_out("\x1b[H${heading}${frame}\x1b[K\x1b[J")?
-            w.inbox_shown = w.page == "inbox" && terminal_fits(columns,height)
+            w.list_presented = (w.page == "inbox" || w.page == "cockpit") && terminal_fits(columns,height)
             w.job.shown = w.page == "job" && terminal_fits(columns,height) && job_lines(w.job,columns-1).len() <= height
             w.control.presented = w.page == "control" && control_fits(w.control,columns,height)
             w.nav_presented = w.page == "clients" && terminal_fits(columns,height)
@@ -165,7 +171,23 @@ priv fn interact(mut w: Workspace, pair: Pair, listener: i32) needs {
     }
 }
 
-priv fn run_workspace(simulated: bool, once: bool, server:str = "") needs {
+priv fn workspace_loop(mut w:Workspace,pair:Pair,listener:i32) needs {
+    std.sys.Stdio, std.sys.Tty, std.sys.Poll, std.sys.Signals, std.sys.Clock, std.sys.Fs,
+    std.sys.Process, std.sys.Env, std.sys.Unix, std.os.Libc
+} fails { std.sys.IoError } {
+    loop {
+        interact(mut w,pair,listener)?
+        if w.remote_ref.is_empty() { return }
+        // Let interact restore the terminal before SSH inherits it.
+        let status = monitor_cli(["monitor","connect",w.remote_ref.clone()])
+        w.remote_ref = ""
+        read_inbox(mut w)
+        if status == workspace_not_configured() { w.inbox_message = "Workspace not configured · open i on Mini and select the same # reference" }
+        else if status != 0 { w.inbox_message = "Mini unavailable or alert changed · check monitor status" }
+    }
+}
+
+priv fn run_workspace(simulated: bool, once: bool, server:str = "",target:str = "") needs {
     std.sys.Stdio, std.sys.Tty, std.sys.Poll, std.sys.Signals, std.sys.Clock, std.sys.Fs,
     std.sys.Process, std.sys.Env, std.sys.Unix, std.os.Libc
 } fails { std.sys.IoError } {
@@ -179,9 +201,20 @@ priv fn run_workspace(simulated: bool, once: bool, server:str = "") needs {
         return
     }
     load_settings(mut w)
+    if !target.is_empty() {
+        w.remote_alert = true
+        w.page = "inbox"
+        read_inbox(mut w)
+        w.inbox_at = w.inbox_ids.len()
+        for idx in 0..w.inbox_ids.len() {
+            if w.inbox_ids[idx] == target { w.inbox_at = idx; break }
+        }
+        open_alert(mut w)
+        if w.page == "inbox" { fail std.sys.io_of(std.os.EINVAL,"Alert unavailable") }
+    }
     let instance = std.os.env("BRIDGE_INSTANCE") ?? ""
     if instance.is_empty() {
-        interact(mut w, Pair {}, -1)?
+        workspace_loop(mut w, Pair {}, -1)?
     } else {
         let dir = channel_dir(instance)
         if dir.is_empty() { fail std.sys.io_of(std.os.EINVAL, "instance") }
@@ -191,7 +224,7 @@ priv fn run_workspace(simulated: bool, once: bool, server:str = "") needs {
         let listener = std.sys.Unix.listen_with_mode(socket, 4, 384)?
         defer { std.sys.Fs.close_quiet(move listener) }
         let pair = if !simulated && (std.os.env("BRIDGE_EXPECT_PAIR") ?? "") == "1" { read_pair() } else { Pair {} }
-        interact(mut w, pair, listener.borrow().raw_fd())?
+        workspace_loop(mut w, pair, listener.borrow().raw_fd())?
     }
 }
 

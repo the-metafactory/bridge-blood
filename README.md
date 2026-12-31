@@ -8,6 +8,12 @@ Press **i** on the live list to open the inbox. Select with **j/k** and press **
 
 The optional [Mini monitor and paired laptop receiver](docs/monitor.md) continue when you close Bridge. They use macOS Python 3.9+ and a small signed Swift notification app. The existing non-monitor commands still run in Blood. Notifications require opt-in and macOS permission. See the [design rationale](docs/proactive-monitoring.md).
 
+Press **t** in the inbox to focus on actionable items. Mini tasks can open from the laptop with [separate workspace access](docs/monitor.md#optional-access-to-mini-work).
+
+## Project cockpit
+
+Press **P** from the live list on either Mac. Projects with pending decisions appear first. Select with **j/k**, then **Enter** to see agents, recent work and tracked reviews. Press **Enter** again for details, **b** to step back or **r** to refresh. List filters stay in place. The cockpit uses the reported working directory or project and groups missing associations under Unassigned. Remote directories stay separate. A subdirectory can appear separately from its repository root.
+
 ## Try a simulated workspace
 
 The package pins [Blood v0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25), a pre-alpha toolchain. Install the archive for your host, keep `blood` beside its bundled `std-store` and put its directory on `PATH`. Run these commands from the checkout root. The current target is macOS with a Unix terminal.

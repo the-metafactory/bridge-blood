@@ -1,0 +1,204 @@
+namespace bridge_blood
+
+priv struct Activity {
+    key:str = "", record:str = "", title:str, agent:str = "", at:i64,
+    decision:bool = false, review:bool = false,
+}
+
+priv struct ProjectGroup {
+    name:str, entries:Vec<Activity> = [], agents:Vec<str> = [],
+    tasks:u64 = 0, reviews:u64 = 0, decisions:u64 = 0, latest:i64 = -1,
+}
+
+pub struct Cockpit {
+    groups:Vec<ProjectGroup> = [], selected:u64 = 0, index:u64 = 0,
+    inside:bool = false, warning:str = "",
+}
+
+priv fn project_scope(o:Obs) -> str {
+    if !o.directory.is_empty() {
+        if o.pane.route_label != "" { return "${o.host} · ${o.directory}" }
+        return o.directory.clone()
+    }
+    if o.project == "Unlinked" || o.project.is_empty() { return "Unassigned" }
+    o.project.clone()
+}
+
+priv fn add_activity(mut groups:Map<str,ProjectGroup>,name:str,event:Activity) {
+    let g = groups.remove(name) ?? ProjectGroup {name:name.clone()}
+    if event.review { g.reviews += 1 } else { g.tasks += 1 }
+    if event.decision { g.decisions += 1 }
+    if !event.agent.is_empty() && !g.agents.contains(event.agent) { g.agents.push(event.agent.clone()) }
+    if event.at > g.latest { g.latest = event.at }
+    g.entries.push(event.clone())
+    groups.insert(name.clone(),move g)
+}
+
+priv fn project_groups(rows:Vec<Work>,records:Vec<Follow>,now:i64) -> Vec<ProjectGroup>
+    needs {std.sys.Fs,std.sys.Env,std.os.Libc} {
+    let groups = Map.new<str,ProjectGroup>()
+    for row in rows {
+        let o = row.item.clone()
+        let decision = !o.cached && (o.state == "decision" || o.pending_questions || is_notice(o))
+        let title = "${o.agent} · ${o.host} · ${o.state} · ${o.title}"
+        add_activity(mut groups,project_scope(o),Activity { key:row.key.clone(),title:clean(title),
+            agent:clean(o.agent),at:timestamp(o.updated_at),decision })
+    }
+    for f in records {
+        let item = follow_item(f,now,"")
+        let ready = f.kind == .Review && f.progress != .Verified && valid_report(report_body(f),f).is_some()
+        let status = if ready { "ready · unverified" } else if item.overdue { "overdue" } else { item.status.clone() }
+        let name = if f.repo.is_empty() { "Unassigned" } else { f.repo.clone() }
+        add_activity(mut groups,name,Activity { record:f.id.clone(),review:f.kind == .Review,
+            title:"${item.kind} · $status · ${f.id}",at:if f.finished > f.at { f.finished } else { f.at },
+            decision:ready || item.overdue || f.progress == .Failed || f.progress == .Uncertain })
+    }
+    let result:Vec<ProjectGroup> = []
+    for (_,group) in groups.entries() {
+        let g = group.clone()
+        g.entries.sort_by { a,b =>
+            if a.decision == b.decision { b.at.cmp(a.at) }
+            else if a.decision { .Less } else { .Greater }
+        }
+        result.push(move g)
+    }
+    result.sort_by { a,b =>
+        if a.decisions != b.decisions { b.decisions.cmp(a.decisions) }
+        else if a.latest != b.latest { b.latest.cmp(a.latest) }
+        else { a.name.cmp(b.name) }
+    }
+    result
+}
+
+priv fn entry_index(group:ProjectGroup,prior:Activity,fallback:u64) -> u64 {
+    for j in 0..group.entries.len() {
+        if group.entries[j].key == prior.key && group.entries[j].record == prior.record { return j }
+    }
+    std.num.min(fallback,group.entries.len()-1)
+}
+
+priv fn restore_project_selection(mut next:Cockpit,previous:Cockpit) {
+    if previous.selected >= previous.groups.len() { return }
+    let old = previous.groups[previous.selected].clone()
+    for i in 0..next.groups.len() {
+        let group = next.groups[i].clone()
+        if group.name != old.name { continue }
+        next.selected = i
+        if previous.inside && previous.index < old.entries.len() {
+            next.inside = true
+            next.index = entry_index(group,old.entries[previous.index],previous.index)
+        }
+        return
+    }
+}
+
+priv fn load_cockpit(mut w:Workspace) needs {std.sys.Fs,std.sys.Env,std.os.Libc} {
+    let warnings:Vec<str> = []
+    let records = load_follows(mut warnings) ?? { warnings.push("Tracking unavailable"); [] }
+    let groups = project_groups(w.all,records,w.now)
+    let next = Cockpit {groups:move groups,warning:if warnings.is_empty() { "" } else { "Tracking incomplete" }}
+    restore_project_selection(mut next,w.cockpit)
+    w.cockpit = move next
+    w.page = "cockpit"
+}
+
+priv fn cockpit_key(mut w:Workspace,input:str) -> str
+    needs {std.sys.Env,std.sys.Fs,std.os.Libc,std.sys.Process,std.sys.Clock} {
+    if is_quit(input) { return "quit" }
+    if input == "P" { load_cockpit(mut w); return "draw" }
+    if input == "r" { return "refresh" }
+    let c = w.cockpit.clone()
+    if is_back(input) {
+        if c.inside { w.cockpit.inside = false }
+        else { w.page = "list"; w.cockpit = Cockpit {} }
+        return "draw"
+    }
+    if c.selected >= c.groups.len() { return "draw" }
+    let g = c.groups[c.selected].clone()
+    let n = if c.inside { g.entries.len() } else { c.groups.len() }
+    let at = if c.inside { c.index } else { c.selected }
+    at = move_cursor(input,at,n)
+    if c.inside { w.cockpit.index = at } else { w.cockpit.selected = at }
+    if !w.list_presented || (input != "\r" && input != "\n") { return "draw" }
+    if !c.inside { w.cockpit.inside = true; w.cockpit.index = 0; return "draw" }
+    let event = g.entries[at].clone()
+    if !event.record.is_empty() { alert_note(mut w,alert_record(event.record)); return "draw" }
+    for row in w.all {
+        if row.key == event.key {
+            let target = row.clone()
+            w.inbox_previous = highlighted(w)
+            inspect_target(mut w,target)
+            return "draw"
+        }
+    }
+    w.cockpit.warning = "Work changed · r refresh"
+    "draw"
+}
+
+priv fn cockpit_screen(w:Workspace,width:u64,height:u64,color:bool) -> str {
+    let c = w.cockpit.clone()
+    let title = "BRIDGE / PROJECTS"
+    let rows:Vec<str> = []
+    let at = if c.inside { c.index } else { c.selected }
+    let agents = "No projects observed"
+    let summary = ""
+    if c.selected < c.groups.len() {
+        let g = c.groups[c.selected].clone()
+        agents = "Agents · ${std.text.join(g.agents,", ")}"
+        summary = "${g.decisions} pending · ${g.tasks} tasks · ${g.reviews} reviews · latest ${age_label(g.latest,w.now)}"
+        if c.inside {
+            title.push(" / ${clean(g.name)}")
+            for event in g.entries {
+                let mark = if event.decision { "!" } else { " " }
+                rows.push("$mark ${age_label(event.at,w.now)} · ${event.title}")
+            }
+        } else {
+            for group in c.groups {
+                rows.push("${group.decisions} pending · ${age_label(group.latest,w.now)} · ${clean(group.name)}")
+            }
+        }
+    }
+    let out:Vec<str> = [decorate(fit_cell(title,width),115,color)]
+    let count = height-5
+    let start = if at >= count { at+1-count } else { 0 }
+    for i in start..start+count {
+        let mark = if i == at { "> " } else { "  " }
+        out.push(if i < rows.len() { fit_cell("$mark${rows[i]}",width) } else { "" })
+    }
+    out.push(decorate(fit_cell(summary,width),215,color))
+    out.push(fit_cell(agents,width))
+    out.push(fit_cell(c.warning,width))
+    out.push(decorate(fit_cell("Enter open  j/k move  r refresh  b back",width),115,color))
+    std.text.join(out,"\n")
+}
+
+test "project decisions lead, separate checkout paths stay separate and back restores filters" {
+    provide {std.sys.Host,std.os.Libc} {
+        let first = Obs { source:"rex",host:"Mini",id:"first",directory:"/one/app",project:"app",title:"Visible",state:"working" }
+        let other = Obs { source:"rex",host:"Mini",id:"other",directory:"/two/app",project:"app",title:"Blocked",state:"decision",agent:"Codex" }
+        let w = Workspace {filters:Filters {query:"Visible"},pin:"keep"}
+        replace_data(mut w,[Reading {coverage:"ready",items:[first,other]}])
+        let before = highlighted(w)
+        let record = Follow {kind:.Project,id:"rec",owner:"example",repo:"/two/app",at:1,progress:.Launched}
+        let groups = project_groups(w.all,[record],w.now)
+        assert groups.len() == 2 && groups[0].name == "/two/app"
+        assert groups[0].tasks == 2 && groups[0].decisions == 1
+        w.cockpit = Cockpit {groups:move groups}
+        w.page = "cockpit"
+        assert screen(w,100,20,false).contains("Codex")
+        let _ = terminal_keys(mut w,"\r")
+        assert !w.cockpit.inside
+        w.list_presented = true
+        let _ = terminal_keys(mut w,"\r")
+        assert w.cockpit.inside
+        let _ = terminal_keys(mut w,"\r")
+        assert w.page == "detail" && w.rows[w.selected].item.id == "other"
+        let _ = terminal_keys(mut w,"b")
+        assert w.page == "cockpit" && w.cockpit.inside
+        load_cockpit(mut w)
+        assert w.cockpit.inside && w.cockpit.groups[w.cockpit.selected].name == "/two/app"
+        let _ = terminal_keys(mut w,"b")
+        let _ = terminal_keys(mut w,"b")
+        assert w.page == "list" && highlighted(w) == before && w.pin == "keep"
+    }
+}

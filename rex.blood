@@ -29,7 +29,8 @@ priv fn observe_fields(host:str,p:Pane,status:std.json.Cursor,proc:std.json.Curs
     if pid == 0 || name == "" { return item }
     item.foreground_pid = pid
     item.foreground_name = name.clone()
-    let parts = jtext(fg,"cwd").split("/")
+    item.directory = jtext(fg,"cwd")
+    let parts = item.directory.split("/")
     if parts.len() > 0 && !parts[parts.len()-1].is_empty() { item.project = clean(parts[parts.len()-1]) }
     item.agent = clean(name)
     item.detail = "Program status unavailable"
@@ -448,7 +449,15 @@ priv fn inventory(host:str,pair:Pair,server:str,remote:str,start:u64) -> Reading
         }
     }
     if remote == "" { collect_panes(mut result,targets,start) }
+    let missing:u64 = 0
+    let limited:u64 = 0
+    for item in result.items {
+        if item.foreground_pid == 0 { missing += 1 }
+        else if item.state == "limited" { limited += 1 }
+    }
     result.message = "${result.items.len()} terminal panes"
+    if missing > 0 { result.message.push(" · $missing without verified foreground") }
+    if limited > 0 { result.message.push(" · $limited without current program status") }
     result
 }
 
