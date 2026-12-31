@@ -7,13 +7,13 @@ RECHECK_AFTER = 55
 RULES = {
     "silent": (0, "Still quiet", "Inspect activity and any wait before deciding whether to resume"),
     "overdue": (0, "Review still overdue", "Inspect the reviewer and report before requesting another review"),
-    "uncertain": (3600, "Unconfirmed for 1h", "Check the receipt and queue before sending anything again"),
-    "question": (DAY, "Question open 24h", "Read the latest turn and answer the outstanding question"),
-    "decision": (DAY, "Decision open 24h", "Inspect the current blocker and decide what should proceed"),
-    "notice": (DAY, "Notice open 24h", "Check the worker and its owner before choosing a recovery action"),
-    "failure": (DAY, "Failure open 24h", "Inspect failure evidence and check for a replacement attempt before retrying"),
-    "interrupted": (DAY, "Interruption open 24h", "Inspect the stopped turn and decide whether to delegate the remaining work"),
-    "ready": (DAY, "Review ready 24h", "Verify the report against the current revision before accepting it"),
+    "uncertain": (3600, "Unconfirmed for", "Check the receipt and queue before sending anything again"),
+    "question": (DAY, "Question open", "Read the latest turn and answer the outstanding question"),
+    "decision": (DAY, "Decision open", "Inspect the current blocker and decide what should proceed"),
+    "notice": (DAY, "Notice open", "Check the worker and its owner before choosing a recovery action"),
+    "failure": (DAY, "Failure open", "Inspect failure evidence and check for a replacement attempt before retrying"),
+    "interrupted": (DAY, "Interruption open", "Inspect the stopped turn and decide whether to delegate the remaining work"),
+    "ready": (DAY, "Review ready", "Verify the report against the current revision before accepting it"),
 }
 
 
@@ -37,4 +37,6 @@ def intervention(item, actionable):
     seen = item["seen"]
     if seen-item["opened"] < age or seen-item["watchSince"] < RECHECK_AFTER:
         return None
+    if age:
+        reason = f"{reason} {age // 3600}h"
     return reason, next_step
