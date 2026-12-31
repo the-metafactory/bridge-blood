@@ -172,9 +172,10 @@ def display_path(path, cwd):
     return clean(path, 240, pattern=PATH_SECRET)
 
 
+COMMAND_TAGS = ("<command-name>", "<command-message>")
+COMMAND_ENDS = ("<local-command-stdout>", "[Request interrupted")
 WRAPPERS = ("<environment_context>", "# AGENTS.md", "<system-reminder>", "<permissions instructions>",
-            "<skills_instructions>", "<subagent_notification>", "<command-name>", "<command-message>",
-            "<local-command-stdout>", "[Request interrupted")
+            "<skills_instructions>", "<subagent_notification>") + COMMAND_TAGS + COMMAND_ENDS
 
 
 def pending_command(text, stamp):
@@ -210,9 +211,9 @@ def rollup(rows, agent, partial=False, cwd=""):
         if agent == "claude":
             if isinstance(question, str) and question.strip():
                 text = question.lstrip()
-                if text.startswith(("<command-name>", "<command-message>")):
+                if text.startswith(COMMAND_TAGS):
                     pending = pending_command(text, stamp)
-                elif text.startswith(("<local-command-stdout>", "[Request interrupted")):
+                elif text.startswith(COMMAND_ENDS):
                     pending = None
             elif kind == "assistant" and pending:
                 # Only an assistant response confirms the command started work.
@@ -331,13 +332,18 @@ def watch():
                 return
 
 
+PANE_FIELDS = 5
+ACTIVITY_PANES = 50
+
+
 def main(args):
     if args == ["watch"]:
         watch()
-    elif args[0] == "session" and len(args) == 6:
+    elif args[0] == "session" and len(args) == 1+PANE_FIELDS:
         print(json.dumps(inspect(args[1:])[0]))
-    elif args[0] == "timeline" and len(args)%5 == 1:
-        groups = [args[i:i+5] for i in range(1,min(len(args),251),5)]
+    elif args[0] == "timeline" and len(args)%PANE_FIELDS == 1:
+        stop = min(len(args), 1+ACTIVITY_PANES*PANE_FIELDS)
+        groups = [args[i:i+PANE_FIELDS] for i in range(1,stop,PANE_FIELDS)]
         with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
             snapshots = list(pool.map(inspect, groups))
         unavailable = sum(bool(result.get("unavailable")) for result, _ in snapshots)

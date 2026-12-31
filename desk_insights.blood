@@ -82,12 +82,15 @@ priv fn insight_lines(w:Workspace,width:u64) -> Vec<str> {
     lines
 }
 
+priv fn activity_panes() -> u64 { 50 }
+
 priv fn collect_activity(w:Workspace) -> DeskActivity needs {std.sys.Process} {
     let feed = DeskActivity {open:true}
     let args:Vec<str> = ["insights","timeline"]
+    let count:u64 = 0
     for row in w.rows {
         for o in row.observations {
-            if local_insight(o) && args.len() < 252 { insight_args(mut args,o) }
+            if local_insight(o) && count < activity_panes() { insight_args(mut args,o); count += 1 }
         }
     }
     let body = insight_call(args,3000000000)
@@ -160,7 +163,7 @@ priv fn desk_activity_screen(w:Workspace,width:u64,height:u64,color:bool) -> str
     for _ in out.len()..height-2 { out.push("") }
     let note = if !feed.notice.is_empty() { feed.notice.clone() }
         else if feed.unavailable > 0 { "Transcripts unavailable · ${feed.unavailable}" }
-        else { "Visible local sessions · up to 50" }
+        else { "Visible local sessions · up to ${activity_panes()}" }
     out.push(fit_cell(note,width))
     out.push(decorate(fit_cell("j/k move  Enter session  Esc back  r refresh",width),115,color))
     std.text.join(out,"\n")
