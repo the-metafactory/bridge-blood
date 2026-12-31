@@ -65,15 +65,22 @@ priv fn desk_queue_cell(w:Workspace,idx:u64,left:u64,color:bool) -> str {
     if idx == w.selected { decorate(cell,115,color) } else { move cell }
 }
 
-priv fn desk_left(width:u64) -> u64 {
-    if width >= 72 { std.num.min(width/3,38) } else { 0 }
+priv struct DeskLayout {
+    left:u64, right:u64, visible:u64, count:u64, footer:Vec<str>,
+}
+
+priv fn desk_layout(w:Workspace,width:u64,height:u64) -> DeskLayout {
+    let left:u64 = if width >= 72 { std.num.min(width/3,38) } else { 0 }
+    let right = if left > 0 { width-left-3 } else { width }
+    let footer = desk_footer(w,width)
+    let count = std.num.min(footer.len(),height-5)
+    DeskLayout {left,right,visible:height-count-2,count,footer}
 }
 
 priv fn desk_clamp(mut w:Workspace,width:u64,height:u64) {
-    let left = desk_left(width)
-    let right = if left > 0 { width-left-3 } else { width }
-    let visible = height-2-std.num.min(desk_footer(w,width).len(),height-5)
-    let n = desk_thread(w,right).len()
+    let layout = desk_layout(w,width,height)
+    let visible = layout.visible
+    let n = desk_thread(w,layout.right).len()
     w.desk.scroll = if n > visible { std.num.min(w.desk.scroll,n-visible) } else { 0 }
 }
 
@@ -86,14 +93,15 @@ priv fn desk_screen(w:Workspace,width:u64,height:u64,color:bool) -> str {
     if filtering(w.filters) { heading.push(" · filtered") }
     if !w.pin.is_empty() { heading.push(" · pinned") }
     let out:Vec<str> = [decorate(fit_cell(heading,width),115,color)]
-    let footer = desk_footer(w,width)
-    if w.page == .Compose && w.composer.stage == .Direct && footer.len()+5 > height {
+    let layout = desk_layout(w,width,height)
+    let footer = layout.footer
+    let count = layout.count
+    if w.page == .Compose && w.composer.stage == .Direct && footer.len() > count {
         return direct_screen(w.composer,width,height)
     }
-    let count = std.num.min(footer.len(),height-5)
-    let h = height-count-2
-    let left = desk_left(width)
-    let right = if left > 0 { width-left-3 } else { width }
+    let h = layout.visible
+    let left = layout.left
+    let right = layout.right
     let name = if w.selected < w.rows.len() {
         let o = w.rows[w.selected].item
         "${o.agent} · ${o.host} · ${o.project} · ${o.title}"
