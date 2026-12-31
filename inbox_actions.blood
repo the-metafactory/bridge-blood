@@ -74,7 +74,7 @@ priv fn propose_alert_job(mut w:Workspace,link:std.json.Cursor,review:bool)
     job.editing = !review
     w.inbox_message = ""
     w.job = move job
-    w.page = "job"
+    w.page = .Job
 }
 
 priv fn inbox_action(mut w:Workspace,input:str)
@@ -104,7 +104,7 @@ priv fn answer_alert(mut w:Workspace,link:std.json.Cursor)
     if jtext(link,"page") != "task" || jtext(link,"source") != "rex" ||
         !(link.bool_or("question",false) ?? false) { return }
     open_alert_task(mut w,link,alert_readings(link))
-    if w.page == "detail" { start_composer(mut w) }
+    if w.page == .Detail { start_composer(mut w) }
 }
 
 priv fn retry_alert(mut w:Workspace,link:std.json.Cursor)
@@ -112,7 +112,7 @@ priv fn retry_alert(mut w:Workspace,link:std.json.Cursor)
     w.inbox_message = "Retry needs a failed or parked Ranger worker"
     if jtext(link,"page") != "task" || jtext(link,"source") != "ranger" { return }
     open_alert_task(mut w,link,alert_readings(link))
-    if w.page != "detail" { return }
+    if w.page != .Detail { return }
     let key = highlighted(w)
     let reason = begin_control(mut w,key,.Resume,false)
     if !reason.is_empty() { w.notice = move reason }

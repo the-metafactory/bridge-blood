@@ -5,7 +5,7 @@ priv fn refresh(mut w: Workspace, pair: Pair) needs {std.sys.Clock, std.sys.Env,
     w.now = now_ms()
     replace_data(mut w, data)
     track_resumption(mut w)
-    if !w.demo && w.page == "list" { w.review_alert = review_alert() }
+    if !w.demo && w.page == .List { w.review_alert = review_alert() }
 }
 
 priv fn terminal_keys(mut w: Workspace, input: str) -> str needs {std.sys.Fs, std.sys.Env, std.os.Libc, std.sys.Clock, std.sys.Process} {
@@ -13,33 +13,33 @@ priv fn terminal_keys(mut w: Workspace, input: str) -> str needs {std.sys.Fs, st
         refuse_confirmation(mut w)
         return "draw"
     }
-    if w.return_page == "inbox" && confirms_action(w,input) && !alert_task_current(w) {
+    if w.return_page == .Some(.Inbox) && confirms_action(w,input) && !alert_task_current(w) {
         refuse_confirmation(mut w,"Alert changed or offline · nothing sent")
         return "draw"
     }
-    if !w.demo && (w.page == "cockpit" || (w.page == "list" && input == "P")) {
+    if !w.demo && (w.page == .Cockpit || (w.page == .List && input == "P")) {
         return cockpit_key(mut w,input)
     }
-    if w.page == "alert" { return alert_key(mut w,input) }
-    if !w.return_page.is_empty() && (w.page == "detail" || w.page == "sources" || w.page == "sleep") &&
+    if w.page == .Alert { return alert_key(mut w,input) }
+    if w.return_page.is_some() && (w.page == .Detail || w.page == .Sources || w.page == .Sleep) &&
         is_back(input) { return return_to_origin(mut w) }
-    if !w.demo && (w.page == "inbox" || (w.page == "list" && input == "i")) { return inbox_key(mut w,input) }
-    if w.page == "job" { return job_key(mut w,input) }
-    if history_page(w.page) || ((input == "u" || input == "h") && w.page == "list" && !w.demo) {
+    if !w.demo && (w.page == .Inbox || (w.page == .List && input == "i")) { return inbox_key(mut w,input) }
+    if w.page == .Job { return job_key(mut w,input) }
+    if history_page(w.page) || ((input == "u" || input == "h") && w.page == .List && !w.demo) {
         return history_keys(mut w,input)
     }
-    if w.page == "control" {
+    if w.page == .Control {
         if input == "\x03" || input == "\x04" { return "quit" }
         return control_input(mut w,input)
     }
-    if w.page == "detail" && (input == "D" || input == "R" || input == "X") {
+    if w.page == .Detail && (input == "D" || input == "R" || input == "X") {
         let action:ControlAction = if input == "D" { .Gate } else if input == "R" { .Resume } else { .Stop }
         let target = highlighted(w)
         let reason = begin_control(mut w, target, action, false)
         if !reason.is_empty() { w.notice = move reason }
         return "draw"
     }
-    if w.page == "compose" && w.composer.stage == "direct" &&
+    if w.page == .Compose && w.composer.stage == .Direct &&
         input != "y" && input != "b" && input != "\x1b" && input != "\x03" && input != "\x04" {
         return "draw"
     }
@@ -52,27 +52,27 @@ priv fn terminal_keys(mut w: Workspace, input: str) -> str needs {std.sys.Fs, st
         }
         let k = input[start..i].clone()
         if k == "\x03" || k == "\x04" { return "quit" }
-        if w.page == "compose" {
+        if w.page == .Compose {
             if compose_key(mut w, k) { return "draw" }
             continue
         }
-        if k == "a" && (w.page == "detail" || (w.page == "list" && !w.composer.key.is_empty())) {
+        if k == "a" && (w.page == .Detail || (w.page == .List && !w.composer.key.is_empty())) {
             start_composer(mut w)
             return "draw"
         }
-        if k == "q" && w.page != "search" { return "quit" }
-        if k == "r" && w.page != "filters" && w.page != "search" { return "refresh" }
-        if k == "o" && w.page == "detail" {
+        if k == "q" && w.page != .Search { return "quit" }
+        if k == "r" && w.page != .Filters && w.page != .Search { return "refresh" }
+        if k == "o" && w.page == .Detail {
             let notice = open_rex(mut w)
             w.notice = move notice
             if !w.nav_choices.is_empty() {
-                w.page = "clients"
+                w.page = .Clients
                 w.nav_presented = false
             } else { w.offset = 0 }
             // Never interpret a pasted or buffered Enter as confirmation.
             return "draw"
         }
-        if w.page == "clients" && (k == "\r" || k == "\n") {
+        if w.page == .Clients && (k == "\r" || k == "\n") {
             if w.nav_presented && w.nav_index < w.nav_choices.len() {
                 let failure = if w.nav_from_composer { recheck_questions(w) } else { "" }
                 if w.nav_from_composer && failure.is_empty() { w.composer.approved = true }
@@ -83,10 +83,10 @@ priv fn terminal_keys(mut w: Workspace, input: str) -> str needs {std.sys.Fs, st
             }
             return "draw"
         }
-        let entering = w.page == "list" && (k == "\r" || k == "\n")
+        let entering = w.page == .List && (k == "\r" || k == "\n")
         key(mut w, k)
-        if w.remote_alert && w.page == "list" { return "quit" }
-        if entering && w.page == "detail" && !w.demo { load_recent(mut w) }
+        if w.remote_alert && w.page == .List { return "quit" }
+        if entering && w.page == .Detail && !w.demo { load_recent(mut w) }
         if w.dirty { save_settings(mut w) }
     }
     "draw"
@@ -94,11 +94,11 @@ priv fn terminal_keys(mut w: Workspace, input: str) -> str needs {std.sys.Fs, st
 
 priv fn approval_shown(w: Workspace) -> bool {
     match w.page {
-        "job" => w.job.shown,
-        "control" => w.control.presented,
-        "clients" => w.nav_presented,
-        "compose" => w.composer.presented &&
-            (w.composer.stage == "direct" || w.composer.stage == "confirm" || w.composer.stage == "discard"),
+        .Job => w.job.shown,
+        .Control => w.control.presented,
+        .Clients => w.nav_presented,
+        .Compose => w.composer.presented &&
+            (w.composer.stage == .Direct || w.composer.stage == .Confirm || w.composer.stage == .Discard),
         _ => false,
     }
 }
@@ -141,27 +141,27 @@ priv fn interact(mut w: Workspace, pair: Pair, listener: i32) needs {
     let previous: u64 = 0
     let events: Vec<std.sys.PollEvent> = []
     let pending = true
-    let reload = w.page == "list"
+    let reload = w.page == .List
     let next_inbox:u64 = 0
     let next_refresh: u64 = 0
     while true {
         if std.sys.Signals.try_recv(signals)? is .Some(_) { break }
-        if reload || (!w.demo && (w.page == "list" || w.page == "sleep") && std.sys.Clock.now() >= next_refresh) {
+        if reload || (!w.demo && (w.page == .List || w.page == .Sleep) && std.sys.Clock.now() >= next_refresh) {
             if w.data.is_empty() { std.sys.Stdio.write_out("\x1b[HBRIDGE / Reading metadata…")? }
             refresh(mut w, pair)
-            if w.page == "cockpit" { load_cockpit(mut w) }
+            if w.page == .Cockpit { load_cockpit(mut w) }
             next_refresh = std.sys.Clock.now() + 60000000000
             pending = true
             reload = false
         }
-        if w.remote_alert && (w.page == "inbox" || w.page == "list") { return }
-        if !w.return_page.is_empty() && w.page == "list" { restore_origin_rows(mut w); w.cockpit = Cockpit {} }
-        if w.page == "control" && expire_control(mut w.control,std.sys.Clock.now()) { pending = true }
-        if !w.demo && (w.page == "list" || w.page == "inbox") && std.sys.Clock.now() >= next_inbox {
+        if w.remote_alert && (w.page == .Inbox || w.page == .List) { return }
+        if w.return_page.is_some() && w.page == .List { restore_origin_rows(mut w); w.cockpit = Cockpit {} }
+        if w.page == .Control && expire_control(mut w.control,std.sys.Clock.now()) { pending = true }
+        if !w.demo && (w.page == .List || w.page == .Inbox) && std.sys.Clock.now() >= next_inbox {
             let label = inbox_label(inbox_view(),now_ms()/1000)
             if w.inbox_banner != label {
                 w.inbox_banner = move label
-                if w.page == "inbox" { w.inbox_message = "Inbox updated · r refresh" }
+                if w.page == .Inbox { w.inbox_message = "Inbox updated · r refresh" }
                 pending = true
             }
             next_inbox = std.sys.Clock.now()+3000000000
@@ -181,11 +181,11 @@ priv fn interact(mut w: Workspace, pair: Pair, listener: i32) needs {
             let heading = if remote && columns > 0 { "${fit_cell("REMOTE · ${w.remote_server}",columns-1)}\x1b[K\r\n" } else { "" }
             let frame = screen(w, columns, height, color).replace("\n", "\x1b[K\r\n")
             std.sys.Stdio.write_out("\x1b[H${heading}${frame}\x1b[K\x1b[J")?
-            w.list_presented = (w.page == "inbox" || w.page == "cockpit") && terminal_fits(columns,height)
-            w.job.shown = w.page == "job" && terminal_fits(columns,height) && job_lines(w.job,columns-1).len() <= height
-            w.control.presented = w.page == "control" && control_fits(w.control,columns,height)
-            w.nav_presented = w.page == "clients" && terminal_fits(columns,height)
-            w.composer.presented = w.page == "compose" && composer_fits(w,columns,height)
+            w.list_presented = (w.page == .Inbox || w.page == .Cockpit) && terminal_fits(columns,height)
+            w.job.shown = w.page == .Job && terminal_fits(columns,height) && job_lines(w.job,columns-1).len() <= height
+            w.control.presented = w.page == .Control && control_fits(w.control,columns,height)
+            w.nav_presented = w.page == .Clients && terminal_fits(columns,height)
+            w.composer.presented = w.page == .Compose && composer_fits(w,columns,height)
             if !approving && approval_shown(w) && discard_early_keys(mut poll)? { return }
             previous = dims
             pending = false
@@ -236,14 +236,14 @@ priv fn run_workspace(simulated: bool, once: bool, server:str = "",target:str = 
     load_settings(mut w)
     if !target.is_empty() {
         w.remote_alert = true
-        w.page = "inbox"
+        w.page = .Inbox
         read_inbox(mut w)
         w.inbox_at = w.inbox_ids.len()
         for idx in 0..w.inbox_ids.len() {
             if w.inbox_ids[idx] == target { w.inbox_at = idx; break }
         }
         open_alert(mut w)
-        if w.page == "inbox" { fail std.sys.io_of(std.os.EINVAL,"Alert unavailable") }
+        if w.page == .Inbox { fail std.sys.io_of(std.os.EINVAL,"Alert unavailable") }
     }
     let instance = std.os.env("BRIDGE_INSTANCE") ?? ""
     if instance.is_empty() {
@@ -267,22 +267,22 @@ test "client confirmation waits for a displayed choice and consumes only one Ent
         key(mut w, "\r")
         let app = NavChoice { id: "a", label: "Tablet", key: highlighted(w), origin: Pane {}, target: Pane {} }
         w.nav_choices = [app.clone(), NavChoice { id: "b", label: "Desktop", ..app }]
-        w.page = "clients"
+        w.page = .Clients
         let _ = terminal_keys(mut w, "\r")
-        assert w.page == "clients" && w.nav_choices.len() == 2
+        assert w.page == .Clients && w.nav_choices.len() == 2
         w.nav_presented = true
         let _ = terminal_keys(mut w, "j\r")
-        assert w.page == "clients" && w.nav_index == 1 && !w.nav_presented
+        assert w.page == .Clients && w.nav_index == 1 && !w.nav_presented
         w.nav_presented = true
         let _ = terminal_keys(mut w, "\rb")
-        assert w.page == "detail" && w.nav_choices.is_empty()
+        assert w.page == .Detail && w.nav_choices.is_empty()
         assert w.notice.contains("Demo")
     }
 }
 
 test "every reply approval starts unshown so early keys are discarded" {
-    let w = Workspace { page:"compose" }
-    for stage in ["direct","confirm","discard"] {
+    let w = Workspace { page:.Compose }
+    for stage in [Stage.Direct,Stage.Confirm,Stage.Discard] {
         w.composer.presented = true
         compose_stage(mut w,stage)
         assert !approval_shown(w)

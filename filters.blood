@@ -1,10 +1,10 @@
 namespace bridge_blood
 
-pub fn label(state: str) -> str {
+pub fn label(state: WorkState) -> str {
     match state {
-        "decision" => "Needs you", "review" => "Review", "working" => "Working",
-        "waiting" => "Waiting", "archived" => "Archived", "idle" => "Idle",
-        "dormant" => "Dormant", _ => "Limited",
+        .Decision => "Needs you", .Review => "Review", .Working => "Working",
+        .Waiting => "Waiting", .Archived => "Archived", .Idle => "Idle",
+        .Dormant => "Dormant", .Limited => "Limited",
     }
 }
 
@@ -84,7 +84,7 @@ pub fn matches(row: Work, filters: Filters) -> bool {
 pub fn is_context(row: Work) -> bool {
     if row.observations.is_empty() { return false }
     for o in row.observations {
-        if o.source != "soma" || o.state != "limited" || !o.work_id.trim().is_empty() ||
+        if o.source != "soma" || o.state != .Limited || !o.work_id.trim().is_empty() ||
             !o.pane.block.is_empty() || o.cached || !o.notice_status.is_empty() { return false }
     }
     true
@@ -110,16 +110,16 @@ test "clean and search" {
 test "status facets and search follow visible tags without rewriting wire states" {
     let w = workspace(false)
     replace_data(mut w, [Reading { items: [
-        Obs { source: "rex", state: "review", detail: "Turn finished" },
-        Obs { source: "ranger", state: "limited", detail: "awaiting-merge · ownership unknown" },
-        Obs { source: "ranger", id: "parked", state: "limited", notice_status: "parked" },
+        Obs { source: "rex", state: .Review, detail: "Turn finished" },
+        Obs { source: "ranger", state: .Limited, detail: "awaiting-merge · ownership unknown" },
+        Obs { source: "ranger", id: "parked", state: .Limited, notice_status: "parked" },
     ] }])
     for tag in ["Finished", "Turn ended", "Merge wait", "Notice"] {
         let rows = w.all.filter { row => matches(row, Filters { status: tag.clone() }) }
         assert rows.len() == 1
         assert matches(rows[0], Filters { query: std.text.lower(tag) })
         let original = if tag == "Finished" || tag == "Turn ended" { "review" } else { "limited" }
-        assert !matches(rows[0], Filters { status: label(original) })
+        assert !matches(rows[0], Filters { status: if original == "review" { "Review" } else { "Limited" } })
         let inspected = std.json.Value.parse(reply(w, ["inspect", rows[0].key.clone()]))?
         assert inspected.get("item")?.get("state")?.as_str() == .Some(original)
     }

@@ -17,10 +17,10 @@ CODEX = runpy.run_path(str(ROOT/"scripts/check-delivery-codex.py"))
 READING = '''
     let host = "11111111-1111-4111-8111-111111111111"
     let pane = Pane {server:host.clone(), session:"session:$host",window:"window:$host",block:"block:$host"}
-    let record = Obs {source:"rex", title:"Synthetic", id:"fixture", state:"decision", host:"Fixture",
+    let record = Obs {source:"rex", title:"Synthetic", id:"fixture", state:.Decision, host:"Fixture",
         agent:"Codex", monitor_status:"done", session_id:pane.session.clone(), foreground_name:"codex", foreground_pid:11, pending_questions:true, pane,
         updated_at:"STAMP"}
-    let data: Vec<Reading> = [Reading {source:"rex",host:"Fixture",coverage:"ready",items:[record]}]
+    let data: Vec<Reading> = [Reading {source:"rex",host:"Fixture",coverage:.Ready,items:[record]}]
 '''
 
 FIXTURE = r'''

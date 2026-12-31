@@ -99,7 +99,7 @@ pub fn serve_query(mut w: Workspace, listener: i32) -> bool
     let args = std.json.decode<Vec<str>>(line) ?? []
     if args.is_empty() || args.len() > 8 { return false }
     if args[0] == "draft-request" || args[0] == "draft-offer" {
-        let before = w.composer.stage.clone()
+        let before = w.composer.stage
         let draft = draft_reply(mut w, args)
         transmit(fd, "$draft\n") ?? ()
         return before != w.composer.stage

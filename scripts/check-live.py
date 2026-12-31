@@ -28,10 +28,10 @@ print(json.dumps(dict(session_id="session:"+server,initial_windows=[dict(block_i
 LOCAL_TURN = """
     let host = "SERVER"
     let pane = Pane {server:host.clone(),session:"session:$host",window:"window:$host",block:"block:$host"}
-    let item = Obs {source:"rex",id:"task-id",host:"Fixture",state:"review",foreground_pid:42,
+    let item = Obs {source:"rex",id:"task-id",host:"Fixture",state:.Review,foreground_pid:42,
         session_id:pane.session.clone(),pane,updated_at:"2026-01-01T00:00:00Z",monitor_status:"done",
         directory:REPOSITORY}
-    [Reading {source:"rex",host:"Fixture",coverage:"ready",items:[item]}]
+    [Reading {source:"rex",host:"Fixture",coverage:.Ready,items:[item]}]
 """
 
 SSH = '''
@@ -74,7 +74,7 @@ class Fixture:
                 reading = LOCAL_TURN.replace("SERVER",SERVER).replace("REPOSITORY",json.dumps(str(self.home/"repos"/"Test project")))
                 text=text.replace("    live(read_pair(),label)",reading)
             if src.name=="terminal.blood":
-                text=text.replace("else { live(pair) }",'else { let fixtures:Vec<Reading> = [Reading {source:"rex",coverage:"unavailable"}]; fixtures }')
+                text=text.replace("else { live(pair) }",'else { let fixtures:Vec<Reading> = [Reading {source:"rex",coverage:.Unavailable}]; fixtures }')
             (self.home/src.name).write_text(text)
         subprocess.run(["blood","build","-o","probe"],cwd=self.home,check=True)
 
