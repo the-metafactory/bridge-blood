@@ -284,10 +284,13 @@ def watch_disconnect():
     assert disconnected(480) == [ref]
     source.update(rows=[row])
     assert not disconnected(540)
-    row.update(status="done",state="review",at=(now+600)*1000)
-    assert not disconnected(600)
+    row.update(session="other-session")
+    assert not disconnected(600) and not disconnected(660)
+    assert len(state["agents"]) == 1
+    row.update(status="done",state="review",at=(now+720)*1000)
+    assert not disconnected(720)
     source.update(rows=[])
-    assert not disconnected(660) and not disconnected(720)
+    assert not disconnected(780) and not disconnected(840)
 
 
 def waiting_and_stalls():

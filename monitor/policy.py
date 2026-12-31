@@ -216,9 +216,7 @@ def watch_scope(src):
     return token(src["host"], src.get("label", ""), src["server"])
 
 
-def agent_facts(state, sample, now):
-    """Two consecutive inventories must agree before reporting a lost worker."""
-    watches = state.setdefault("agents", {})
+def record_watches(watches, sample, now):
     current = {}
     for src in sample["sources"]:
         if src["source"] != "rex" or src["coverage"] == "unavailable" or not src.get("server"):
@@ -230,10 +228,17 @@ def agent_facts(state, sample, now):
             if (row["status"] not in ("working", "blocked") or not row["pid"]
                     or not 0 < row["at"] <= now*1000):
                 continue
-            key = token(scope, row["id"], row["session"], row["pid"])
+            key = token(scope, row["id"], row["pid"])
             watches[key] = dict(scope=scope, pane=row["id"], pid=row["pid"],
-                                session=row["session"], seen=now, title=clean(row["title"]))
+                                seen=now, title=clean(row["title"]))
 
+    return current
+
+
+def agent_facts(state, sample, now):
+    """Two consecutive inventories must agree before reporting a lost worker."""
+    watches = state.setdefault("agents", {})
+    current = record_watches(watches, sample, now)
     for key, watch in list(watches.items()):
         subject = token("disconnect", key)
         if now-watch["seen"] >= WATCH_TTL:
@@ -242,7 +247,7 @@ def agent_facts(state, sample, now):
             continue
         src, rows = current.get(watch["scope"], ({}, {}))
         row = rows.get(watch["pane"])
-        if row and row["session"] == watch["session"] and row["pid"] == watch["pid"]:
+        if row and row["pid"] == watch["pid"]:
             watch.pop("missing", None)
             if row["status"] and 0 < row["at"] <= now*1000:
                 if row["status"] not in ("working", "blocked"):

@@ -11,6 +11,7 @@ from collector import BINARY
 from policy import daytime, is_fresh, ZONE, START_HOUR, END_HOUR
 from storage import ROOT, read, save
 
+DELIVERED = "delivered to Notification Center"  # Ivy.swift verifyDelivery receipt
 HERE = Path(__file__).resolve().parent
 APP = ROOT/"Bridge Ivy.app"
 LABEL = "org.metafactory.bridge-blood.monitor"
@@ -75,7 +76,7 @@ def native(urgent, brief):
 
 def record_receipt(cache, result):
     cache["status"] = result
-    if result == "delivered to Notification Center":
+    if result == DELIVERED:
         cache["confirmed"] = cache.get("at", 0)
     save("presentation.json", cache)
 

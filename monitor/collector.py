@@ -56,6 +56,21 @@ def observation(row):
     return row["id"], row["session"], row["pid"], row["at"], row["status"]
 
 
+def supersedes(old, src):
+    if old["coverage"] != "partial" or src["coverage"] != "ready":
+        return False
+    refreshed = {observation(r):r for r in src["rows"] if r["status"]}
+    for row in old["rows"]:
+        if not row["status"]:
+            continue
+        new = refreshed.get(observation(row))
+        if not new or (row["question"] and not new["question"]):
+            return False
+        if verified_question_check(row) and not verified_question_check(new):
+            return False
+    return True
+
+
 def retry_rex(sources):
     # A cold connection can miss the dashboard's short deadline. Keep verified
     # results, filling only missing Rex evidence within the sample budget.
@@ -78,15 +93,10 @@ def retry_rex(sources):
             continue
         # Repair transient process/status probe failures with a coherent inventory.
         # Don't lose confirmed reports or combine two turns from a reused pane.
-        reports = {observation(r) for r in old["rows"] if r["status"]}
-        refreshed = {observation(r):r for r in src["rows"] if r["status"]}
-        verified = {key:r for key,r in refreshed.items() if verified_question_check(r)}
-        confirmed = {observation(r) for r in old["rows"] if verified_question_check(r)}
-        if (old["coverage"] == "partial" and src["coverage"] == "ready"
-                and reports <= refreshed.keys() and confirmed <= verified.keys()
-                and all(verified[observation(r)]["question"] for r in old["rows"] if r["question"])):
+        if supersedes(old, src):
             old.update(src)
             continue
+        verified = {observation(r):r for r in src["rows"] if verified_question_check(r)}
         for row in old["rows"]:
             if unchecked(row) and observation(row) in verified:
                 row.update(verified[observation(row)])
