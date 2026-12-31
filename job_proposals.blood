@@ -15,11 +15,11 @@ priv fn propose_job(mut w:Workspace,args:Vec<str>) -> bool
 }
 
 priv fn job_lines(job:JobProposal,width:u64) -> Vec<str> {
-    let heading = if job.alert_ref.is_empty() { "IVY PROPOSAL" } else { "INBOX PROPOSAL" }
+    let heading = if from_inbox(job) { "INBOX PROPOSAL" } else { "IVY PROPOSAL" }
     let lines:Vec<str> = ["$heading · LOCAL CODEX",""]
     for line in proposal_summary(job).lines() { detail_wrap(mut lines,line,width) }
     lines.push("")
-    if !job.alert_ref.is_empty() && !job.review {
+    if is_delegation(job) {
         detail_wrap(mut lines,"No secrets · task visible in process arguments",width)
         detail_wrap(mut lines,"Task · ${job.assignment}",width)
     }
@@ -55,11 +55,11 @@ priv fn job_key(mut w:Workspace,input:str) -> str needs {std.sys.Fs,std.os.Libc,
     if input == "b" || input == "\x1b" {
         w.notice = "Cancelled. Nothing started."
     } else if input == "y" && w.job.shown && !w.demo {
-        w.notice = if !w.job.alert_ref.is_empty() && ((!w.job.review && w.job.assignment.is_empty()) || !alert_job_current(w)) {
+        w.notice = if from_inbox(w.job) && !alert_job_ready(w) {
             "Alert or project changed. Nothing started."
         } else { dispatch_job(w.job).message }
     } else { return "draw" }
-    if !w.job.alert_ref.is_empty() {
+    if from_inbox(w.job) {
         w.page = "inbox"
         read_inbox(mut w)
         w.inbox_message = w.notice.clone()

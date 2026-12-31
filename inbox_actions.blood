@@ -55,8 +55,9 @@ priv fn alert_project(link:std.json.Cursor,pin:str) -> Option<AlertProject>
     .Some(AlertProject {path:project.path.clone(),revision:project.revision.clone(),identity})
 }
 
-priv fn alert_job_current(w:Workspace) -> bool
+priv fn alert_job_ready(w:Workspace) -> bool
     needs {std.sys.Env,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Process} {
+    if is_delegation(w.job) && w.job.assignment.is_empty() { return false }
     let link = std.json.Cursor.new(current_alert(w.job.alert_ref) ?? return false)
     let target = alert_project(link,w.pin) ?? return false
     target.path == w.job.path && target.revision == w.job.revision && target.identity == w.job.alert_identity
@@ -89,21 +90,30 @@ priv fn inbox_action(mut w:Workspace,input:str)
         w.inbox_message = "Mini item · Enter for Mini details · launch jobs on Mini"
         return
     }
-    if input == "V" || input == "F" {
-        propose_alert_job(mut w,link,input == "V")
-        return
+    match input {
+        "V" | "F" => propose_alert_job(mut w,link,input == "V"),
+        "Q" => answer_alert(mut w,link),
+        "R" => retry_alert(mut w,link),
+        _ => {},
     }
-    let reply = input == "Q"
-    w.inbox_message = if reply { "No verified question" } else { "Retry needs a failed or parked Ranger worker" }
-    if jtext(link,"page") != "task" || jtext(link,"source") != (if reply { "rex" } else { "ranger" }) { return }
-    if reply && !(link.bool_or("question",false) ?? false) { return }
+}
+
+priv fn answer_alert(mut w:Workspace,link:std.json.Cursor)
+    needs {std.sys.Env,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Process} {
+    w.inbox_message = "No verified question"
+    if jtext(link,"page") != "task" || jtext(link,"source") != "rex" ||
+        !(link.bool_or("question",false) ?? false) { return }
+    open_alert_task(mut w,link,alert_readings(link))
+    if w.page == "detail" { start_composer(mut w) }
+}
+
+priv fn retry_alert(mut w:Workspace,link:std.json.Cursor)
+    needs {std.sys.Env,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Process} {
+    w.inbox_message = "Retry needs a failed or parked Ranger worker"
+    if jtext(link,"page") != "task" || jtext(link,"source") != "ranger" { return }
     open_alert_task(mut w,link,alert_readings(link))
     if w.page != "detail" { return }
-    if reply {
-        start_composer(mut w)
-    } else {
-        let key = highlighted(w)
-        let reason = begin_control(mut w,key,.Resume,false)
-        if !reason.is_empty() { w.notice = move reason }
-    }
+    let key = highlighted(w)
+    let reason = begin_control(mut w,key,.Resume,false)
+    if !reason.is_empty() { w.notice = move reason }
 }

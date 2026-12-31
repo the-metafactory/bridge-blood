@@ -55,8 +55,16 @@ pub struct JobProposal {
     pub expires:u64 = 0, pub shown:bool = false,
 }
 
+priv fn from_inbox(job:JobProposal) -> bool {
+    !job.alert_ref.is_empty()
+}
+
+priv fn is_delegation(job:JobProposal) -> bool {
+    from_inbox(job) && !job.review
+}
+
 priv fn proposal_summary(job:JobProposal) -> str {
-    let action = if !job.alert_ref.is_empty() && !job.review {
+    let action = if is_delegation(job) {
         "Delegate to read-only Codex in Rex · model charges may apply"
     } else if job.review { "Start a read-only Codex review in Rex · correctness and tests · model charges may apply" }
         else { "Start interactive Codex in Rex · local changes will be visible" }
@@ -77,7 +85,7 @@ priv fn launch_args(job:JobProposal,program:str,report:str) -> Vec<str> {
         "/usr/bin/env","-u","BRIDGE_INSTANCE","-u","BRIDGE_EXPECT_PAIR",program.clone()]
     if job.review {
         for arg in review_args(report,job.revision) { args.push(arg.clone()) }
-    } else if !job.assignment.is_empty() {
+    } else if is_delegation(job) {
         for arg in ["--sandbox","read-only","--ask-for-approval","never","--",job.assignment.clone()] {
             args.push(arg.clone())
         }

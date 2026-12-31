@@ -194,7 +194,7 @@ class Fixture:
         assert self.observe(request)["status"]=="verified"
         assert "sentinel" in self.run("handoff","--report",request)
 
-    def inbox_jobs(self, request):
+    def check_record_review(self, request):
         path, view = write_inbox_view(self.env,"Review ready",dict(page="record",id=request))
         before = self.starts.read_text()
         self.open("start")
@@ -207,6 +207,10 @@ class Fixture:
         view["rows"][0]["ref"] = "a"*32+".2"
         path.write_text(json.dumps(view))
         self.frame("Alert or project changed","y")
+        assert self.starts.read_text()==before
+
+    def check_delegation(self):
+        before = self.starts.read_text()
         self.frame("INBOX PROPOSAL","F")
         self.frame("Enter preview","\r")
         self.frame("Cancelled","\x1b")
@@ -220,6 +224,10 @@ class Fixture:
         self.frame("Session created","y")
         args=json.loads(self.starts.read_text().splitlines()[-1])
         assert args[-6:]==["--sandbox","read-only","--ask-for-approval","never","--",task]
+        assert len(self.starts.read_text().splitlines())==len(before.splitlines())+1
+
+    def check_turn_review(self):
+        before = self.starts.read_text()
         link=dict(page="task",source="rex",id="task-id",session="session:"+SERVER,pid=42,question=False,
                   status="done",at=1767225600000,project=str(self.repo))
         write_inbox_view(self.env,"Turn finished",link)
@@ -232,7 +240,7 @@ class Fixture:
         self.frame("Session created","y")
         args=json.loads(self.starts.read_text().splitlines()[-1])
         assert args[args.index("--sandbox")+1]=="read-only" and self.sha in args[-1]
-        assert len(self.starts.read_text().splitlines())==len(before.splitlines())+2
+        assert len(self.starts.read_text().splitlines())==len(before.splitlines())+1
         self.frame("","q",end=b"\x1b[?1049l")
         self.close()
 
@@ -240,7 +248,9 @@ class Fixture:
         request, report, rows = self.propose_and_launch()
         self.check_report_states(request, report)
         assert self.starts.read_text().splitlines()==rows
-        self.inbox_jobs(request)
+        self.check_record_review(request)
+        self.check_delegation()
+        self.check_turn_review()
         self.check_verification(request, report)
 
     def remote(self):
