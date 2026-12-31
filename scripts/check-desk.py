@@ -99,7 +99,7 @@ elif sys.argv[2] == "timeline":
         name, pid, cwd, block, session = args[i:i+5]
         if block[-1] in "12":
             events.append(dict(block=block, session=session, pid=pid, at="12:0"+block[-1],
-                project="Repo "+block[-1], activity="Saved turn "+block[-1],coverage="Partial transcript · inferred link · stale"))
+                project="Repo "+block[-1], activity="Saved turn "+block[-1],flags="inferred partial stale"))
     if Path("mode").read_text() == "unavailable":
         print(json.dumps(dict(events=[], unavailable=10)))
     else:

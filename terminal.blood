@@ -184,7 +184,7 @@ priv fn interact(mut w: Workspace, pair: Pair, listener: i32) needs {
             watcher = if want_watch { watch_desk() } else { .None }
             watching = want_watch
         }
-        if watching && w.desk.enabled && w.page == .List && !w.desk.activity.open && std.sys.Clock.now() >= next_event {
+        if watching && w.page == .List && !w.desk.activity.open && std.sys.Clock.now() >= next_event {
             let current = event_marker()
             if current != marker {
                 marker = move current
