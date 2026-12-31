@@ -162,7 +162,7 @@ priv fn pane_keys(w:Workspace,page:Page) -> Vec<str> {
         },
         .Job => {
             if w.page == .Job && w.job.editing {
-                if w.job.cockpit {
+                if w.job.origin == .Project {
                     return ["Type|Write objective","Tab|Switch Codex analyst or implementer","Enter|Preview",
                         "Backspace|Delete character","Ctrl-U|Clear","Esc|Cancel","Ctrl-G|Help"]
                 }
@@ -252,7 +252,7 @@ test "help keeps the underlying selection, reply and editor punctuation intact" 
         let _ = terminal_keys(mut w,"?")
         assert w.composer.answers[0] == "This?" && w.composer.stage == .Edit
         w.page = .Job
-        w.job = JobProposal {editing:true,alert_ref:"selected"}
+        w.job = JobProposal {editing:true,origin:.Inbox,role:.Analyst,alert_ref:"selected"}
         let lines = job_lines(w.job,35)
         assert lines[lines.len()-1].contains("^G help")
         assert std.text.char_count(lines[lines.len()-1]) <= 35

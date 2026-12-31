@@ -69,6 +69,8 @@ priv fn propose_alert_job(mut w:Workspace,link:std.json.Cursor,review:bool)
     let target = alert_project(link,w.pin) ?? return
     w.inbox_message = "Cannot verify that commit at HEAD · nothing started"
     let job = prepare_job(target.path,target.revision,review) ?? return
+    job.origin = .Inbox
+    if !review { job.role = .Analyst }
     job.alert_ref = w.inbox_ids[w.inbox_at].clone()
     job.alert_identity = target.identity.clone()
     job.editing = !review

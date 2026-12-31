@@ -26,7 +26,7 @@ priv fn conversation_lines(w:Workspace,width:u64) -> Vec<str> {
 }
 
 priv fn reload_conversation(mut w:Workspace,expanded:bool) needs {std.sys.Process,std.sys.Env,std.sys.Clock} {
-    load_recent(mut w,expanded)
+    if expanded { load_recent(mut w,conversation_limit()) } else { load_recent(mut w) }
     w.conversation = expanded
     w.offset = if expanded { 4000 } else { 0 }
 }

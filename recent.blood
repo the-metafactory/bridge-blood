@@ -71,11 +71,14 @@ priv fn without_idle_notice(lines: Vec<str>) -> Vec<str> {
     kept
 }
 
-priv fn recent_limit(expanded:bool) -> u64 { if expanded { 16384 } else { 4096 } }
+@derive(Copy)
+priv struct CaptureLimit { bytes:u64 = 4096, lines:u64 = 12 }
 
-priv fn recent_text(raw: str, expanded:bool = false) -> Vec<str> {
-    let limit:u64 = if expanded { 100 } else { 12 }
-    if raw.len() > recent_limit(expanded) { return [] }
+priv fn conversation_limit() -> CaptureLimit { CaptureLimit {bytes:16384,lines:100} }
+
+priv fn recent_text(raw: str, capture:CaptureLimit = CaptureLimit {}) -> Vec<str> {
+    let limit = capture.lines
+    if raw.len() > capture.bytes { return [] }
     let lines: Vec<str> = []
     for line in raw.lines() {
         let text = clean(line)
@@ -95,8 +98,8 @@ priv fn recent_text(raw: str, expanded:bool = false) -> Vec<str> {
 // The format method offers a prefix or a full plain-text result. Keep the
 // result inside the scoped script and return only its UTF-8-safe suffix.
 // Never fetch a blob or retry a failed/oversized capture.
-priv fn recent_args(p: Pane, pid: u64, name: str, turn: str = "", expanded:bool = false) -> Vec<str> {
-    let limit = recent_limit(expanded && turn.is_empty())
+priv fn recent_args(p: Pane, pid: u64, name: str, turn: str = "", capture:CaptureLimit = CaptureLimit {}) -> Vec<str> {
+    let limit = capture.bytes
     let script = "local limit=$limit\n"
     script.push(r#"
 local sid,bid=rex.args.sid,rex.args.bid
@@ -134,7 +137,7 @@ return {session=sid,block=bid,pid=rex.args.pid,text=text,at=rex.args.at}
     args
 }
 
-priv fn load_recent(mut w: Workspace, expanded:bool = false) needs {std.sys.Process, std.sys.Env, std.sys.Clock} {
+priv fn load_recent(mut w: Workspace, capture:CaptureLimit = CaptureLimit {}) needs {std.sys.Process, std.sys.Env, std.sys.Clock} {
     clear_recent(mut w)
     if w.page != .Detail { return }
     let .Some(p) = unique_pane(w) else { return }
@@ -147,21 +150,21 @@ priv fn load_recent(mut w: Workspace, expanded:bool = false) needs {std.sys.Proc
             name = o.foreground_name.clone()
         }
     }
-    w.recent = verified_excerpt(p, pid, name, "", expanded)
+    w.recent = verified_excerpt(p, pid, name, "", capture)
     if !w.recent.is_empty() { w.recent_key = highlighted(w) }
 }
 
-priv fn verified_excerpt(p: Pane, pid: u64, name: str, turn: str, expanded:bool = false) -> Vec<str>
+priv fn verified_excerpt(p: Pane, pid: u64, name: str, turn: str, capture:CaptureLimit = CaptureLimit {}) -> Vec<str>
     needs {std.sys.Process, std.sys.Env, std.sys.Clock} {
     if pid == 0 || (name != "codex" && name != "claude") { return [] }
     let start = std.sys.Clock.now()
     let .Some(remote) = pane_route(p, start) else { return [] }
     if !verified_pane(p, start, remote, pid, name) { return [] }
-    let response = rex_request(recent_args(p, pid, name, turn, expanded), start, remote)
+    let response = rex_request(recent_args(p, pid, name, turn, capture), start, remote)
     let obj = std.json.Cursor.new(response)
     if jtext(obj, "session") != p.session || jtext(obj, "block") != p.block ||
         (obj.u64_or("pid", 0) ?? 0) != pid || jtext(obj, "at") != turn { return [] }
-    recent_text(jtext(obj, "text"),expanded)
+    recent_text(jtext(obj, "text"),capture)
 }
 
 pub fn recent_lines(w: Workspace, row: Work, width: u64) -> Vec<str> {

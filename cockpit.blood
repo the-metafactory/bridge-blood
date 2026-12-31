@@ -135,7 +135,8 @@ priv fn cockpit_proposal(mut w:Workspace,path:str,review:bool) -> str needs {std
     let .Some(repo) = local_project(path) else { return "Select an exact local Git worktree root" }
     let .Some(job) = prepare_job(path,repo.revision,review) else { return "Checkout changed · refresh first" }
     w.job = move job
-    w.job.cockpit = true
+    w.job.origin = .Project
+    if !review { w.job.role = .Analyst }
     w.job.editing = !review
     w.page = .Job
     ""
