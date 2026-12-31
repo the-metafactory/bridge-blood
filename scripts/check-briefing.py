@@ -37,7 +37,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "Interrupted" in recovery.resources(r,{},now)
     r.append(dict(payload=dict(type="task_started")))
     r.append(dict(payload=dict(type="token_count",rate_limits=dict(primary=dict(used_percent=100,resets_at=now+10)))))
-    status=recovery.resources(r,dict(resources="Context 92%"),now)
+    status=recovery.resources(r,dict(resources="92% used",context_percent=92),now)
     assert "Interrupted" not in status and "resets" in status and "High context" in status
     assert not recovery.resources(r,{},now+12)
     assert "Monitoring gap" in briefing.report(now,now,policy.initial(),dict(events=[]),[],0)["text"]

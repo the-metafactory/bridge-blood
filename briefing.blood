@@ -15,7 +15,8 @@ priv fn visit_briefing(mut w:Workspace) -> str needs {std.sys.Process} {
     let lines:Vec<str> = []
     for line in text.lines() { lines.push(clean(line)) }
     w.history = if lines.is_empty() { "Briefing unavailable · r retry" } else { std.text.join(lines,"\n") }
-    w.visit_since = jtext(obj,"since")
+    let since = jtext(obj,"since")
+    if !since.is_empty() { w.visit_since = move since }
     let links = obj.field("links") ?? return "draw"
     loop {
         let .Some(link) = links.next_elem() ?? .None else { break }

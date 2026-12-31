@@ -40,6 +40,6 @@ def resources(rows, result, now=None):
     current = result.get("resources","")
     if current:
         parts.append(current)
-        if current.startswith("Context ") and current[8:].rstrip("%").isdigit() and int(current[8:-1])>=85:
+        if result.get("context_percent",0)>=85:
             parts.append("High context · save a handoff")
     return " · ".join(parts)
