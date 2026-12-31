@@ -61,10 +61,28 @@ priv fn read_inbox(mut w:Workspace) needs {std.sys.Env,std.sys.Fs,std.os.Libc,st
     }
 }
 
+priv fn daily_plan(body:str,now:i64) -> str {
+    let empty = "No scheduled briefing available"
+    if !valid_document(body) { return empty }
+    let data = std.json.Cursor.new(body)
+    let rows = data.field("daily") ?? return empty
+    let lines:Vec<str> = []
+    loop {
+        let .Some(row) = rows.next_elem() ?? .None else { break }
+        let line = clean(row.as_str() ?? "")
+        if !line.is_empty() { lines.push(move line) }
+    }
+    if lines.is_empty() { return empty }
+    let cached = !(data.bool_or("fresh",false) ?? false) || !inbox_current(data,now)
+    let prefix = if cached { "Cached · monitor offline or stale\n" } else { "" }
+    "$prefix${std.text.join(lines,"\n")}"
+}
+
 priv fn inbox_key(mut w:Workspace,input:str) -> str
     needs {std.sys.Env,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Process} {
     if is_quit(input) { return "quit" }
     if is_back(input) { w.page = "list"; return "draw" }
+    if input == "B" { alert_note(mut w,daily_plan(inbox_view(),now_ms()/1000)); return "draw" }
     if input == "t" { w.actions_only = !w.actions_only }
     if input == "i" || input == "r" || input == "t" {
         w.page = "inbox"
@@ -101,7 +119,7 @@ priv fn inbox_screen(w:Workspace,width:u64,height:u64,color:bool) -> str {
     }
     for i in 0..lines { out.push(decorate(fit_cell(detail[i],width),215,color)) }
     out.push(fit_cell(w.inbox_message,width))
-    let help = if width < 56 { "Enter open t filter a ack b back" } else { "Enter open  t filter  a ack  z 1h  A archive  r  b back" }
+    let help = if width < 66 { "Enter open B daily t filter b back" } else { "Enter open  B daily  t filter  a ack  z 1h  A archive  r  b back" }
     out.push(decorate(fit_cell(help,width),115,color))
     std.text.join(out,"\n")
 }
@@ -113,4 +131,12 @@ test "alerts stay visible on the list and stale inboxes do not claim fresh evide
     w.page = "inbox"
     w.inbox_rows = ["Unanswered question"]
     assert screen(w,80,20,false).contains("Unanswered question")
+}
+
+test "scheduled snapshots retain their heading and warn about stale caches" {
+    let body = r#"{"fresh":true,"updated":100,"daily":["Morning plan","Next"]}"#
+    assert daily_plan(body,151) == "Morning plan\nNext"
+    assert daily_plan(body,251).starts_with("Cached")
+    assert daily_plan(body.replace("true","false"),101).starts_with("Cached")
+    assert daily_plan("{}",0).starts_with("No scheduled")
 }

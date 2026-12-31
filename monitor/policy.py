@@ -5,6 +5,8 @@ import hashlib
 import json
 import uuid
 
+import daily
+
 ZONE = ZoneInfo("Europe/Zurich")
 START_HOUR, END_HOUR = 8, 18
 URGENT = {"question", "failure", "decision"}
@@ -251,10 +253,10 @@ def reconcile(state, sample, now):
     close_missing(state, sample, now)
     expire(items, matched, now)
     state["sampled"] = now
-    schedule(state, now)
+    schedule(state, now, sample)
 
 
-def schedule(state, now):
+def schedule(state, now, sample):
     here = local(now)
     if not daytime(now):
         return
@@ -266,7 +268,8 @@ def schedule(state, now):
     rows = [i for i in state["incidents"].values() if i["open"] and unmuted(i, now)
             and (i["changed"] > since or i["kind"] == "gap"
             or (slot == "morning" and i["kind"] in URGENT))]
-    state.update(slot=key, briefed=now, digest=dict(key=key, at=now, ids=[i["id"] for i in rows]))
+    report = daily.build(state, sample, here, slot == "evening", clean)
+    state.update(slot=key, briefed=now, digest=dict(key=key, at=now, ids=[i["id"] for i in rows], daily=report))
 
 
 def apply(state, request, now):
@@ -379,4 +382,5 @@ def view(state, now, remote=False):
                          next=NEXT.get(k, "Inspect follow-ups"), at=i["opened"])))
     rows = group_rows(rows, remote)
     return dict(rows=rows, pending=pending, sampled=state["sampled"], fresh=fresh, brief=brief,
+                daily=digest.get("daily", {}).get("receiver" if remote else "local", []),
                 slot=digest.get("key",""), notify=(remote or state["notify"]) and fresh and daytime(now))

@@ -84,8 +84,8 @@ def transaction(refresh=None):
             publish(view(data, refresh), refresh)
 
 
-def save_view(banner, now, fresh=False, rows=(), brief=()):
-    save("view.json",dict(banner=banner, updated=now, fresh=fresh, rows=rows, brief=brief))
+def save_view(banner, now, fresh=False, rows=(), brief=(), daily=()):
+    save("view.json",dict(banner=banner, updated=now, fresh=fresh, rows=rows, brief=brief, daily=daily))
 
 
 def publish(snapshot, now):
@@ -101,4 +101,4 @@ def publish(snapshot, now):
         banner += " · briefing"
     if read("presentation.json", {}).get("status") == "permission denied":
         banner += " · Last notification denied · Settings → Notifications → Bridge Ivy"
-    save_view(banner, now, snapshot["fresh"], rows, snapshot["brief"])
+    save_view(banner, now, snapshot["fresh"], rows, snapshot["brief"], snapshot.get("daily", []))

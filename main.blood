@@ -66,7 +66,7 @@ priv fn live_command(args:Vec<str>) -> Option<u8> needs {
     if !(std.os.env("BRIDGE_INSTANCE") ?? "").is_empty() &&
         (args[0] == "monitor" || args[0] == "inbox" || args[0] == "monitor-sample") {
         let query = (args[0] == "monitor" && args.len() == 2 && args[1] == "status") ||
-            (args[0] == "inbox" && (args.len() == 1 || (args.len() == 2 && (args[1] == "--brief" || args[1] == "--json"))))
+            (args[0] == "inbox" && (args.len() == 1 || (args.len() == 2 && (args[1] == "--brief" || args[1] == "--daily" || args[1] == "--json"))))
         if !query { return .Some(2) }
     }
     match args[0] {
