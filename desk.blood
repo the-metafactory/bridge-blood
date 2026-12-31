@@ -12,6 +12,8 @@ pub struct Desk {
     pub enabled:bool = false, pub inline_reply:bool = false,
     pub key:str = "", pub lines:Vec<str> = [], pub scroll:u64 = 0,
     pub parked:Vec<str> = [], pub sampled:u64 = 0, pub first:bool = true,
+    pub log:bool = false, pub insights:DeskInsights = DeskInsights {},
+    pub activity:DeskActivity = DeskActivity {},
     pub op:SessionOp = SessionOp {},
     pub created:str = "", pub client:bool = false, pub feedback:str = "",
 }
@@ -109,15 +111,19 @@ priv fn desk_settle_selection(mut w:Workspace) {
 
 priv fn desk_sample(mut w:Workspace) needs {std.sys.Clock,std.sys.Process,std.sys.Env} {
     if !w.desk.enabled || w.page != .List || w.help.pane.is_some() || w.desk.op.action != .None { return }
+    if w.desk.activity.open { return }
     desk_settle_selection(mut w)
     let key = highlighted(w)
     let changed = key != w.desk.key
     if !changed && w.desk.sampled != 0 &&
         (w.desk.scroll > 0 || std.sys.Clock.now() < w.desk.sampled+2000000000) { return }
-    if changed { w.desk.scroll = 0 }
+    if changed { w.desk.scroll = 0; w.desk.log = false }
     w.desk.lines = []
     w.desk.key = move key
+    w.desk.insights = DeskInsights {}
     if w.selected < w.rows.len() {
+        let summary = desk_insights(w)
+        w.desk.insights = move summary
         if w.demo {
             let row = w.rows[w.selected].clone()
             w.desk.lines = demo_lines(row,240)
@@ -225,9 +231,17 @@ priv fn desk_key(mut w:Workspace,input:str) -> str needs {std.sys.Clock,std.sys.
     if w.page != .List { return "" }
     if w.desk.op.action != .None { return session_input(mut w,input) }
     w.desk.feedback = ""
-    if input == "n" { desk_next(mut w) }
+    if w.desk.activity.open { return desk_activity_key(mut w,input) }
+    if input == "A" && !w.demo {
+        let feed = collect_activity(w)
+        w.desk.activity = move feed
+    } else if input == "L" {
+        w.desk.log = !w.desk.log
+        w.desk.scroll = 0
+        w.desk.sampled = 0
+    } else if input == "n" { desk_next(mut w) }
     else if input == "J" || input == "K" {
-        if input == "K" { w.desk.scroll += 1 }
+        if (input == "K") == w.desk.log { w.desk.scroll += 1 }
         else if w.desk.scroll > 0 { w.desk.scroll -= 1 }
     } else if input == "G" { w.desk.scroll = 0; w.desk.sampled = 0 }
     else if (input == "\r" || input == "\n") && desk_enter(w) == .Details {

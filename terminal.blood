@@ -20,7 +20,7 @@ priv fn terminal_keys(mut w: Workspace, input: str) -> str needs {std.sys.Fs, st
         refuse_confirmation(mut w,"Alert changed or offline · nothing sent")
         return "draw"
     }
-    if w.page == .List && input == "W" && w.desk.op.action == .None && w.remote_server.is_empty() {
+    if w.page == .List && input == "W" && !w.desk.activity.open && w.desk.op.action == .None && w.remote_server.is_empty() {
         w.desk.enabled = !w.desk.enabled
         w.desk.first = false
         w.desk.scroll = 0
@@ -169,10 +169,23 @@ priv fn interact(mut w: Workspace, pair: Pair, listener: i32) needs {
     let pending = true
     let reload = w.page == .List
     let next_inbox:u64 = 0
+    let watching = !w.demo && w.desk.enabled && w.remote_server.is_empty()
+    let watcher = watch_desk(watching)
+    defer { stop_watch(move watcher) }
+    let marker = ""
+    let next_event:u64 = 0
     let next_refresh: u64 = 0
     while true {
         if std.sys.Signals.try_recv(signals)? is .Some(_) { break }
-        if reload || (!w.demo && w.desk.op.action == .None && (!w.desk.enabled || w.desk.scroll == 0) && (w.page == .List || w.page == .Sleep) && std.sys.Clock.now() >= next_refresh) {
+        if watching && w.desk.enabled && w.page == .List && !w.desk.activity.open && std.sys.Clock.now() >= next_event {
+            let current = event_marker()
+            if current != marker {
+                marker = move current
+                next_refresh = 0
+            }
+            next_event = std.sys.Clock.now()+700000000
+        }
+        if reload || (!w.demo && w.desk.op.action == .None && (!w.desk.enabled || (w.desk.scroll == 0 && !w.desk.activity.open)) && (w.page == .List || w.page == .Sleep) && std.sys.Clock.now() >= next_refresh) {
             if w.data.is_empty() { std.sys.Stdio.write_out("\x1b[HBRIDGE / Reading metadata…")? }
             refresh(mut w, pair)
             if w.page == .Cockpit { load_cockpit(mut w) }

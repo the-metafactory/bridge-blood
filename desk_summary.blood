@@ -14,22 +14,34 @@ priv fn desk_enter(w:Workspace) -> DeskEnter {
     .Answer
 }
 
+// Rex titles and metadata are separate from the transcript provider's redaction.
+priv fn desk_text(raw:str) -> str {
+    let line = clean(raw)
+    let lower = std.text.lower(line)
+    for marker in ["password","passwd","secret","api_key","api-key","api key","apikey","token=",
+        "token:","access token","access_token","private key","bearer ","sk-","ghp_","github_pat_","akia"] {
+        if lower.contains(marker) { return "[sensitive content hidden]" }
+    }
+    if lower.contains("://") && lower.contains("@") { return "[sensitive content hidden]" }
+    line
+}
+
 priv fn desk_task(o:Obs) -> str {
-    if !o.title.is_empty() && o.title != "Rex terminal" { return clean(o.title) }
-    if !o.pane.session_label.is_empty() { return clean(o.pane.session_label) }
-    if !o.detail.is_empty() { return clean(o.detail) }
+    if !o.title.is_empty() && o.title != "Rex terminal" { return desk_text(o.title) }
+    if !o.pane.session_label.is_empty() { return desk_text(o.pane.session_label) }
+    if !o.detail.is_empty() { return desk_text(o.detail) }
     "Task unknown"
 }
 
 priv fn desk_project(o:Obs) -> str {
     if o.project.is_empty() || o.project == "Unlinked" { return "Unassigned" }
-    clean(o.project)
+    desk_text(o.project)
 }
 
 priv fn desk_agent_name(o:Obs) -> str {
-    if !o.agent.is_empty() { return clean(o.agent) }
-    if !o.foreground_name.is_empty() { return clean(o.foreground_name) }
-    clean(o.source)
+    if !o.agent.is_empty() { return desk_text(o.agent) }
+    if !o.foreground_name.is_empty() { return desk_text(o.foreground_name) }
+    desk_text(o.source)
 }
 
 priv fn desk_has_question(w:Workspace,row:Work) -> bool {
@@ -71,12 +83,12 @@ priv fn desk_prompt(w:Workspace,row:Work,width:u64) -> Vec<str> {
             detail_wrap(mut lines,"Question flagged · check the latest turn in Rex",width)
             return lines
         }
-        for q in questions { detail_wrap(mut lines,q,width) }
+        for q in questions { detail_wrap(mut lines,desk_text(q),width) }
         return lines
     }
     if o.cached { detail_wrap(mut lines,"Cached reading · refresh before acting",width); return lines }
-    if !o.notice_reason.is_empty() { detail_wrap(mut lines,o.notice_reason,width) }
-    else if !o.detail.is_empty() && o.detail != o.title { detail_wrap(mut lines,o.detail,width) }
+    if !o.notice_reason.is_empty() { detail_wrap(mut lines,desk_text(o.notice_reason),width) }
+    else if !o.detail.is_empty() && o.detail != o.title { detail_wrap(mut lines,desk_text(o.detail),width) }
     if desk_needs_user(w,row) {
         let advice = worker_advice(o,false,w.now)
         detail_wrap(mut lines,advice.next,width)
@@ -151,6 +163,8 @@ priv fn desk_action_hint(w:Workspace,width:u64) -> str {
         },
     }
     let keys:Vec<str> = []
+    keys.push(if w.desk.log { "L summary" } else { "L log" })
+    if !w.demo { keys.push("A activity") }
     if !w.demo && unique_pane(w).is_some() { keys.push("o open Rex") }
     if !w.demo { keys.push("P projects") }
     if action == .Answer { keys.push("Tab suggest"); keys.push("v Ivy") }

@@ -1,6 +1,9 @@
 """Ten distinct panes and threads. No live Rex connections or model calls."""
 from pathlib import Path
 import json
+import fcntl
+import struct
+import termios
 import os
 import runpy
 import subprocess
@@ -57,6 +60,27 @@ if a == ["session","inspect",sid,"--json"]:
     server = fixtures["SERVER"].replace('assert p["threadId"] == thread',
         'thread = p["threadId"]\n        assert thread.startswith("22222222-")')
     prepare(root, False, reading, rex, server)
+    (root/"monitor").mkdir(exist_ok=True)
+    (root/"monitor/bridge.py").write_text(r"""
+import sys, json
+assert sys.argv[1] == "insights"
+args = sys.argv[3:]
+if sys.argv[2] == "session":
+    name, pid, cwd, block, session = args
+    assert block[6:] == session[8:] and pid == "11" and name == "codex"
+    print(json.dumps(dict(coverage="Transcript ready", objective="Check delivery "+block[-1],
+        activity="Running tests", plan="2/3 · Retry", agents="Reviewer ready",
+        receipt="2m · 3 edits · 5 tests passed", resources="50% context")))
+elif sys.argv[2] == "timeline":
+    assert len(args) == 50
+    events = []
+    for i in range(0,len(args),5):
+        name, pid, cwd, block, session = args[i:i+5]
+        if block[-1] in "12":
+            events.append(dict(block=block, session=session, pid=pid, at="12:0"+block[-1],
+                project="Repo "+block[-1], activity="Saved turn "+block[-1]))
+    print(json.dumps(sorted(events,key=lambda e:e["at"],reverse=True)))
+""")
 
 
 def exercise(root):
@@ -83,6 +107,21 @@ def exercise(root):
         assert "10 projects" in screen and "5 working" in screen
         assert "YOUR DECISION" in screen and "Enter reply" in screen
         assert "10 visible" in screen and "Q1: Continue?" in screen
+        assert "Objective · Check delivery" in screen and "Activity · Running tests" in screen
+        assert "Last turn · 2m" in screen and "Plan · 2/3" in screen and "Subagents · Reviewer ready" in screen
+        frame("L", "RECENT CONVERSATION")
+        frame("L", "Transcript ready")
+        timeline = frame("A", "ACTIVITY · 2 turns")
+        assert timeline.index("Saved turn 2") < timeline.index("Saved turn 1")
+        frame("?", "Select turn")
+        frame("?", "ACTIVITY")
+        fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack("HHHH",10,36,0,0))
+        narrow = frame("", "Saved turn 1")
+        assert "Enter session" in narrow and "Esc back" in narrow
+        frame("j", "Saved turn 1")
+        fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack("HHHH",27,110,0,0))
+        frame("", "ACTIVITY")
+        frame("\r", "Objective · Check delivery 1")
         mode.write_text("changed")
         frame("", "Q1: Changed?")
         mode.write_text("")

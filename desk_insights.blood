@@ -1,0 +1,195 @@
+namespace bridge_blood
+
+// Insights are display evidence only. They never authorize input or replace a
+// verified recent turn in the reply path.
+pub struct DeskInsights {
+    pub objective:str = "", pub activity:str = "", pub receipt:str = "",
+    pub plan:str = "", pub agents:str = "", pub resources:str = "",
+    pub coverage:str = "", pub changes:str = "",
+}
+
+pub struct DeskEvent {
+    pub project:str, pub activity:str, pub at:str,
+    pub block:str, pub session:str, pub pid:str,
+}
+
+pub struct DeskActivity {
+    pub open:bool = false, pub events:Vec<DeskEvent> = [],
+    pub index:u64 = 0, pub notice:str = "",
+}
+
+priv fn insight_call(args:Vec<str>,timeout:u64) -> str needs {std.sys.Process} {
+    let cmd = monitor_command(args)
+    std.sys.timeout(mut cmd,timeout)
+    let output = std.sys.Process.run(cmd) ?? return ""
+    if output.status != (std.sys.Exit.Code {code:0}) || output.stdout.len() > 1048576 { return "" }
+    output.stdout.clone()
+}
+
+priv fn insight_args(mut args:Vec<str>,o:Obs) {
+    args.push(o.foreground_name.clone())
+    args.push("${o.foreground_pid}")
+    args.push(o.directory.clone())
+    args.push(o.pane.block.clone())
+    args.push(o.pane.session.clone())
+}
+
+priv fn local_insight(o:Obs) -> bool {
+    o.source == "rex" && !o.cached && o.pane.route_label.is_empty() && pane_ids(o.pane) &&
+        o.foreground_pid > 0 && (o.foreground_name == "claude" || o.foreground_name == "codex")
+}
+
+priv fn desk_insights(w:Workspace) -> DeskInsights needs {std.sys.Process} {
+    if w.demo {
+        let row = w.rows[w.selected]
+        if row.item.id != "release" || row.item.cached { return DeskInsights {coverage:"Simulated · no transcript"} }
+        return DeskInsights {objective:desk_task(row.item),activity:"Reviewing publication checks",
+            receipt:"2m · 3 edits · 12 tests passed",plan:"2/3 · Check release",agents:"Reviewer · finished",coverage:"Simulated"}
+    }
+    let .Some(p) = unique_pane(w) else { return DeskInsights {coverage:"No verified Rex transcript"} }
+    if !p.route_label.is_empty() { return DeskInsights {coverage:"Remote transcript unavailable"} }
+    for o in w.rows[w.selected].observations {
+        if !local_insight(o) { continue }
+        let args:Vec<str> = ["insights","session"]
+        insight_args(mut args,o)
+        let body = insight_call(args,950000000)
+        let obj = std.json.Cursor.new(body)
+        let coverage = clean(jtext(obj,"coverage"))
+        if coverage.is_empty() { return DeskInsights {coverage:"Transcript unavailable"} }
+        return DeskInsights {objective:clean(jtext(obj,"objective")),activity:clean(jtext(obj,"activity")),
+            receipt:clean(jtext(obj,"receipt")),plan:clean(jtext(obj,"plan")),agents:clean(jtext(obj,"agents")),
+            resources:clean(jtext(obj,"resources")),changes:jtext(obj,"changes"),coverage}
+    }
+    DeskInsights {coverage:"Transcript unsupported"}
+}
+
+priv fn insight_lines(w:Workspace,width:u64) -> Vec<str> {
+    if w.selected >= w.rows.len() || w.desk.key != highlighted(w) { return [] }
+    let s = w.desk.insights
+    let lines:Vec<str> = []
+    if !s.coverage.is_empty() { detail_wrap(mut lines,s.coverage,width) }
+    if !s.objective.is_empty() { detail_wrap(mut lines,"Objective · ${s.objective}",width) }
+    else { detail_wrap(mut lines,"Inferred title · ${desk_task(w.rows[w.selected].item)}",width) }
+    if !s.activity.is_empty() { detail_wrap(mut lines,"Activity · ${s.activity}",width) }
+    if !s.receipt.is_empty() { detail_wrap(mut lines,"Last turn · ${s.receipt}",width) }
+    if !s.plan.is_empty() { detail_wrap(mut lines,"Plan · ${s.plan}",width) }
+    if !s.agents.is_empty() { detail_wrap(mut lines,"Subagents · ${s.agents}",width) }
+    if !s.resources.is_empty() { detail_wrap(mut lines,"Resources · ${s.resources}",width) }
+    if !s.changes.is_empty() {
+        lines.push("Current turn · observed edits")
+        for path in s.changes.lines() { detail_wrap(mut lines,"  $path",width) }
+    }
+    lines
+}
+
+priv fn collect_activity(w:Workspace) -> DeskActivity needs {std.sys.Process} {
+    let feed = DeskActivity {open:true}
+    let args:Vec<str> = ["insights","timeline"]
+    for row in w.rows {
+        for o in row.observations {
+            if local_insight(o) && args.len() < 252 { insight_args(mut args,o) }
+        }
+    }
+    let body = insight_call(args,3000000000)
+    let rows = std.json.Cursor.new(body)
+    loop {
+        let .Some(event) = rows.next_elem() ?? { feed.notice = "Activity unavailable"; return feed } else { break }
+        feed.events.push(DeskEvent {at:clean(jtext(event,"at")),project:clean(jtext(event,"project")),
+            activity:clean(jtext(event,"activity")),block:jtext(event,"block"),session:jtext(event,"session"),pid:jtext(event,"pid")})
+    }
+    if feed.events.is_empty() { feed.notice = "No recorded activity" }
+    feed
+}
+
+priv fn activity_target(w:Workspace,event:DeskEvent) -> Option<u64> {
+    let target:Option<u64> = .None
+    for i in 0..w.rows.len() {
+        for o in w.rows[i].observations {
+            if !local_insight(o) || o.pane.block != event.block || o.pane.session != event.session ||
+                "${o.foreground_pid}" != event.pid { continue }
+            if target.is_some() { return .None }
+            target = .Some(i)
+        }
+    }
+    target
+}
+
+priv fn desk_activity_key(mut w:Workspace,input:str) -> str needs {std.sys.Process} {
+    if is_quit(input) { return "quit" }
+    if is_back(input) || input == "A" { w.desk.activity = DeskActivity {}; return "draw" }
+    if input == "r" {
+        let feed = collect_activity(w)
+        w.desk.activity = move feed
+        return "draw"
+    }
+    let n = w.desk.activity.events.len()
+    let i = move_cursor(input,w.desk.activity.index,n)
+    w.desk.activity.index = i
+    if i < n {
+        w.desk.activity.notice = ""
+        if input == "\r" || input == "\n" {
+            if activity_target(w,w.desk.activity.events[i]) is .Some(idx) {
+                clear_lost(mut w)
+                w.selected = idx
+                w.desk.activity = DeskActivity {}
+                w.desk.scroll = 0
+                w.desk.sampled = 0
+                w.desk.log = false
+            } else { w.desk.activity.notice = "Session unavailable or filtered" }
+        }
+    }
+    "draw"
+}
+
+priv fn desk_activity_screen(w:Workspace,width:u64,height:u64,color:bool) -> str {
+    let feed = w.desk.activity
+    let n = feed.events.len()
+    let count = (height-3)/2
+    let first = if feed.index >= count { feed.index+1-count } else { 0 }
+    let out:Vec<str> = [decorate(fit_cell("ACTIVITY · $n turns · newest first",width),115,color)]
+    for i in first..std.num.min(n,first+count) {
+        let event = feed.events[i]
+        let mark = if i == feed.index { "›" } else { " " }
+        let label = fit_cell("$mark ${event.at} · ${event.project}",width)
+        out.push(if i == feed.index { decorate(label,215,color) } else { label.clone() })
+        out.push(fit_cell("  ${event.activity}",width))
+    }
+    for _ in out.len()..height-2 { out.push("") }
+    let note = if feed.notice.is_empty() { "Visible local sessions · up to 50" } else { feed.notice.clone() }
+    out.push(fit_cell(note,width))
+    out.push(decorate(fit_cell("j/k move  Enter session  Esc back  r refresh",width),115,color))
+    std.text.join(out,"\n")
+}
+
+test "desk summary and log keep questions pinned across widths and activity links fail closed" {
+    provide {std.sys.Host,std.os.Libc} {
+        let w = workspace(true)
+        w.desk.enabled = true
+        desk_sample(mut w)
+        for cols in [36u64,72,73,140] {
+            for key in ["L","L"] {
+                let _ = terminal_keys(mut w,key)
+                desk_sample(mut w)
+                let body = screen(w,cols,10,false)
+                assert body.contains("Approve the public release?") && body.lines().len() == 10
+                for line in body.lines() { assert std.text.char_count(line) < cols }
+            }
+        }
+        assert screen(w,120,25,false).contains("Last turn · 2m")
+        let event = DeskEvent {project:"Demo",activity:"Tests",at:"12:40",block:"old",session:"gone",pid:"1"}
+        w.desk.activity = DeskActivity {open:true,events:[event]}
+        let before = highlighted(w)
+        let _ = terminal_keys(mut w,"W")
+        let _ = terminal_keys(mut w,"\r")
+        assert w.desk.enabled && w.desk.activity.open && highlighted(w) == before
+        let body = screen(w,36,10,false)
+        assert body.lines().len() == 10 && body.contains("Session unavailable")
+        let _ = terminal_keys(mut w,"\x1b")
+        assert !w.desk.activity.open
+    }
+}
+
+test "desk hides sensitive inferred titles and metadata" {
+    let o = Obs {title:"GH token=abc123",project:"password=secret"}
+    assert !desk_task(o).contains("abc123") && !desk_project(o).contains("secret")
+}
