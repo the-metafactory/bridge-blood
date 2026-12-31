@@ -75,6 +75,10 @@ class Fixture:
             if src.name=="inbox_open.blood":
                 text=text.replace("    live(read_pair(),label)",reading)
             if src.name=="terminal.blood":
+                # Widen the gap after the draw. No key sent after a whole frame may get lost in it.
+                gate="            w.list_presented = visible"
+                assert text.count(gate)==1
+                text=text.replace(gate,"            { let gap = std.sys.Clock.now()+50000000; while std.sys.Clock.now() < gap { } }\n"+gate)
                 text=text.replace("else { live(pair) }",'else if (std.os.env("FIXTURE_PROJECT") ?? "") == "1" { '+reading+' } else { let fixtures:Vec<Reading> = [Reading {source:"rex",coverage:.Unavailable}]; fixtures }')
             (self.home/src.name).write_text(text)
         subprocess.run(["blood","build","-o","probe"],cwd=self.home,check=True)
