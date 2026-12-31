@@ -1,6 +1,33 @@
 namespace bridge_blood
 
-priv fn alert_key(mut w:Workspace,input:str) -> str needs {std.sys.Env,std.sys.Fs,std.os.Libc,std.sys.Clock} {
+priv fn project_report(input:str) -> Option<str> {
+    match input { "T" => .Some("timeline"), "I" => .Some("ivy"), _ => .None }
+}
+
+priv fn report_text(name:str,project:str) -> str needs {std.sys.Process} {
+    let args:Vec<str> = ["monitor",name.clone()]
+    if !project.is_empty() { args.push("--project=$project") }
+    let cmd = monitor_command(args)
+    std.sys.timeout(mut cmd,3000000000)
+    let lines:Vec<str> = []
+    let result = std.sys.Process.run(cmd) ?? return ""
+    if result.status == (std.sys.Exit.Code {code:0}) {
+        for line in result.stdout.lines() { lines.push(clean(line)) }
+    }
+    std.text.join(lines,"\n")
+}
+
+priv fn open_report(mut w:Workspace,name:str) -> str needs {std.sys.Process} {
+    if w.page != .Alert { alert_note(mut w,"") }
+    w.report = name.clone()
+    w.history = report_text(name,w.report_project)
+    if w.history.is_empty() { w.history = "Monitor report unavailable · check installation and state" }
+    w.offset = 0
+    "draw"
+}
+
+priv fn alert_key(mut w:Workspace,input:str) -> str needs {std.sys.Env,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Process} {
+    if input == "r" && !w.report.is_empty() { let name = w.report.clone(); return open_report(mut w,name) }
     if is_quit(input) { return "quit" }
     if is_back(input) { return return_to_origin(mut w) }
     scroll_history(mut w,input)
@@ -32,6 +59,8 @@ priv fn return_to_origin(mut w:Workspace) -> str needs {std.sys.Env,std.os.Libc,
     w.return_page = .None
     w.page = previous
     w.offset = 0
+    w.report_project = ""
+    w.report = ""
     w.history = ""
     w.history_limit = 0
     if w.page == .Inbox { read_inbox(mut w) }

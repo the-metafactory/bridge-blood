@@ -6,6 +6,8 @@ import sys
 import time
 import uuid
 
+import timeline
+import health
 import policy
 from storage import ROOT, read, transaction, publish
 
@@ -35,19 +37,38 @@ def validate(request):
         raise ValueError("Invalid reference")
 
 
+def take_build(device, request):
+    build = ""
+    if device and request.get("action") == "pull" and "build" in request:
+        build = request.pop("build")
+        if not health.valid(build):
+            raise ValueError("Invalid build")
+    return build
+
+
 def serve(device, request, now):
+    request = request.copy()
+    build = take_build(device, request)
     validate(request)
-    refresh = now if not device or request["action"] != "pull" else None
+    pull = request["action"] == "pull"
+    changed = False
+    refresh = now if not device or not pull else None
     with transaction(refresh) as state:
         if device and device not in state["devices"]:
             raise ValueError("Unpaired device")
         if device:
             state["devices"][device] = now
-        if request["action"] != "pull":
+            if pull:
+                state.setdefault("builds", {})[device] = build
+        if not pull:
             if not policy.view(state, now)["fresh"]:
                 raise ValueError("Monitor unavailable")
+            changed = request["nonce"] not in state["actions"]
             policy.apply(state, request, now)
         result = policy.view(state, now, remote=bool(device))
+    if changed:
+        item = state["incidents"][request["ref"].split(".")[0]]
+        timeline.best_effort(timeline.action, item, request, now)
     return result
 
 
@@ -64,7 +85,7 @@ def forced(device):
     check_version(request)
     del request["protocol"]
     result = serve(device, request, int(time.time()))
-    print(json.dumps(dict(result, protocol=PROTOCOL)))
+    print(json.dumps(dict(result, protocol=PROTOCOL, build=health.build())))
 
 
 def exchange(host, request):
@@ -74,7 +95,12 @@ def exchange(host, request):
     args = ["/usr/bin/ssh", "-F", "/dev/null", "-T", "-a", "-x", "-oBatchMode=yes",
             "-oConnectTimeout=5", "-oStrictHostKeyChecking=yes", "-oClearAllForwardings=yes",
             "-oIdentitiesOnly=yes", "-oIdentityAgent=none", "-i", str(ROOT/"device"), "--", host]
-    response = subprocess.run(args, input=json.dumps(dict(request,protocol=PROTOCOL))+"\n", text=True, capture_output=True,
+    payload = dict(request, protocol=PROTOCOL)
+    if request["action"] == "pull" and health.valid(read("view.json", {}).get("peerBuild")):
+        local = health.build()
+        if local:
+            payload["build"] = local
+    response = subprocess.run(args, input=json.dumps(payload)+"\n", text=True, capture_output=True,
                          timeout=10)
     if response.returncode == 65:
         raise VersionMismatch()

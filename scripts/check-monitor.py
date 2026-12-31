@@ -320,13 +320,16 @@ def recover_probes():
                                                         status="",state="limited",checked=False)])
     assert bridge.collector.source_health(initial)["missingStatus"] == 1
     with patch.object(bridge.collector,"run",return_value=retry):
-        bridge.collector.retry_rex([initial])
+        ranger = dict(host="Mini",source="ranger",coverage="unavailable",rows=[])
+        retry["sources"].append(dict(ranger,coverage="ready"))
+        bridge.collector.retry_sources([initial,ranger])
+        assert ranger["coverage"] == "ready"
         assert initial == source
         initial.update(rows=[dict(row,question=False,checked=False,at=row["at"]-1)])
-        bridge.collector.retry_rex([initial])
+        bridge.collector.retry_sources([initial])
         assert bridge.collector.source_health(initial)["unchecked"] == 1
         initial["rows"][0]["at"] = row["at"]
-        bridge.collector.retry_rex([initial])
+        bridge.collector.retry_sources([initial])
         assert initial["rows"][0]["question"]
 
 
@@ -399,7 +402,21 @@ def feed_boundary():
     data = json.loads(run("inbox","--json"))
     ref, = data["pending"]
     assert "private-title" in run("inbox")
+    import health
+    build = health.build()
+    assert health.valid(build)
+    feed.serve(device,dict(action="pull",build=build),now)
+    assert "build match" in run("monitor","health")
     remote = feed.serve(device,dict(action="pull"),now)
+    assert "build unknown" in run("monitor","health")
+    state = {}
+    for interval in [15,30,55,55]:
+        health.update(state,[dict(source="rex",host="local",coverage="unavailable")],now)
+        assert state["sampleInterval"] == interval
+    health.update(state,[dict(source="rex",host="local",coverage="ready")],now)
+    assert state["coverage"][0]["lastReady"] == now
+    health.update(state,[dict(source="rex",host="local",role="laptop",coverage="unavailable")],now)
+    assert state["coverage"][0]["lastReady"] == 0
     assert "private-title" not in json.dumps(remote) and remote["pending"] == [ref]
     forced = [BINARY,"monitor","feed",device]
     request = '{"protocol":1,"action":"pull"}\n'
@@ -428,6 +445,49 @@ def feed_boundary():
             pass
 
 
+def project_history():
+    import time
+    import timeline
+    import priorities
+    now = int(time.time())
+    def run(*args):
+        return subprocess.check_output([BINARY,"monitor",*args],text=True,timeout=10)
+    run("track",str(BASE))
+    run("depends","app","lib")
+    run("depends","lib","core")
+    assert subprocess.run([BINARY,"monitor","depends","core","app"],capture_output=True).returncode
+    sample = fixture(now)
+    row = sample["sources"][0]["rows"][0]
+    row.update(project="core", question=False, status="failed")
+    sample["records"].append(dict(id="review1",project="lib",kind="review",at=now*1000,
+                                  progress="active", report=True))
+    with storage.transaction() as state:
+        state.update(enabled=True)
+        policy.reconcile(state,sample,now)
+    timeline.capture(sample,now)
+    timeline.capture(sample,now)
+    text = run("timeline")
+    assert text.count("rex failure") == 1 and "git commit" in text and "review ready" in text
+    assert "private-title" not in text and "git commit" not in run("timeline","--project","lib")
+    row.update(at=(now+1)*1000)
+    timeline.capture(sample,now+1)
+    data = storage.read(timeline.FILE,{})
+    edges = timeline.config()["edges"]
+    plan = priorities.recommend(state,data,edges,"app",now+1)
+    assert "required by app, lib" in plan[0] and "Compare failures" in plan[0], plan
+    assert "stale" in priorities.recommend(state,data,edges,"app",now+999)[0]
+    assert "core" in run("ivy","--project","app")
+    run("undepend","lib","core")
+    assert "core" not in run("ivy","--project","app")
+    run("untrack",str(BASE))
+    assert not timeline.config()["repos"]
+    storage.save(timeline.FILE,dict(data,version=2))
+    timeline.best_effort(timeline.capture,sample,now)
+    assert storage.read(timeline.FILE,{})["version"] == 2
+    storage.save("receiver.json",dict(enabled=True,notify=False))
+    assert "on the Mini" in run("ivy")
+
+
 def inbox_pty():
     device, now = seed_ledger()
     feed.inbox()
@@ -435,10 +495,15 @@ def inbox_pty():
     proc = subprocess.Popen([BINARY,"start"],cwd=BASE,stdin=slave,stdout=slave,stderr=slave)
     try:
         read_frame(master,"1 urgent · Unanswered question","",REDRAW)
+        for key, title in [("H","health"),("T","timeline"),("I","ivy")]:
+            read_frame(master,"BRIDGE / "+title,key,REDRAW)
+            read_frame(master,"BRIDGE / "+title,"r",REDRAW)
+            read_frame(master,"1 urgent · Unanswered question","b",REDRAW)
         read_frame(master,"BRIDGE / INBOX","i",REDRAW)
         read_frame(master,"To act","t",REDRAW)
         read_frame(master,"Saved · ack","a",REDRAW)
         read_frame(master,"acknowledged","t",REDRAW)
+        assert "inbox ack question" in subprocess.check_output([BINARY,"monitor","timeline"],text=True)
         assert not feed.serve(device,dict(action="pull"),now+1)["pending"]
         read_frame(master,"","q",b"\x1b[?1049l")
         assert proc.wait(timeout=5)==0
@@ -479,7 +544,7 @@ with tempfile.TemporaryDirectory() as folder:
     storage.prepare()
     for check in (quiet_hours,historical,dedup,snoozing,reminders,failures,closed_pane,archive_unknown,archived_failure_stays_archived,briefing,routing,triage,watch_disconnect,waiting_and_stalls,recover_probes):
         check()
-    for check in (failed_tick,delivery_receipts,workspace_boundary,exclusive_lock,feed_boundary,inbox_pty,revocation,corruption):
+    for check in (failed_tick,delivery_receipts,workspace_boundary,exclusive_lock,feed_boundary,inbox_pty,project_history,revocation,corruption):
         base = Path(folder)/check.__name__
         with patch.dict(os.environ, XDG_STATE_HOME=str(base)), patch.object(storage,"BASE",base), \
                 patch.object(storage,"ROOT",base/"bridge-blood/monitor"):

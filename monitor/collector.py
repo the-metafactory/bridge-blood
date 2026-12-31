@@ -27,7 +27,7 @@ def run(args, timeout):
 
 def source_health(src):
     rows = src["rows"]
-    health = dict(source=src["source"], host=src["host"], coverage=src["coverage"],
+    health = dict(source=src["source"], host=src["host"], role=src.get("role"), coverage=src["coverage"],
                   message=src.get("message",""), count=len(rows), checked=sum(r["checked"] for r in rows))
     if src["coverage"] == "unavailable":
         health["next"] = "Check source connectivity and server identity"
@@ -71,11 +71,13 @@ def supersedes(old, src):
     return True
 
 
-def retry_rex(sources):
+def retry_sources(sources):
     # A cold connection can miss the dashboard's short deadline. Keep verified
-    # results, filling only missing Rex evidence within the sample budget.
-    missing = {s["host"]:s for s in sources if s["source"] == "rex" and
-               (s["coverage"] != "ready" or any(map(unchecked,s["rows"])))}
+    # results and only fill missing evidence from the same source and role.
+    def key(src):
+        return src["host"], src["source"], src.get("role")
+    missing = {key(s): s for s in sources if s["coverage"] == "unavailable" or
+               (s["source"] == "rex" and (s["coverage"] != "ready" or any(map(unchecked,s["rows"]))))}
     if not missing:
         return
     try:
@@ -83,8 +85,8 @@ def retry_rex(sources):
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return
     for src in retry["sources"]:
-        old = missing.get(src["host"])
-        if not old or src["source"] != "rex" or src["coverage"] == "unavailable":
+        old = missing.pop(key(src), None)
+        if not old or src["coverage"] == "unavailable":
             continue
         if old["coverage"] == "unavailable":
             old.update(src)
@@ -108,7 +110,7 @@ def collect(cursor=None):
     if cursor is None:
         return sample, ""
     if time.monotonic()-start < 25:
-        retry_rex(sample["sources"])
+        retry_sources(sample["sources"])
     pending = sorted(x["id"] for x in sample["records"] if x["pendingReply"])
     ordered = [x for x in pending if x > cursor] + [x for x in pending if x <= cursor]
     for rid in ordered[:3]:

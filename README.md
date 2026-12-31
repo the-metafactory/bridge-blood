@@ -6,6 +6,29 @@ A native terminal workspace for seeing which agent sessions need a decision, wha
 
 Press **?** to see commands for the current pane. Use **←/→** or **h/l** to browse other panes and **↑/↓** or **k/j** to scroll. Press **?**, **Esc**, **b** or **q** to close help. While typing a search, reply or assignment, use **Ctrl-G** for help so **?** stays available as punctuation.
 
+## Operations
+
+* **H** on the live list opens monitor health. Check coverage, last ready times, notification permission and the last build reported by each paired Mac. Use **r** to refresh or run `bridge_blood monitor health`. Unknown means a peer has yet to advertise a comparable build. After an unavailable source, sampling retries at 15, 30 and then 55 seconds, subject to the service tick.
+* **C** in task details reads up to 100 recent nonempty lines from a verified Rex pane (16 KiB, 320 bytes per line). Use **[** and **]** to browse lines containing a question mark, **C** to return to the text and **r** to reload. **a** opens the existing reply workflow for current pending questions. Historical lines never become reply targets. Codex queueing still needs confirmation. Claude replies use manual handoff.
+* **P** opens projects. Select a live local Rex checkout at its Git root and press **N** to enter an objective. **Tab** switches between a read-only Codex analyst and a workspace-write Codex implementer with approvals on request. Objectives are visible in process arguments. **Enter** previews the assignment. **V** instead proposes a read-only review of HEAD. Check the checkout, commit and permissions before **y**. Press **b** to cancel the preview. Use **r** in projects to compare activity and inspect launch records or reviews. A launch receipt only confirms session creation.
+
+## Development timeline and Ivy
+
+On the Mini, press **T** on the work list for the timeline or **I** for Ivy’s priorities. From **P**, the same keys focus on the selected project. **r** refreshes and **b** returns. The [monitor](docs/monitor.md) must be enabled to collect observations.
+
+The private timeline retains the last 2,000 observations, newest first. Times are when Bridge observed a change. It records task states, questions, decisions, failures, completions, inbox actions, review and reply progress and commit IDs from tracked jobs. It omits conversations, objectives and commit messages. Repeated identical observations are suppressed. Events between samples can be missed.
+
+Ivy ranks current unmuted blockers before other checks. Within those groups it considers downstream projects, event type, observations over seven days and age. It explains the next step and takes no actions. Stale monitoring suspends recommendations. Project views include prerequisite checks. Dependencies use exact project names or paths from **P**. Configure them on the Mini, for example with the following commands.
+
+```sh
+bridge_blood monitor track /absolute/path/to/app
+bridge_blood monitor depends /absolute/path/to/app /absolute/path/to/library
+bridge_blood monitor timeline --project /absolute/path/to/app
+bridge_blood monitor ivy
+```
+
+`track` opts an exact Git root into sampling its latest 20 commit IDs. `untrack` stops future reads. `undepend` removes an edge using the same argument order. The monitor accepts up to 16 roots and 128 acyclic edges. Existing history remains local in the monitor state directory. The laptop feed receives no project history or dependency graph.
+
 ## Alerts and shared inbox
 
 Press **i** on the live list to open the inbox. Select with **j/k** and press **Enter** to open the task, review, receipt or source details. Press **b** to return to the same alert. In the inbox, acknowledge with **a**, snooze one hour with **z**, archive a terminal result with **A**, refresh with **r** and return with **b**. The alert line updates without moving your selection. Acknowledging never answers a worker.

@@ -23,6 +23,13 @@ pub fn main() -> u8 {
         let scenario = std.os.env("CASE") ?? ""
         let questions = scenario.starts_with("questions")
         let expected = scenario == "agent" || questions
+        if scenario == "questions" {
+            let _ = terminal_keys(mut w,"C")
+            if !w.conversation || !screen(w,120,40,false).contains("fixture-secret") { return 13 }
+            let _ = terminal_keys(mut w,"]")
+            if w.question != 1 { return 14 }
+            let _ = terminal_keys(mut w,"b")
+        }
         if questions {
             if !open_questions(mut w).is_empty() { return 6 }
             if scenario == "questions-compacted" {
@@ -140,5 +147,5 @@ with tempfile.TemporaryDirectory(prefix="bridge-recent-") as scratch:
         marker = folder / "captured"
         assert marker.exists() == (case == "agent" or case.startswith("questions"))
         if marker.exists():
-            assert marker.read_text() == "called\n" * (2 if case.startswith("questions") else 1)
+            assert marker.read_text() == "called\n" * (4 if case == "questions" else 2 if case.startswith("questions") else 1)
 print("PASS · verified agent, exact turn and context, local excerpt, no JSON exposure, back clears it")
