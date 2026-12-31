@@ -45,6 +45,7 @@ pub fn Coverage.name(value: Coverage) -> str {
 
 pub struct Obs {
     pub ranger: RangerTarget = RangerTarget {},
+    pub monitor_active:bool = false,
     pub monitor_status:str = "",
     pub question_checked:bool = false,
     pub pending_questions: bool = false,
@@ -71,6 +72,8 @@ pub struct Obs {
 }
 
 pub struct Reading {
+    pub rex_server:str = "",
+    pub inventory_complete:bool = false,
     pub execution_role: str = "",
     pub host: str = "",
     pub source: str = "",

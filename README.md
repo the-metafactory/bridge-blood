@@ -14,6 +14,10 @@ Press **t** in the inbox to focus on actionable items. Mini tasks can open from 
 
 Press **P** from the live list on either Mac. Projects with pending decisions appear first. Select with **j/k**, then **Enter** to see agents, recent work and tracked reviews. Press **Enter** again for details, **b** to step back or **r** to refresh. List filters stay in place. The cockpit uses the reported working directory or project and groups missing associations under Unassigned. Remote directories stay separate. A subdirectory can appear separately from its repository root.
 
+Press **i** on a project or one of its rows to read the project brief. It explains the suggested next check and separates work waiting for you from reported blockers. A failed job requiring your decision can count in both. A basic Ranger notice calls for an ownership check. Missing or cached evidence cannot establish a blocker.
+
+Press **r** while in projects to compare the next reading with the previous one. The brief lists new and updated items matched by work or tracking ID within each project. Missing items have unknown outcomes. Leaving projects clears the comparison. The brief reads local evidence and sends no commands to workers.
+
 ## Try a simulated workspace
 
 The package pins [Blood v0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28), a pre-alpha toolchain. Install the archive for your host, keep `blood` beside its bundled `std-store` and put its directory on `PATH`. Run these commands from the checkout root. The current target is macOS with a Unix terminal.

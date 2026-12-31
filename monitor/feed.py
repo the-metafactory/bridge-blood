@@ -87,6 +87,12 @@ def exchange(host, request):
     for field in ("rows","pending","brief"):
         if not isinstance(result.get(field), list):
             raise ValueError("Invalid feed")
+    if type(result.get("dailyUntil",0)) is not int:
+        raise ValueError("Invalid briefing expiry")
+    report = result.get("daily", [])
+    if not isinstance(report, list) or len(report) > 50 or any(not isinstance(s,str) for s in report):
+        raise ValueError("Invalid daily briefing")
+    result["daily"] = [policy.clean(line,320) for line in report]
     for row in result["rows"]:
         if not re.fullmatch(REF,row["ref"]):
             raise ValueError("Invalid alert reference")

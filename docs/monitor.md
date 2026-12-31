@@ -10,6 +10,14 @@ Press **t** to switch between all alerts and those needing action. Blockers lead
 
 The Mini holds the evidence. Match the short # reference across devices. Laptop labels omit titles, paths and worker text. An acknowledgement or snooze applies to that occurrence on both Macs. A new turn can alert again. Check **u** for follow-ups and inspect the target before replying. Neither the service nor a notification executes a worker action.
 
+## Daily briefing
+
+Press **B** in the inbox, or run `bridge_blood inbox --daily`, to read the last scheduled snapshot. **j/k** scroll and **b** returns to the inbox. The morning plan puts open questions and decisions first, then failures and other checks. The evening summary shows remaining priorities and project activity. Use the short # references to find the corresponding alerts. The first eight priorities and up to 32 groups are shown.
+
+The first reading from 08:00 until 17:30 generates the morning plan. The first from 17:30 until 18:00 generates the evening summary. All times use Europe/Zurich. When the next window opens, the old snapshot keeps its timestamp and shows a warning until a new snapshot arrives. The monitor never backfills missed snapshots. An upgraded installation starts at its next scheduled window.
+
+Counts cover observed working and waiting rows, known unmuted priorities, and completion notices first seen since yesterday at 17:30 for the plan or since midnight for the summary. A completion notice can describe a finished turn. It does not prove the project is complete. The laptop receives anonymous group numbers specific to that snapshot. Names, paths and task text stay on the Mini. Both surfaces read the local cache and show a warning if monitoring is stale. Always recheck the current inbox before acting.
+
 ## Alert policy
 
 - Every confirmed question, explicit operator decision and validated failure enters the inbox immediately on observation. Only urgent items produce immediate banners. The native helper combines simultaneous events and shows counts. Opening a banner shows the current inbox.
@@ -91,3 +99,13 @@ Use `monitor pause`, `monitor resume`, `monitor notifications off` or `monitor d
 Check `monitor status` for the last sync, pairing, presentation result and source coverage. Time values are Unix seconds. If state is corrupt, stop the job and recover the ledger from a trusted backup. The service refuses to silently replace missing or damaged initialized state. If a helper fails to start, verify the install path and notification permissions. A terminal view older than 150 seconds warns that monitoring is stale.
 
 Run `/usr/bin/python3 -B scripts/check-monitor.py` after building for isolated policy, replay, privacy, receiver and interactive checks. They never send real notifications.
+
+## Reliability diagnostics
+
+Use `bridge_blood monitor status` on the Mini. Each Rex source reports inventory completeness separately from missing foreground processes, missing program reports and unchecked eligible turns. The collector retries partial Rex probes once within its time budget. It retains verified reports and never combines different turn timestamps, sessions, PIDs or servers to prove a question check. Missing upstream evidence remains visible. Basic Ranger cards and Soma history cannot verify current worker outcomes.
+
+Two complete inventories at least 55 seconds apart must both lose a previously working or blocked Rex process before a nonurgent disconnection check appears. A source outage, a missing process probe, a server change or a stale sampling interval interrupts confirmation. Enter opens coverage for the host. This check means the process left the foreground or its pane disappeared. It does not assert failure. A matching current report clears the check. Watches age out after a day without active evidence.
+
+Only observed work gets a 30-minute silence check. A fresh Ranger card can report that an attempt is still running even when its last activity is old. External waits do not trigger a stall or operator decision. Explicit failures still take priority.
+
+On each Mac, `lastNotificationAttempt` and `lastDeliveryConfirmed` are Unix seconds, or zero without evidence. After macOS accepts an alert, Bridge Ivy checks Notification Center for that exact request for up to two seconds. A confirmed delivery does not mean you saw a banner. Acceptance alone is ambiguous and does not trigger automatic replay. After upgrading an existing helper, use `bridge_blood monitor notifications on` to rebuild it on each opted-in Mac. This checks authorization without sending a test alert. Only macOS can grant permission.

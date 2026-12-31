@@ -1,27 +1,38 @@
 """Pure incident transitions. Times are UTC seconds except source evidence (ms)."""
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 import hashlib
 import json
 import uuid
+from itertools import chain
+
+import daily
 
 ZONE = ZoneInfo("Europe/Zurich")
 START_HOUR, END_HOUR = 8, 18
+EVENING = (17, 30)
 URGENT = {"question", "failure", "decision"}
 # These describe a live subject. Outcomes such as a failure outlive their pane.
 NEEDS_SUBJECT = {"question", "decision", "notice", "silent", "gap"}
 LABEL = {
+    "disconnected": "Rex agent disconnected",
     "question": "Unanswered question", "failure": "Failure", "decision": "Decision needed",
     "ready": "Review ready", "overdue": "Review overdue", "finished": "Work completed",
     "silent": "No update for 30m", "uncertain": "Delivery uncertain",
     "notice": "Worker notice", "gap": "Coverage gap", "interrupted": "Turn interrupted",
 }
 NEXT = {
+    "disconnected": "Check Rex coverage and the worker session",
     "question": "Inspect the turn before replying", "failure": "Check evidence before retrying",
     "decision": "Inspect the decision", "ready": "Read and verify the report",
     "overdue": "Check the Rex reviewer", "silent": "Check worker activity",
     "uncertain": "Inspect receipt before resending", "gap": "Check source coverage",
+    "interrupted": "Inspect the interrupted turn", "notice": "Check worker ownership",
 }
+
+
+def guidance(kind):
+    return NEXT.get(kind, "Inspect follow-ups")
 
 
 STALE_AFTER = 150
@@ -59,11 +70,13 @@ def source_flow(row, now):
         return "question"
     if status in ("error", "failed"):
         return "failure"
+    if row["state"] == "waiting":
+        return ""
     if status == "blocked" or (row["state"] == "decision" and row["attempt"] and status):
         return "decision"
     if row["notice"]:
         return "notice"
-    if row["state"] in ("working", "dormant") and 0 < row["at"] <= (now-1800)*1000:
+    if (row["state"] == "working" or row.get("active")) and 0 < row["at"] <= (now-1800)*1000:
         return "silent"
     if status == "done":
         return "finished"
@@ -202,17 +215,82 @@ def close_missing(state, sample, now):
             retire(state, item, now)
 
 
+WATCH_TTL = 86400
+MISS_DELAY = 55
+WATCHED = {"working", "blocked"}
+
+
+def current_report(row, now):
+    return bool(row["status"]) and 0 < row["at"] <= now*1000
+
+
+def watch_scope(src):
+    # Labels can be reassigned. Never compare two different Rex servers.
+    return token(src["host"], src.get("label", ""), src["server"])
+
+
+def record_watches(watches, sample, now):
+    current = {}
+    for src in sample["sources"]:
+        if src["source"] != "rex" or src["coverage"] == "unavailable" or not src.get("server"):
+            continue
+        scope = watch_scope(src)
+        rows = {r["id"]: r for r in src["rows"]}
+        current[scope] = src, rows
+        for row in rows.values():
+            if row["status"] not in WATCHED or not row["pid"] or not current_report(row, now):
+                continue
+            key = token(scope, row["id"], row["pid"])
+            watches[key] = dict(scope=scope, pane=row["id"], pid=row["pid"],
+                                seen=now, title=clean(row["title"]))
+
+    return current
+
+
+def agent_facts(state, sample, now):
+    """Two consecutive inventories must agree before reporting a lost worker."""
+    watches = state.setdefault("agents", {})
+    current = record_watches(watches, sample, now)
+    for key, watch in list(watches.items()):
+        subject = token("disconnect", key)
+        if now-watch["seen"] >= WATCH_TTL:
+            del watches[key]
+            yield subject, "", "", "", {}
+            continue
+        src, rows = current.get(watch["scope"], ({}, {}))
+        row = rows.get(watch["pane"])
+        if row and row["pid"] == watch["pid"]:
+            watch.pop("missing", None)
+            if current_report(row, now):
+                if row["status"] not in WATCHED:
+                    del watches[key]
+                yield subject, "", "", "", {}
+            continue
+        if not src.get("inventoryComplete") or (row and not row["pid"]):
+            watch.pop("missing", None)
+            continue
+        if not is_fresh(state["sampled"], now) or state.get("failed"):
+            watch.pop("missing", None)
+        since = watch.setdefault("missing", now)
+        if now-since < MISS_DELAY:
+            continue
+        link = dict(page="coverage", host=src["host"], source="rex", laptop=src.get("role") == "laptop",
+                    label=src.get("label",""), detail="Previously active process absent from two Rex inventories")
+        yield subject, "disconnected", str(watch["seen"]), clean(src["host"]+" · "+watch["title"]), link
+
+
+
 def reconcile(state, sample, now):
     previous = state["sampled"]
     items = state["incidents"]
     by_subject = {x["subject"]: x for x in items.values() if x["open"]}
     matched = set()
-    state["failed"] = False
     if state.get("baseline") is None:
         state["baseline"] = previous or now
     baseline = state["baseline"]
     replacements = {}
-    for subject, kind, occurrence, title, link in facts(sample, now, baseline):
+    observations = chain(facts(sample, now, baseline), agent_facts(state, sample, now))
+    for subject, kind, occurrence, title, link in observations:
         node = ranger_node(link)
         if node and link.get("attempt") and link.get("status"):
             replacements.setdefault(node, {})[link["attempt"]] = link["at"]
@@ -250,15 +328,26 @@ def reconcile(state, sample, now):
                 item.update(open=False, changed=now, known=True)
     close_missing(state, sample, now)
     expire(items, matched, now)
+    # agent_facts needs the previous failure flag until iteration finishes.
+    state["failed"] = False
     state["sampled"] = now
-    schedule(state, now)
+    schedule(state, now, sample)
 
 
-def schedule(state, now):
+def digest_window(here):
+    midnight = here.replace(hour=0, minute=0, second=0, microsecond=0)
+    evening = midnight.replace(hour=EVENING[0], minute=EVENING[1])
+    if here >= evening:
+        return "evening", midnight, midnight.replace(hour=START_HOUR) + timedelta(days=1)
+    return "morning", evening - timedelta(days=1), evening
+
+
+def schedule(state, now, sample):
     here = local(now)
     if not daytime(now):
         return
-    slot = "evening" if (here.hour, here.minute) >= (17, 30) else "morning"
+    window = digest_window(here)
+    slot = window[0]
     key = here.date().isoformat() + "-" + slot
     if state.get("slot") == key:
         return
@@ -266,7 +355,8 @@ def schedule(state, now):
     rows = [i for i in state["incidents"].values() if i["open"] and unmuted(i, now)
             and (i["changed"] > since or i["kind"] == "gap"
             or (slot == "morning" and i["kind"] in URGENT))]
-    state.update(slot=key, briefed=now, digest=dict(key=key, at=now, ids=[i["id"] for i in rows]))
+    report = daily.build(state, sample, here, window, clean=clean, unmuted=unmuted, guidance=guidance)
+    state.update(slot=key, briefed=now, digest=dict(key=key, at=now, ids=[i["id"] for i in rows], daily=report))
 
 
 def apply(state, request, now):
@@ -376,7 +466,9 @@ def view(state, now, remote=False):
             label += " · " + original["detail"]
         rows.append((group, dict(lane=lane, actionable=lane in ("Blocker", "Check"), ref=reference(i),
                          label=label, kind=k, urgent=urgent, link=link,
-                         next=NEXT.get(k, "Inspect follow-ups"), at=i["opened"])))
+                         next=guidance(k), at=i["opened"])))
     rows = group_rows(rows, remote)
     return dict(rows=rows, pending=pending, sampled=state["sampled"], fresh=fresh, brief=brief,
+                dailyUntil=digest.get("daily", {}).get("until", 0),
+                daily=digest.get("daily", {}).get("receiver" if remote else "local", []),
                 slot=digest.get("key",""), notify=(remote or state["notify"]) and fresh and daytime(now))

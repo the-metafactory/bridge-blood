@@ -25,11 +25,57 @@ def run(args, timeout):
         return json.loads(data)
 
 
+def source_health(src):
+    rows = src["rows"]
+    health = dict(source=src["source"], host=src["host"], coverage=src["coverage"],
+                  message=src.get("message",""), count=len(rows), checked=sum(r["checked"] for r in rows))
+    if src["coverage"] == "unavailable":
+        health["next"] = "Check source connectivity and server identity"
+    elif src["source"] == "rex":
+        health.update(inventoryComplete=src.get("inventoryComplete",False),
+                      missingProcess=sum(not r["pid"] for r in rows),
+                      missingStatus=sum(bool(r["pid"]) and r["state"] == "limited" for r in rows),
+                      eligible=sum(r["eligible"] for r in rows),
+                      unchecked=sum(unchecked(r) for r in rows))
+        if health["unchecked"]:
+            health["next"] = "Check the Rex question detector on this host"
+        elif not health["inventoryComplete"]:
+            health["next"] = "Check the Rex session and block inventory"
+        elif health["missingProcess"] or health["missingStatus"]:
+            health["next"] = "Inspect foreground ownership and program status reports"
+    elif src["source"] == "ranger":
+        health["externalWait"] = sum(r["state"] == "waiting" for r in rows)
+        if src["coverage"] == "partial":
+            health["next"] = "Check Ranger live work v1 and attempt ownership"
+    elif src["source"] == "soma" and src["coverage"] == "partial":
+        health["next"] = "Session metadata only. Confirm outcomes in Rex or Ranger"
+    return health
+
+
+def observation(row):
+    return row["id"], row["session"], row["pid"], row["at"], row["status"]
+
+
+def supersedes(old, src):
+    if old["coverage"] != "partial" or src["coverage"] != "ready":
+        return False
+    refreshed = {observation(r):r for r in src["rows"] if r["status"]}
+    for row in old["rows"]:
+        if not row["status"]:
+            continue
+        new = refreshed.get(observation(row))
+        if not new or (row["question"] and not new["question"]):
+            return False
+        if verified_question_check(row) and not verified_question_check(new):
+            return False
+    return True
+
+
 def retry_rex(sources):
     # A cold connection can miss the dashboard's short deadline. Keep verified
     # results, filling only missing Rex evidence within the sample budget.
     missing = {s["host"]:s for s in sources if s["source"] == "rex" and
-               (s["coverage"] == "unavailable" or any(map(unchecked,s["rows"])))}
+               (s["coverage"] != "ready" or any(map(unchecked,s["rows"])))}
     if not missing:
         return
     try:
@@ -43,10 +89,17 @@ def retry_rex(sources):
         if old["coverage"] == "unavailable":
             old.update(src)
             continue
-        verified = {r["id"]:r for r in src["rows"] if verified_question_check(r)}
+        if not old.get("server") or old["server"] != src.get("server"):
+            continue
+        # Repair transient process/status probe failures with a coherent inventory.
+        # Don't lose confirmed reports or combine two turns from a reused pane.
+        if supersedes(old, src):
+            old.update(src)
+            continue
+        verified = {observation(r):r for r in src["rows"] if verified_question_check(r)}
         for row in old["rows"]:
-            if unchecked(row) and row["id"] in verified:
-                row.update(verified[row["id"]])
+            if unchecked(row) and observation(row) in verified:
+                row.update(verified[observation(row)])
 
 
 def collect(cursor=None):
