@@ -275,3 +275,14 @@ test "client confirmation waits for a displayed choice and consumes only one Ent
         assert w.notice.contains("Demo")
     }
 }
+
+test "every reply approval starts unshown so early keys are discarded" {
+    let w = Workspace { page:"compose" }
+    for stage in ["direct","confirm","discard"] {
+        w.composer.presented = true
+        compose_stage(mut w,stage)
+        assert !approval_shown(w)
+        w.composer.presented = true
+        assert approval_shown(w)
+    }
+}
