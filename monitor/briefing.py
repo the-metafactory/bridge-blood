@@ -1,7 +1,11 @@
 """Local briefing built from existing evidence. The reading cursor is independent of alert state."""
+import argparse
+import json
 import time
 
 import policy
+import argparse
+import json
 import timeline
 from insights import clean
 from storage import lock, read, save, transaction
@@ -95,3 +99,12 @@ def visit(since=None):
         # Include the boundary second on the next visit. Late samples must not disappear.
         save("last-visit.json",now)
         return result
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(prog="bridge_blood briefing")
+    parser.add_argument("--json",action="store_true")
+    parser.add_argument("since",type=int,nargs="?",help="Start time in Unix seconds")
+    opts = parser.parse_args(argv)
+    result = visit(opts.since)
+    print(json.dumps(result) if opts.json else result["text"])
