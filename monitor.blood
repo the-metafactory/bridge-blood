@@ -17,6 +17,7 @@ priv fn monitor_cli(args:Vec<str>) -> u8 needs {std.sys.Process,std.sys.Stdio} {
         stdin:.Inherit,stdout:.Inherit,stderr:.Inherit,own_group:false,reset_sigpipe:true
     }) ?? return operation_error("Monitor requires macOS Python 3.")
     let status = child.wait() ?? return 1
+    if status == (std.sys.Exit.Code {code:2}) { return 2 }
     if status == (std.sys.Exit.Code {code:workspace_not_configured()}) { return workspace_not_configured() }
     if status == (std.sys.Exit.Code {code:0}) { 0 } else { 1 }
 }

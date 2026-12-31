@@ -20,7 +20,7 @@ priv fn report_text(name:str,project:str) -> str needs {std.sys.Process} {
 priv fn open_report(mut w:Workspace,name:str) -> str needs {std.sys.Process} {
     if w.page != .Alert { alert_note(mut w,"") }
     w.report = name.clone()
-    w.history = if name == "Changes" || name == "Peer questions" { desk_report(w,name) }
+    w.history = if report_kind(name) is .Some(kind) { desk_report(w,kind) }
         else { report_text(name,w.report_project) }
     if w.history.is_empty() { w.history = "Monitor report unavailable · check installation and state" }
     w.offset = 0

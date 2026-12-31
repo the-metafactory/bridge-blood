@@ -69,12 +69,29 @@ priv fn desk_choice(mut w:Workspace,left:bool) {
     w.notice = "Choice inserted · edit or preview"
 }
 
-priv fn desk_report(w:Workspace,name:str) -> str needs {std.sys.Process} {
+@derive(Copy, Eq)
+priv enum DeskReport { Changes, Peers }
+
+priv fn report_title(kind:DeskReport) -> str {
+    match kind { .Changes => "Changes", .Peers => "Peer questions" }
+}
+
+priv fn report_kind(name:str) -> Option<DeskReport> {
+    for kind in [DeskReport.Changes, DeskReport.Peers] {
+        if name == report_title(kind) { return .Some(kind) }
+    }
+    .None
+}
+
+priv fn desk_report(w:Workspace,kind:DeskReport) -> str needs {std.sys.Process} {
     if w.demo { return "Live sessions only" }
-    let args:Vec<str> = ["peer","held"]
-    if name == "Changes" {
+    let name = report_title(kind)
+    let args:Vec<str> = match kind {
+        .Peers => ["peer","held"],
+        .Changes => ["insights","diff"],
+    }
+    if kind == .Changes {
         if w.selected >= w.rows.len() || unique_pane(w).is_none() { return "Select one live local Rex pane" }
-        args = ["insights","diff"]
         for o in w.rows[w.selected].observations {
             if local_insight(o) { insight_args(mut args,o) }
         }

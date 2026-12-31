@@ -229,7 +229,8 @@ def main():
     os.umask(0o077)
     if sys.argv[1:2] == ["peer"]:
         if (os.getenv("BRIDGE_DEMO") == "1" or os.getenv("BRIDGE_INSTANCE")) and sys.argv[2:] not in (["--help"], ["-h"]):
-            raise ValueError("Peer commands require a live terminal outside a paired Bridge workspace.")
+            print("Peer commands require a live terminal outside a paired Bridge workspace.", file=sys.stderr)
+            sys.exit(2)
         import peer
         return peer.main(sys.argv[2:])
     if os.getenv("BRIDGE_DEMO") == "1":
