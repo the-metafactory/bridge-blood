@@ -66,22 +66,25 @@ priv fn observe_fields(host:str,p:Pane,status:std.json.Cursor,proc:std.json.Curs
             item.state = tags[i]
             // Rex messages may include command arguments or credentials. Only surface
             // recognized blocking categories for the selected foreground process.
-            item.native_decision = if state == "blocked" {
-                match jtext(row,"kind") {
+            item.native_decision = .None
+            item.detail = details[i].clone()
+            if state == "blocked" {
+                let kind = jtext(row,"kind")
+                item.native_decision = match kind {
                     "permission" | "approval" => .Permission,
                     "question" | "input" => .Question,
                     _ => .None,
                 }
-            } else { .None }
-            item.detail = if state == "blocked" {
-                match jtext(row,"kind") {
-                    "permission" | "approval" => "Permission required · review in Rex",
-                    "question" | "input" => "Agent needs an answer in Rex",
-                    "auth" | "login" | "sign_in" | "signin" => "Sign in required in Rex",
-                    "rate_limit" | "usage_limit" => "Usage limit reached",
-                    _ => details[i].clone(),
+                item.detail = match item.native_decision {
+                    .Permission => "Permission required · review in Rex",
+                    .Question => "Agent needs an answer in Rex",
+                    .None => match kind {
+                        "auth" | "login" | "sign_in" | "signin" => "Sign in required in Rex",
+                        "rate_limit" | "usage_limit" => "Usage limit reached",
+                        _ => details[i].clone(),
+                    },
                 }
-            } else { details[i].clone() }
+            }
             item.updated_at = updated.clone()
         }
     }
