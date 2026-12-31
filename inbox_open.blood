@@ -1,8 +1,8 @@
 namespace bridge_blood
 
 priv fn alert_key(mut w:Workspace,input:str) -> str needs {std.sys.Env,std.sys.Fs,std.os.Libc,std.sys.Clock} {
-    if input == "q" || input == "\x03" || input == "\x04" { return "quit" }
-    if input == "b" || input == "\x1b" { return return_to_origin(mut w) }
+    if is_quit(input) { return "quit" }
+    if is_back(input) { return return_to_origin(mut w) }
     scroll_history(mut w,input)
     "draw"
 }

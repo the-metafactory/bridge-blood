@@ -6,7 +6,7 @@ priv fn history_page(page:str) -> bool {
 
 priv fn history_keys(mut w:Workspace,input:str) -> str
     needs {std.sys.Fs,std.sys.Env,std.os.Libc,std.sys.Clock,std.sys.Process} {
-    if input == "q" || input == "\x03" || input == "\x04" { return "quit" }
+    if is_quit(input) { return "quit" }
     if w.demo { return "draw" }
     if input == "h" || input == "u" || input == "r" {
         if input == "u" { w.page = "followups" }
@@ -16,7 +16,7 @@ priv fn history_keys(mut w:Workspace,input:str) -> str
             if input == "r" { refresh(mut w,read_pair()) }
             w.history = follow_text(follow_list(w.all,"",w.data))
         } else { w.history = history_text(history_query("")) }
-    } else if input == "b" || input == "\x1b" {
+    } else if is_back(input) {
         w.page = "list"
         w.offset = 0
         w.history = ""
@@ -25,12 +25,22 @@ priv fn history_keys(mut w:Workspace,input:str) -> str
     "draw"
 }
 
+priv fn is_quit(input:str) -> bool {
+    input == "q" || input == "\x03" || input == "\x04"
+}
+
+priv fn is_back(input:str) -> bool {
+    input == "b" || input == "\x1b"
+}
+
+priv fn move_cursor(input:str,at:u64,n:u64) -> u64 {
+    if (input == "j" || input == "\x1b[B") && at+1 < n { return at+1 }
+    if (input == "k" || input == "\x1b[A") && at > 0 { return at-1 }
+    at
+}
+
 priv fn scroll_history(mut w:Workspace,input:str) {
-    if (input == "j" || input == "\x1b[B") && w.offset < w.history_limit {
-        w.offset += 1
-    } else if (input == "k" || input == "\x1b[A") && w.offset > 0 {
-        w.offset -= 1
-    }
+    w.offset = move_cursor(input,w.offset,w.history_limit+1)
 }
 
 priv fn history_lines(text:str,width:u64) -> Vec<str> {

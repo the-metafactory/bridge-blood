@@ -104,11 +104,11 @@ priv fn load_cockpit(mut w:Workspace) needs {std.sys.Fs,std.sys.Env,std.os.Libc}
 
 priv fn cockpit_key(mut w:Workspace,input:str) -> str
     needs {std.sys.Env,std.sys.Fs,std.os.Libc,std.sys.Process,std.sys.Clock} {
-    if input == "q" || input == "\x03" || input == "\x04" { return "quit" }
+    if is_quit(input) { return "quit" }
     if input == "P" { load_cockpit(mut w); return "draw" }
     if input == "r" { return "refresh" }
     let c = w.cockpit.clone()
-    if input == "b" || input == "\x1b" {
+    if is_back(input) {
         if c.inside { w.cockpit.inside = false }
         else { w.page = "list"; w.cockpit = Cockpit {} }
         return "draw"
@@ -117,8 +117,7 @@ priv fn cockpit_key(mut w:Workspace,input:str) -> str
     let g = c.groups[c.selected].clone()
     let n = if c.inside { g.entries.len() } else { c.groups.len() }
     let at = if c.inside { c.index } else { c.selected }
-    if (input == "j" || input == "\x1b[B") && at+1 < n { at += 1 }
-    if (input == "k" || input == "\x1b[A") && at > 0 { at -= 1 }
+    at = move_cursor(input,at,n)
     if c.inside { w.cockpit.index = at } else { w.cockpit.selected = at }
     if !w.inbox_shown || (input != "\r" && input != "\n") { return "draw" }
     if !c.inside { w.cockpit.inside = true; w.cockpit.index = 0; return "draw" }

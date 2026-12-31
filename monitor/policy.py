@@ -296,8 +296,8 @@ LANES = ["Blocker", "Check", "Coverage", "Info", "History"]
 
 def group_rows(rows, remote):
     groups = {}
-    for row in sorted(rows, key=lambda r: -r["at"]):
-        groups.setdefault((row["lane"], row.pop("_group")), []).append(row)
+    for group, row in sorted(rows, key=lambda pair: -pair[1]["at"]):
+        groups.setdefault((row["lane"], group), []).append(row)
     rows = []
     for (lane, group), related in sorted(groups.items(), key=lambda p: LANES.index(p[0][0])):
         for idx, row in enumerate(related, 1):
@@ -350,8 +350,9 @@ def view(state, now, remote=False):
             part for part in (original.get("host"), original.get("source", k)) if part)
         if not remote and original.get("detail"):
             label += " · " + original["detail"]
-        rows.append(dict(lane=lane, actionable=lane in ("Blocker", "Check"), _group=group, ref=reference(i), label=label, kind=k, urgent=urgent, link=link,
-                         next=NEXT.get(k, "Inspect follow-ups"), at=i["opened"]))
+        rows.append((group, dict(lane=lane, actionable=lane in ("Blocker", "Check"), ref=reference(i),
+                         label=label, kind=k, urgent=urgent, link=link,
+                         next=NEXT.get(k, "Inspect follow-ups"), at=i["opened"])))
     rows = group_rows(rows, remote)
     return dict(rows=rows, pending=pending, sampled=state["sampled"], fresh=fresh, brief=brief,
                 slot=digest.get("key",""), notify=(remote or state["notify"]) and fresh and daytime(now))

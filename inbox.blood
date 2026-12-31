@@ -63,8 +63,8 @@ priv fn read_inbox(mut w:Workspace) needs {std.sys.Env,std.sys.Fs,std.os.Libc,st
 
 priv fn inbox_key(mut w:Workspace,input:str) -> str
     needs {std.sys.Env,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Process} {
-    if input == "q" || input == "\x03" || input == "\x04" { return "quit" }
-    if input == "b" || input == "\x1b" { w.page = "list"; return "draw" }
+    if is_quit(input) { return "quit" }
+    if is_back(input) { w.page = "list"; return "draw" }
     if input == "t" { w.actions_only = !w.actions_only }
     if input == "i" || input == "r" || input == "t" {
         w.page = "inbox"
@@ -72,10 +72,6 @@ priv fn inbox_key(mut w:Workspace,input:str) -> str
     } else if w.inbox_shown && (input == "\r" || input == "\n") {
         open_alert(mut w)
         if !w.remote_ref.is_empty() { return "quit" }
-    } else if (input == "j" || input == "\x1b[B") && w.inbox_at+1 < w.inbox_rows.len() {
-        w.inbox_at += 1
-    } else if (input == "k" || input == "\x1b[A") && w.inbox_at > 0 {
-        w.inbox_at -= 1
     } else if w.inbox_shown && w.inbox_at < w.inbox_ids.len() && (input == "a" || input == "z" || input == "A") {
         let verb = if input == "a" { "ack" } else if input == "z" { "snooze" } else { "archive" }
         let cmd = monitor_command(["inbox",verb.clone(),w.inbox_ids[w.inbox_at].clone()])
@@ -84,7 +80,7 @@ priv fn inbox_key(mut w:Workspace,input:str) -> str
         let result = std.sys.Process.run(cmd) ?? return "draw"
         read_inbox(mut w)
         w.inbox_message = if result.status == (std.sys.Exit.Code {code:0}) { "Saved · $verb" } else { "Unavailable or changed · r refresh" }
-    }
+    } else { w.inbox_at = move_cursor(input,w.inbox_at,w.inbox_rows.len()) }
     "draw"
 }
 
