@@ -120,6 +120,13 @@ priv fn desk_clamp(mut w:Workspace,width:u64,height:u64) {
     w.desk.scroll = if n > visible { std.num.min(w.desk.scroll,n-visible) } else { 0 }
 }
 
+priv fn desk_footer_line(w:Workspace,footer:Vec<str>,i:u64,has_more:bool) -> str {
+    if i+2 == footer.len() && footer[i].is_empty() && has_more && desk_shows_summary(w) {
+        return "J more · K back · G live"
+    }
+    footer[i].clone()
+}
+
 priv fn desk_screen(w:Workspace,width:u64,height:u64,color:bool) -> str {
     if w.desk.activity.open { return desk_activity_screen(w,width,height,color) }
     if w.desk.op.action != .None { return session_screen(w,width,height) }
@@ -171,9 +178,7 @@ priv fn desk_screen(w:Workspace,width:u64,height:u64,color:bool) -> str {
         out.push(move line)
     }
     for i in footer.len()-count..footer.len() {
-        let text = if i+2 == footer.len() && footer[i].is_empty() && window.end < thread.len() && desk_shows_summary(w) {
-            "J more · K back · G live"
-        } else { footer[i].clone() }
+        let text = desk_footer_line(w,footer,i,window.end < thread.len())
         out.push(decorate(fit_cell(text,width),if i+1 == footer.len() { 115 } else { 215 },color))
     }
     std.text.join(out,"\n")

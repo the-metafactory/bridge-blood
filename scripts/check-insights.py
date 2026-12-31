@@ -15,18 +15,21 @@ import insights
 def event(kind, **fields):
     return dict(timestamp="2026-01-01T00:00:00.123Z",payload=dict(type=kind,**fields))
 
-rows = [event("user_message",message="Fix flaky tests"),
-        event("function_call",name="update_plan",arguments=json.dumps(dict(plan=[dict(step="Inspect",status="in_progress")]))),
+request = event("user_message",message="Fix flaky tests")
+plan = event("function_call",name="update_plan",arguments=json.dumps(dict(plan=[dict(step="Inspect",status="in_progress")])))
+work = [plan,
         event("function_call",name="exec_command",call_id="x",arguments='{"cmd":"pytest"}'),
         event("function_call_output",call_id="x",output="2 passed, 1 failed\nProcess exited with code 1"),
         event("patch_apply_end",success=True,changes={"test.py":{}}),event("task_complete")]
-summary, turns = insights.rollup(rows,"codex")
+first_turn = [request, *work]
+summary, turns = insights.rollup(first_turn,"codex")
 assert summary["activity"] == turns[0]["activity"] == "Turn finished · Fix flaky tests"
 assert len(turns)==1 and summary["plan"] == "0/1 Inspect"
 assert summary["changes"]=="test.py" and "2 passed, 1 failed" in summary["receipt"]
 assert "1 reported errors" in summary["receipt"]
-rows += [event("user_message",message="API_KEY=never-show"),event("task_complete")]
-summary, turns = insights.rollup(rows,"codex")
+secret_request = event("user_message",message="API_KEY=never-show")
+secret_turn = [secret_request,event("task_complete")]
+summary, turns = insights.rollup(first_turn+secret_turn,"codex")
 assert "never-show" not in repr((summary,turns))
 assert summary["objective"] == "Fix flaky tests" and "tests unknown" in summary["receipt"]
 claude = [dict(type="user",message=dict(content="Check API")),
@@ -78,7 +81,7 @@ with tempfile.TemporaryDirectory() as tmp:
     live = Path(tmp)/"active.jsonl"
     resource = event("token_count", info=dict(model_context_window=100, last_token_usage={"total_tokens": 50}))
     spawn = event("function_call", name="spawn_agent", arguments='{"task_name":"reviewer"}')
-    live.write_text("\n".join(map(json.dumps, rows[:2]+[resource, spawn]))+'\n{"payload":')
+    live.write_text("\n".join(map(json.dumps, [request,plan,resource,spawn]))+'\n{"payload":')
     sampled, partial = insights.records(live)
     assert partial and None not in sampled
     summary, _ = insights.rollup(sampled, "codex", partial)
@@ -87,19 +90,19 @@ with tempfile.TemporaryDirectory() as tmp:
 
     gap = Path(tmp)/"partial.jsonl"
     # A second request in the omitted middle owns every record in the tail.
-    gap.write_text(json.dumps(rows[0])+"\n"+" "*1500000+"\n"+json.dumps(rows[-2])+"\n"+
-                   " "*2600000+"\n"+"\n".join(map(json.dumps, rows[1:6])))
+    gap.write_text(json.dumps(request)+"\n"+" "*1500000+"\n"+json.dumps(secret_request)+"\n"+
+                   " "*2600000+"\n"+"\n".join(map(json.dumps, work)))
     sampled, partial = insights.records(gap)
     assert partial and None in sampled
     summary, turns = insights.rollup(sampled, "codex", partial)
     assert len(turns) == 1 and "receipt" not in summary and not summary["changes"] and not summary["plan"]
     assert not turns[0]["done"] and not turns[0]["tests"]
-    summary, turns = insights.rollup(sampled + rows[:6], "codex", partial)
+    summary, turns = insights.rollup(sampled + first_turn, "codex", partial)
     assert len(turns) == 2 and turns[1]["done"] and "2 passed" in summary["receipt"]
 
     meta = event("session_meta", id="thread", cwd=cwd)
     with patch.object(insights, "resume_path", return_value=(gap, True, "thread")), \
-         patch.object(insights, "records", return_value=([meta]+rows[:6], True)):
+         patch.object(insights, "records", return_value=([meta]+first_turn, True)):
         os.utime(gap, (0, 0))
         result, events = insights.inspect(["codex","1",cwd,"block","session"])
         assert len(events) == 1
