@@ -87,9 +87,18 @@ def summary(now):
     return lines
 
 
-def activate(key):
+def require_terminal(action):
     if not sys.stdin.isatty() or not sys.stdout.isatty():
-        raise ValueError("Resume requires an interactive terminal")
+        raise ValueError(action+" requires an interactive terminal")
+
+
+def confirm_id(key, action):
+    if input("Type the ID to "+action+" > ")!=key:
+        raise ValueError("Record unchanged")
+
+
+def activate(key):
+    require_terminal("Resume")
     item = load()["routines"].get(key)
     if not item or not item["paused"]:
         raise ValueError("Choose a paused routine")
@@ -99,8 +108,7 @@ def activate(key):
     print("Project",item["project"])
     print("Prompt",item["prompt"])
     print("This can use model credits and send project context to Codex.")
-    if input("Type the routine ID to enable > ") != key:
-        raise ValueError("Schedule unchanged")
+    confirm_id(key,"enable")
     with lock(LOCK):
         data = load()
         if data["routines"].get(key) != item or item.get("active"):
@@ -146,18 +154,18 @@ def removable(data, key):
             raise ValueError("Choose a completed assignment with no references")
         return "tasks",tasks[key]
     item = data["routines"].get(key)
-    if not item or not item["paused"] or item.get("active"):
+    if not item:
+        raise ValueError("Unknown assignment or routine")
+    if not item["paused"] or item.get("active"):
         raise ValueError("Choose a paused, inactive routine")
     return "routines",item
 
 
 def remove(key):
-    if not sys.stdin.isatty() or not sys.stdout.isatty():
-        raise ValueError("Removal requires an interactive terminal")
+    require_terminal("Removal")
     group, item = removable(load(),key)
     print("Remove this record and its entire history?",json.dumps(item))
-    if input("Type its ID to remove > ")!=key:
-        raise ValueError("Record unchanged")
+    confirm_id(key,"remove")
     with lock(LOCK):
         data = load()
         if removable(data,key)!=(group,item):

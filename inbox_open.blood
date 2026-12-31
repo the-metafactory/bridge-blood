@@ -28,7 +28,7 @@ priv fn open_report(mut w:Workspace,name:str) -> str needs {std.sys.Process} {
 }
 
 priv fn alert_key(mut w:Workspace,input:str) -> str needs {std.sys.Env,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Process} {
-    if w.report == "Ivy briefing" {
+    if w.report == briefing_title() {
         if input == "r" { return visit_briefing(mut w) }
         let result = visit_item(mut w,input)
         if !result.is_empty() { return result }

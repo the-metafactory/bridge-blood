@@ -21,10 +21,8 @@ def recovery(kind, fallback):
     }.get(kind, fallback)
 
 
-def report(now, since, state, data, plans, peers):
-    view = policy.view(state,now)
-    lines = ["Ivy · "+when(since)+" to "+when(now)+" · Zurich"]
-    links = []
+def coverage_lines(view, state, data):
+    lines = []
     if not view["fresh"] or not data.get("sampled") or data["sampled"] < state["sampled"]:
         lines.append("Monitoring gap · evidence missing or stale · H check health")
     for src in state.get("coverage",[]):
@@ -32,6 +30,11 @@ def report(now, since, state, data, plans, peers):
             lines.append("Partial coverage · "+clean(src["host"])+" / "+clean(src["source"])+" · H")
     for repo in data.get("missing",[]):
         lines.append("Git history unavailable · "+clean(repo)+" · T")
+    return lines
+
+
+def inbox_lines(view):
+    lines, links = [], []
     rows = [r for r in view["rows"] if r["lane"] not in ("History","Info")]
     if rows:
         lines.append("Decisions and recovery · number selects the inbox item")
@@ -43,9 +46,11 @@ def report(now, since, state, data, plans, peers):
         lines.append(prefix+clean(row["label"],240)+" · "+clean(recovery(row["kind"],row["next"]),180))
     if len(rows)>20:
         lines.append("i · "+str(len(rows)-20)+" more inbox items")
-    if peers:
-        lines.append("M · "+str(peers)+" peer questions held for you")
-    lines.extend(plans)
+    return lines, links
+
+
+def history_lines(data, since, now):
+    lines = []
     events = data["events"]
     if len(events)>=timeline.MAX_EVENTS and events[0][0]>since:
         lines.append("History truncated · earlier events may be missing")
@@ -58,6 +63,19 @@ def report(now, since, state, data, plans, peers):
         lines.append(f"{when(stamp)} · {clean(project)} · {clean(source)} {clean(kind)} #{clean(ref)} · {step}")
     if len(recent)>80:
         lines.append("T · "+str(len(recent)-80)+" more observations")
+    return lines
+
+
+def report(now, since, state, data, plans, peers):
+    view = policy.view(state,now)
+    lines = ["Ivy · "+when(since)+" to "+when(now)+" · Zurich"]
+    lines.extend(coverage_lines(view,state,data))
+    inbox, links = inbox_lines(view)
+    lines.extend(inbox)
+    if peers:
+        lines.append("M · "+str(peers)+" peer questions held for you")
+    lines.extend(plans)
+    lines.extend(history_lines(data,since,now))
     return dict(text="\n".join(lines),links=links,since=str(since))
 
 
