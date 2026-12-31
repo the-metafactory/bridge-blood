@@ -2,17 +2,18 @@ namespace bridge_blood
 
 priv struct Activity {
     key:str = "", record:str = "", title:str, agent:str = "", at:i64,
-    decision:bool = false, review:bool = false,
+    decision:bool = false, review:bool = false, advice:Advice,
 }
 
 priv struct ProjectGroup {
     name:str, entries:Vec<Activity> = [], agents:Vec<str> = [],
+    blocked:u64 = 0, needs_user:u64 = 0, changes:Vec<str> = [], compared:bool = false, missing:Vec<str> = [],
     tasks:u64 = 0, reviews:u64 = 0, decisions:u64 = 0, latest:i64 = -1,
 }
 
 pub struct Cockpit {
     groups:Vec<ProjectGroup> = [], selected:u64 = 0, index:u64 = 0,
-    inside:bool = false, warning:str = "",
+    inside:bool = false, loaded:bool = false, warning:str = "",
 }
 
 priv fn project_scope(o:Obs) -> str {
@@ -27,6 +28,8 @@ priv fn project_scope(o:Obs) -> str {
 priv fn add_activity(mut groups:Map<str,ProjectGroup>,name:str,event:Activity) {
     let g = groups.remove(name) ?? ProjectGroup {name:name.clone()}
     if event.review { g.reviews += 1 } else { g.tasks += 1 }
+    if event.advice.blocked { g.blocked += 1 }
+    if event.advice.needs_user { g.needs_user += 1 }
     if event.decision { g.decisions += 1 }
     if !event.agent.is_empty() && !g.agents.contains(event.agent) { g.agents.push(event.agent.clone()) }
     if event.at > g.latest { g.latest = event.at }
@@ -34,31 +37,41 @@ priv fn add_activity(mut groups:Map<str,ProjectGroup>,name:str,event:Activity) {
     groups.insert(name.clone(),move g)
 }
 
-priv fn project_groups(rows:Vec<Work>,records:Vec<Follow>,now:i64) -> Vec<ProjectGroup>
+priv fn project_groups(w:Workspace,records:Vec<Follow>) -> Vec<ProjectGroup>
     needs {std.sys.Fs,std.sys.Env,std.os.Libc} {
     let groups = Map.new<str,ProjectGroup>()
-    for row in rows {
+    let now = w.now
+    for row in w.all {
         let o = row.item.clone()
-        let decision = !o.cached && (o.state == "decision" || o.pending_questions || is_notice(o))
-        let title = "${o.agent} · ${o.host} · ${o.state} · ${o.title}"
+        let advice = worker_advice(o,reply_attempted(w,row),now)
+        let decision = !o.cached && (advice.blocked || o.pending_questions || o.state == .Decision || is_notice(o))
+        let title = "${o.agent} · ${o.host} · ${o.state.name()} · ${o.title}"
         add_activity(mut groups,project_scope(o),Activity { key:row.key.clone(),title:clean(title),
-            agent:clean(o.agent),at:timestamp(o.updated_at),decision })
+            agent:clean(o.agent),at:timestamp(o.updated_at),decision,advice })
     }
     for f in records {
         let item = follow_item(f,now,"")
         let ready = f.kind == .Review && f.progress != .Verified && valid_report(report_body(f),f).is_some()
         let status = if ready { "ready · unverified" } else if item.overdue { "overdue" } else { item.status.clone() }
         let name = if f.repo.is_empty() { "Unassigned" } else { f.repo.clone() }
+        let advice = record_advice(f,ready,item.overdue)
         add_activity(mut groups,name,Activity { record:f.id.clone(),review:f.kind == .Review,
             title:"${item.kind} · $status · ${f.id}",at:if f.finished > f.at { f.finished } else { f.at },
-            decision:ready || item.overdue || f.progress == .Failed || f.progress == .Uncertain })
+            decision:advice.needs_user || advice.blocked || item.overdue || f.progress == .Uncertain,advice })
     }
+    let prior = Map.new<str,ProjectGroup>()
+    for group in w.cockpit.groups { prior.insert(group.name.clone(),group.clone()) }
     let result:Vec<ProjectGroup> = []
     for (_,group) in groups.entries() {
         let g = group.clone()
         g.entries.sort_by { a,b =>
-            if a.decision == b.decision { b.at.cmp(a.at) }
-            else if a.decision { .Less } else { .Greater }
+            if advice_rank(a) == advice_rank(b) { b.at.cmp(a.at) }
+            else { advice_rank(a).cmp(advice_rank(b)) }
+        }
+        if prior.get_view(g.name) is .Some(old) { refresh_changes(mut g,old) }
+        else if w.cockpit.loaded {
+            let empty = ProjectGroup {name:g.name.clone()}
+            refresh_changes(mut g,empty)
         }
         result.push(move g)
     }
@@ -95,26 +108,37 @@ priv fn restore_project_selection(mut next:Cockpit,previous:Cockpit) {
 priv fn load_cockpit(mut w:Workspace) needs {std.sys.Fs,std.sys.Env,std.os.Libc} {
     let warnings:Vec<str> = []
     let records = load_follows(mut warnings) ?? { warnings.push("Tracking unavailable"); [] }
-    let groups = project_groups(w.all,records,w.now)
-    let next = Cockpit {groups:move groups,warning:if warnings.is_empty() { "" } else { "Tracking incomplete" }}
+    let groups = project_groups(w,records)
+    let notices:Vec<str> = []
+    if !warnings.is_empty() { notices.push("Tracking incomplete") }
+    let names = Set.new<str>()
+    for g in groups { let _ = names.insert(g.name.clone()) }
+    let absent:u64 = 0
+    for g in w.cockpit.groups { if !names.contains(g.name) { absent += 1 } }
+    if absent > 0 { notices.push("$absent projects missing · outcomes unknown") }
+    let next = Cockpit {groups:move groups,loaded:true,warning:std.text.join(notices," · ")}
     restore_project_selection(mut next,w.cockpit)
     w.cockpit = move next
-    w.page = "cockpit"
+    w.page = .Cockpit
 }
 
 priv fn cockpit_key(mut w:Workspace,input:str) -> str
     needs {std.sys.Env,std.sys.Fs,std.os.Libc,std.sys.Process,std.sys.Clock} {
     if is_quit(input) { return "quit" }
-    if input == "P" { load_cockpit(mut w); return "draw" }
+    if input == "P" && w.page == .List { load_cockpit(mut w); return "draw" }
     if input == "r" { return "refresh" }
     let c = w.cockpit.clone()
     if is_back(input) {
         if c.inside { w.cockpit.inside = false }
-        else { w.page = "list"; w.cockpit = Cockpit {} }
+        else { w.page = .List; w.cockpit = Cockpit {} }
         return "draw"
     }
     if c.selected >= c.groups.len() { return "draw" }
     let g = c.groups[c.selected].clone()
+    if input == "i" && w.list_presented {
+        alert_note(mut w,project_brief(g,w.now,c.warning))
+        return "draw"
+    }
     let n = if c.inside { g.entries.len() } else { c.groups.len() }
     let at = if c.inside { c.index } else { c.selected }
     at = move_cursor(input,at,n)
@@ -142,8 +166,14 @@ priv fn cockpit_screen(w:Workspace,width:u64,height:u64,color:bool) -> str {
     let at = if c.inside { c.index } else { c.selected }
     let agents = "No projects observed"
     let summary = ""
+    let insight = ""
+    let next = ""
     if c.selected < c.groups.len() {
         let g = c.groups[c.selected].clone()
+        let changes = if g.compared { " · ${g.changes.len()} new or updated · ${g.missing.len()} missing" } else { "" }
+        insight = "${g.needs_user} need you · ${g.blocked} blocked$changes"
+        let event = g.entries[if c.inside { c.index } else { 0 }]
+        next = "Next · ${event.advice.next} · ${event.title}"
         agents = "Agents · ${std.text.join(g.agents,", ")}"
         summary = "${g.decisions} pending · ${g.tasks} tasks · ${g.reviews} reviews · latest ${age_label(g.latest,w.now)}"
         if c.inside {
@@ -159,7 +189,7 @@ priv fn cockpit_screen(w:Workspace,width:u64,height:u64,color:bool) -> str {
         }
     }
     let out:Vec<str> = [decorate(fit_cell(title,width),115,color)]
-    let count = height-5
+    let count = height-7
     let start = if at >= count { at+1-count } else { 0 }
     for i in start..start+count {
         let mark = if i == at { "> " } else { "  " }
@@ -167,24 +197,26 @@ priv fn cockpit_screen(w:Workspace,width:u64,height:u64,color:bool) -> str {
     }
     out.push(decorate(fit_cell(summary,width),215,color))
     out.push(fit_cell(agents,width))
+    out.push(fit_cell(insight,width))
+    out.push(decorate(fit_cell(next,width),115,color))
     out.push(fit_cell(c.warning,width))
-    out.push(decorate(fit_cell("Enter open  j/k move  r refresh  b back",width),115,color))
+    out.push(decorate(fit_cell("Enter open  i brief  r refresh  b back",width),115,color))
     std.text.join(out,"\n")
 }
 
 test "project decisions lead, separate checkout paths stay separate and back restores filters" {
     provide {std.sys.Host,std.os.Libc} {
-        let first = Obs { source:"rex",host:"Mini",id:"first",directory:"/one/app",project:"app",title:"Visible",state:"working" }
-        let other = Obs { source:"rex",host:"Mini",id:"other",directory:"/two/app",project:"app",title:"Blocked",state:"decision",agent:"Codex" }
+        let first = Obs { source:"rex",host:"Mini",id:"first",directory:"/one/app",project:"app",title:"Visible",state:.Working }
+        let other = Obs { source:"rex",host:"Mini",id:"other",directory:"/two/app",project:"app",title:"Blocked",state:.Decision,agent:"Codex" }
         let w = Workspace {filters:Filters {query:"Visible"},pin:"keep"}
-        replace_data(mut w,[Reading {coverage:"ready",items:[first,other]}])
+        replace_data(mut w,[Reading {coverage:.Ready,items:[first,other]}])
         let before = highlighted(w)
         let record = Follow {kind:.Project,id:"rec",owner:"example",repo:"/two/app",at:1,progress:.Launched}
-        let groups = project_groups(w.all,[record],w.now)
+        let groups = project_groups(w,[record])
         assert groups.len() == 2 && groups[0].name == "/two/app"
         assert groups[0].tasks == 2 && groups[0].decisions == 1
         w.cockpit = Cockpit {groups:move groups}
-        w.page = "cockpit"
+        w.page = .Cockpit
         assert screen(w,100,20,false).contains("Codex")
         let _ = terminal_keys(mut w,"\r")
         assert !w.cockpit.inside
@@ -192,13 +224,13 @@ test "project decisions lead, separate checkout paths stay separate and back res
         let _ = terminal_keys(mut w,"\r")
         assert w.cockpit.inside
         let _ = terminal_keys(mut w,"\r")
-        assert w.page == "detail" && w.rows[w.selected].item.id == "other"
+        assert w.page == .Detail && w.rows[w.selected].item.id == "other"
         let _ = terminal_keys(mut w,"b")
-        assert w.page == "cockpit" && w.cockpit.inside
+        assert w.page == .Cockpit && w.cockpit.inside
         load_cockpit(mut w)
         assert w.cockpit.inside && w.cockpit.groups[w.cockpit.selected].name == "/two/app"
         let _ = terminal_keys(mut w,"b")
         let _ = terminal_keys(mut w,"b")
-        assert w.page == "list" && highlighted(w) == before && w.pin == "keep"
+        assert w.page == .List && highlighted(w) == before && w.pin == "keep"
     }
 }

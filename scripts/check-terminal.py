@@ -43,6 +43,13 @@ def walkthrough(cols,rows,mode,state):
         assert everything["total"]==brief["total"]==len(everything["rows"])
         if mode=="start":
             assert len(everything["rows"])-len(brief["rows"])==2000
+            check(b'P',b'i brief')
+            check(b'i',b'First view')
+            check(b'b',b'i brief')
+            check(b'r',b'new or updated')
+            check(b'i',b'Since refresh')
+            check(b'b',b'i brief')
+            check(b'b',b'of ')
             check(b'm',b'm hide')
             check(b'm',b'm show')
         if mode=='demo':

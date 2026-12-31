@@ -252,6 +252,101 @@ def triage():
     assert not policy.view(state,now+2)["rows"]
 
 
+def watch_disconnect():
+    now = stamp("2026-12-30T08:00")
+    sample = fixture(now)
+    source = sample["sources"][0]
+    source.update(server="server",inventoryComplete=True)
+    row, = source["rows"]
+    row.update(status="working",question=False,eligible=False,state="working",checked=False)
+    state = policy.initial()
+    state["enabled"] = True
+
+    def disconnected(offset):
+        policy.reconcile(state,sample,now+offset)
+        view = policy.view(state,now+offset,True)
+        assert "private-title" not in json.dumps(view) and not view["pending"]
+        return [r["ref"] for r in view["rows"] if r["kind"]=="disconnected" and r["actionable"]]
+
+    assert not disconnected(0)
+    source.update(rows=[])
+    assert not disconnected(60)
+    source.update(inventoryComplete=False)
+    assert not disconnected(120)
+    source.update(inventoryComplete=True)
+    assert not disconnected(180)
+    policy.mark_failed(state)
+    assert not disconnected(240)
+    source.update(server="different")
+    assert not disconnected(300)
+    source.update(server="server")
+    assert not disconnected(360)
+    ref, = disconnected(420)
+    assert disconnected(480) == [ref]
+    source.update(rows=[row])
+    assert not disconnected(540)
+    row.update(session="other-session")
+    assert not disconnected(600) and not disconnected(660)
+    assert len(state["agents"]) == 1
+    row.update(status="done",state="review",at=(now+720)*1000)
+    assert not disconnected(720)
+    source.update(rows=[])
+    assert not disconnected(780) and not disconnected(840)
+
+
+def waiting_and_stalls():
+    now = stamp("2026-12-30T08:00")
+    sample = fixture(now-1800)
+    source = sample["sources"][0]
+    source.update(source="ranger")
+    row, = source["rows"]
+    row.update(question=False,eligible=False,state="limited",status="running",active=True,attempt="id")
+    assert not policy.source_flow(row,now-1)
+    assert policy.source_flow(row,now) == "silent"
+    row.update(state="waiting",status="blocked",active=False)
+    assert not policy.source_flow(row,now)
+    assert bridge.collector.source_health(source)["externalWait"] == 1
+    row.update(status="failed")
+    assert policy.source_flow(row,now) == "failure"
+
+
+def recover_probes():
+    now = stamp("2026-12-30T08:00")
+    retry = fixture(now)
+    source = retry["sources"][0]
+    source.update(server="rex",inventoryComplete=True)
+    row, = source["rows"]
+    initial = dict(source, coverage="partial", rows=[dict(row,question=False,eligible=False,
+                                                        status="",state="limited",checked=False)])
+    assert bridge.collector.source_health(initial)["missingStatus"] == 1
+    with patch.object(bridge.collector,"run",return_value=retry):
+        bridge.collector.retry_rex([initial])
+        assert initial == source
+        initial.update(rows=[dict(row,question=False,checked=False,at=row["at"]-1)])
+        bridge.collector.retry_rex([initial])
+        assert bridge.collector.source_health(initial)["unchecked"] == 1
+        initial["rows"][0]["at"] = row["at"]
+        bridge.collector.retry_rex([initial])
+        assert initial["rows"][0]["question"]
+
+
+def delivery_receipts():
+    now = stamp("2026-12-30T08:00")
+    state, _, _ = fresh_state(now)
+    view = policy.view(state,now)
+    storage.prepare()
+    for receipt in ("accepted","delivered to Notification Center","permission denied"):
+        storage.save("presentation.json", {})
+        with patch.object(service,"native",return_value=receipt) as native:
+            service.present(view,now)
+            service.present(view,now+1)
+            native.assert_called_once_with(1,0)
+        cache = storage.read("presentation.json",{})
+        assert cache["status"] == receipt
+        assert cache.get("confirmed",0) == (now if receipt.startswith("delivered") else 0)
+        assert bool(cache["sent"]) == (receipt != "permission denied")
+
+
 def workspace_boundary():
     import workspace
     device, now = seed_ledger()
@@ -382,11 +477,12 @@ with tempfile.TemporaryDirectory() as folder:
     import policy, storage, service, feed, bridge
     check_supervision(policy,fixture,stamp)
     storage.prepare()
-    for check in (quiet_hours,historical,dedup,snoozing,reminders,failures,closed_pane,archive_unknown,archived_failure_stays_archived,briefing,routing,triage):
+    for check in (quiet_hours,historical,dedup,snoozing,reminders,failures,closed_pane,archive_unknown,archived_failure_stays_archived,briefing,routing,triage,watch_disconnect,waiting_and_stalls,recover_probes):
         check()
-    for check in (failed_tick,workspace_boundary,exclusive_lock,feed_boundary,inbox_pty,revocation,corruption):
+    for check in (failed_tick,delivery_receipts,workspace_boundary,exclusive_lock,feed_boundary,inbox_pty,revocation,corruption):
         base = Path(folder)/check.__name__
         with patch.dict(os.environ, XDG_STATE_HOME=str(base)), patch.object(storage,"BASE",base), \
                 patch.object(storage,"ROOT",base/"bridge-blood/monitor"):
             check()
+    subprocess.run([sys.executable,"-B",BASE/"scripts/check-daily.py"],check=True,timeout=60)
     print("PASS · Zurich gates, dedup, snooze, reminder, failure, digest, receiver, PTY, locks, corruption")

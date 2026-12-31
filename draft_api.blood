@@ -10,7 +10,7 @@ pub fn cancel_draft(mut w: Workspace) {
 pub fn request_draft(mut w: Workspace) -> str needs {std.sys.Clock, std.sys.Process, std.sys.Env} {
     if w.demo || (std.os.env("BRIDGE_DEMO") ?? "") == "1" ||
         channel_dir(std.os.env("BRIDGE_INSTANCE") ?? "").is_empty() { return "Live paired Ivy required" }
-    if w.page != "compose" || w.composer.stage != "await" || w.composer.draft_requested ||
+    if w.page != .Compose || w.composer.stage != .Await || w.composer.draft_requested ||
         w.composer.key.is_empty() || w.composer.key != highlighted(w) || w.composer.questions.is_empty() ||
         w.composer.questions.len() > 12 { return "Draft request unavailable" }
     for answer in w.composer.answers { if !answer.is_empty() { return "Existing answers cannot be replaced" } }
@@ -28,7 +28,7 @@ pub fn request_draft(mut w: Workspace) -> str needs {std.sys.Clock, std.sys.Proc
 
 priv fn active_draft(w: Workspace, now: u64) -> bool {
     let c = w.composer
-    !w.demo && w.page == "compose" && c.stage == "await" && c.draft_requested &&
+    !w.demo && w.page == .Compose && c.stage == .Await && c.draft_requested &&
         !c.draft_accepted && !c.request_id.is_empty() && !c.key.is_empty() && c.key == highlighted(w) &&
         (w.pin.is_empty() || w.pin == c.key) && now >= c.requested_at && now - c.requested_at < 300000000000
 }
@@ -75,7 +75,7 @@ priv fn draft_packet(c: Composer) -> str {
 
 priv fn end_stale(mut w: Workspace) -> str {
     cancel_draft(mut w)
-    w.composer.stage = "choose"
+    w.composer.stage = .Choose
     w.composer.presented = false
     w.offset = 0
     w.notice = "Draft expired or target changed. Recheck."
@@ -85,7 +85,7 @@ priv fn end_stale(mut w: Workspace) -> str {
 priv fn draft_reply(mut w: Workspace, args: Vec<str>) -> str needs {std.sys.Env, std.sys.Process, std.sys.Clock} {
     let get = args[0] == "draft-request"
     if (get && args.len() != 1) || (!get && args.len() != 2) { return r#"{"ok":false,"error":"usage"}"# }
-    if w.demo || !w.composer.draft_requested || w.composer.stage != "await" || w.page != "compose" ||
+    if w.demo || !w.composer.draft_requested || w.composer.stage != .Await || w.page != .Compose ||
         get == w.composer.draft_fetched { return r#"{"ok":false,"error":"no-request"}"# }
     let answers: Vec<str> = []
     if !get {
@@ -105,7 +105,7 @@ priv fn draft_reply(mut w: Workspace, args: Vec<str>) -> str needs {std.sys.Env,
     w.composer.answers = move answers
     w.composer.draft_accepted = true
     w.composer.index = 0
-    w.composer.stage = "edit"
+    w.composer.stage = .Edit
     w.composer.approved = false
     w.composer.presented = false
     w.offset = 0
@@ -155,8 +155,8 @@ test "draft offers require matching identity and exactly one bounded answer per 
 test "a draft expires after five minutes and cannot cross a selection or a pin" {
     let w = workspace(true)
     w.demo = false
-    w.page = "compose"
-    w.composer = Composer { key: highlighted(w), stage: "await", request_id: "new",
+    w.page = .Compose
+    w.composer = Composer { key: highlighted(w), stage: .Await, request_id: "new",
         draft_requested: true, requested_at: 9, answers: ["existing"] }
     assert active_draft(w, 300000000008)
     assert !active_draft(w, 300000000009)

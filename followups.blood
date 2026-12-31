@@ -92,8 +92,8 @@ priv fn add_attention(mut result:FollowList,rows:Vec<Work>,now:i64) {
         let o = row.item
         if o.cached { continue }
         let stamp = timestamp(o.updated_at)
-        let stalled = (o.state == "working" || o.state == "dormant") && stamp > 0 && now-stamp >= 1800000
-        let waiting = o.pending_questions || o.state == "decision" || o.state == "review" || is_notice(o)
+        let stalled = (o.state == .Working || o.state == .Dormant) && stamp > 0 && now-stamp >= 1800000
+        let waiting = o.pending_questions || o.state == .Decision || o.state == .Review || is_notice(o)
         if !waiting && !stalled { continue }
         let status = if o.pending_questions { "unanswered question" } else if waiting { "needs attention" } else { "no update for 30m+ · check worker" }
         result.items.push(FollowItem { id:row.key.clone(),kind:"worker",target:clean(o.title),
@@ -119,8 +119,8 @@ priv fn load_follows(mut warnings:Vec<str>) -> Option<Vec<Follow>> needs {std.sy
 
 priv fn add_coverage(mut result:FollowList,data:Vec<Reading>) {
     for source in data {
-        if source.coverage == "unavailable" || source.coverage == "partial" {
-            result.warnings.push(clean("${source.host} ${source.source} ${source.coverage}"))
+        if source.coverage == .Unavailable || source.coverage == .Partial {
+            result.warnings.push(clean("${source.host} ${source.source} ${source.coverage.name()}"))
         }
     }
 }
@@ -201,11 +201,11 @@ priv fn follow_cli(args:Vec<str>) -> u8 needs {std.sys.Stdio,std.sys.Clock,std.s
 test "follow-ups retain old questions, flag silent workers and exclude cached guesses" {
     let list = FollowList {}
     let stamp = "2026-01-01T00:00:00Z"
-    let worker = Obs {state:"working",updated_at:stamp.clone()}
+    let worker = Obs {state:.Working,updated_at:stamp.clone()}
     let now = timestamp(stamp)+1800000
     add_attention(mut list,[Work {item:worker.clone()},Work {item:Obs {cached:true,..worker.clone()}},
-        Work {item:Obs {state:"archived",pending_questions:true}},
-        Work {item:Obs {state:"working",updated_at:"invalid"}}],now)
+        Work {item:Obs {state:.Archived,pending_questions:true}},
+        Work {item:Obs {state:.Working,updated_at:"invalid"}}],now)
     assert list.items.len() == 2
     assert list.items[0].status.contains("no update") && list.items[1].status == "unanswered question"
     let f = Follow {id:"demo",at:now,owner:"codex",kind:.Review,progress:.Active}
@@ -215,7 +215,7 @@ test "follow-ups retain old questions, flag silent workers and exclude cached gu
 
 test "missing sources prevent a false all-clear and failed launches are not replies" {
     let result = FollowList {}
-    add_coverage(mut result,[Reading {source:"rex",coverage:"unavailable"},Reading {source:"ranger",coverage:"partial"}])
+    add_coverage(mut result,[Reading {source:"rex",coverage:.Unavailable},Reading {source:"ranger",coverage:.Partial}])
     let text = follow_text(result)
     assert text.contains("rex unavailable") && text.contains("ranger partial") && !text.contains("No follow-ups")
     let failed = Follow {id:"sample",kind:.Project,owner:"codex",at:1,progress:.Failed}

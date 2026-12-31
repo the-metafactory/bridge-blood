@@ -134,6 +134,12 @@ def trial(tmp, env, case):
         assert routed == ["remote whoami --json","remote ls --json","remote do"]
     else:
         assert not routed, case
+    if case in ("good","short","no_status"):
+        sample_env = {k:v for k,v in env.items() if k != "BRIDGE_INSTANCE"}
+        sample = json.loads(subprocess.check_output([BIN,"monitor-sample","read"],cwd=tmp,env=sample_env,timeout=10))
+        laptop, = [s for s in sample["sources"] if s["role"] == "laptop"]
+        assert laptop["inventoryComplete"] == (case != "short")
+        assert laptop["coverage"] == expected
     expected_titles = [] if case=="unsafe" else ["Local job"]
     if case in ("good","no_status"): expected_titles.append("Portable job")
     if case=="shell": assert remote[0]["count"]==1  # Idle shells stay outside the workload.

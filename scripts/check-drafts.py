@@ -21,10 +21,10 @@ ROOT = Path(__file__).resolve().parents[1]
 READING = '''
     let host = "11111111-1111-4111-8111-111111111111"
     let pane = Pane {server:host.clone(), session:"session:$host",window:"window:$host",block:"block:$host"}
-    let record = Obs {source:"rex", title:"Synthetic", id:"fixture", state:"decision", host:"Fixture",
+    let record = Obs {source:"rex", title:"Synthetic", id:"fixture", state:.Decision, host:"Fixture",
         agent:"Claude", foreground_name:"claude", foreground_pid:11, pending_questions:true, pane,
         updated_at:"2026-10-01T04:00:00Z"}
-    let data: Vec<Reading> = [Reading {source:"rex",host:"Fixture",coverage:"ready",items:[record]}]
+    let data: Vec<Reading> = [Reading {source:"rex",host:"Fixture",coverage:.Ready,items:[record]}]
 '''
 
 FAKE = r'''
