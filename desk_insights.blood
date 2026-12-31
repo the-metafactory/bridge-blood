@@ -63,6 +63,10 @@ priv fn desk_insights(w:Workspace) -> DeskInsights needs {std.sys.Process} {
     DeskInsights {coverage:"Transcript unsupported"}
 }
 
+priv fn insight_row(mut lines:Vec<str>,label:str,value:str,width:u64) {
+    if !value.is_empty() { detail_wrap(mut lines,"$label · $value",width) }
+}
+
 priv fn insight_lines(w:Workspace,width:u64) -> Vec<str> {
     if w.selected >= w.rows.len() || w.desk.key != highlighted(w) { return [] }
     let s = w.desk.insights
@@ -70,11 +74,11 @@ priv fn insight_lines(w:Workspace,width:u64) -> Vec<str> {
     if !s.coverage.is_empty() { detail_wrap(mut lines,s.coverage,width) }
     if !s.objective.is_empty() { detail_wrap(mut lines,"Objective · ${s.objective}",width) }
     else { detail_wrap(mut lines,"Inferred title · ${desk_task(w.rows[w.selected].item)}",width) }
-    if !s.activity.is_empty() { detail_wrap(mut lines,"Activity · ${s.activity}",width) }
-    if !s.receipt.is_empty() { detail_wrap(mut lines,"Last turn · ${s.receipt}",width) }
-    if !s.plan.is_empty() { detail_wrap(mut lines,"Plan · ${s.plan}",width) }
-    if !s.agents.is_empty() { detail_wrap(mut lines,"Subagents · ${s.agents}",width) }
-    if !s.resources.is_empty() { detail_wrap(mut lines,"Resources · ${s.resources}",width) }
+    insight_row(mut lines,"Activity",s.activity,width)
+    insight_row(mut lines,"Last turn",s.receipt,width)
+    insight_row(mut lines,"Plan",s.plan,width)
+    insight_row(mut lines,"Subagents",s.agents,width)
+    insight_row(mut lines,"Resources",s.resources,width)
     if !s.changes.is_empty() {
         lines.push("Current turn · observed edits")
         for path in s.changes.lines() { detail_wrap(mut lines,"  $path",width) }

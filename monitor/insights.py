@@ -261,36 +261,42 @@ def parse_date(stamp):
     return datetime.fromisoformat(stamp.replace("Z","+00:00")).astimezone()
 
 
+def timeline_events(turns, group, flags):
+    _, pid, cwd, block, session = group
+    events = []
+    for t in turns:
+        if not t["at"]:
+            continue
+        at = parse_date(t["end"] or t["at"])
+        events.append(dict(block=block,pid=pid,session=session,at=at.strftime("%m-%d %H:%M"),
+                           project=clean(Path(cwd).name),activity=t["activity"],epoch=at.timestamp(),
+                           flags=" ".join(flags)))
+    return events
+
+
 def inspect(group):
-    agent, pid, cwd, block, session = group
+    agent, _, cwd, _, _ = group
     try:
         found = resume_path(*group)
-        if found:
-            path, inferred, thread = found
-            rows, partial = records(path)
-            if inferred:
-                meta = rows[0]["payload"] if rows else {}
-                if meta.get("id") != thread or meta.get("cwd") != cwd or not os.path.isabs(cwd):
-                    raise ValueError()
-            result, turns = rollup(rows, agent, partial, cwd)
-            flags = []
-            if inferred:
-                flags.append("inferred")
-                result["coverage"] += " · inferred link"
-            if partial:
-                flags.append("partial")
-            if time.time()-path.stat().st_mtime > 3600:
-                flags.append("stale")
-                result["coverage"] += " · stale"
-            events = []
-            for t in turns:
-                if not t["at"]:
-                    continue
-                at = parse_date(t["end"] or t["at"])
-                events.append(dict(block=block,pid=pid,session=session,at=at.strftime("%m-%d %H:%M"),
-                                   project=clean(Path(cwd).name),activity=t["activity"],epoch=at.timestamp(),
-                                   flags=" ".join(flags)))
-            return result, events
+        if not found:
+            raise ValueError()
+        path, inferred, thread = found
+        rows, partial = records(path)
+        if inferred:
+            meta = rows[0]["payload"] if rows and rows[0] else {}
+            if meta.get("id") != thread or meta.get("cwd") != cwd or not os.path.isabs(cwd):
+                raise ValueError()
+        result, turns = rollup(rows, agent, partial, cwd)
+        flags = []
+        if inferred:
+            flags.append("inferred")
+            result["coverage"] += " · inferred link"
+        if partial:
+            flags.append("partial")
+        if time.time()-path.stat().st_mtime > 3600:
+            flags.append("stale")
+            result["coverage"] += " · stale"
+        return result, timeline_events(turns, group, flags)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError, subprocess.SubprocessError):
         pass
     return dict(unavailable=True,coverage="Transcript unavailable"), []
