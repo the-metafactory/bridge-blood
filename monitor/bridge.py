@@ -13,6 +13,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import collector
 import feed
 import health
+import timeline
+import priorities
 import policy
 import service
 import workspace
@@ -52,6 +54,7 @@ def sample_mini():
             policy.reconcile(state, sample, now)
             state["cursor"] = cursor
             health.update(state, [collector.source_health(s) for s in sample["sources"]], now)
+        timeline.best_effort(timeline.capture, sample, now)
     return feed.inbox()
 
 
@@ -97,7 +100,7 @@ def show_status(receiver, dashboard=False):
     if receiver:
         status.update(receiver)
     else:
-        with transaction() as state:
+        with transaction(readonly=True) as state:
             status["coverage"] = state.get("coverage",[])
             status.update({k:state[k] for k in ("enabled","paused","sampled","notify","devices")})
             status["peers"] = [dict(seen=at, build=state.get("builds", {}).get(device, ""))
@@ -167,6 +170,23 @@ def control(args):
     if name == "feed":
         return feed.forced(args.device)
     receiver = read("receiver.json", None)
+    if name in ("track","untrack","depends","undepend","timeline","ivy"):
+        if receiver:
+            raise ValueError("Project history is local to the Mini")
+        if name in ("timeline","ivy"):
+            data = read(timeline.FILE, {})
+            with transaction(readonly=True) as state:
+                sampled = state["sampled"]
+            if not data.get("sampled") or data["sampled"] < sampled:
+                print("Project history incomplete · awaiting a successful monitor sample")
+            for path in data.get("missing", []):
+                print("Git history unavailable ·", path)
+            if name == "timeline":
+                return timeline.show(data, args.project)
+            for line in priorities.recommend(state, data, timeline.config()["edges"], args.project, int(time.time())):
+                print(line)
+            return
+        return timeline.configure(args)
     if name == "accept":
         return workspace.accept(args.device,args.server,int(time.time()))
     if name == "connect":
@@ -210,6 +230,13 @@ def main():
     monitor = commands.add_parser("monitor").add_subparsers(dest="command",required=True)
     for name in ("enable","disable","pause","resume","status","health","tick","device-key"):
         monitor.add_parser(name)
+    for name in ("timeline","ivy"):
+        monitor.add_parser(name).add_argument("--project", default="")
+    for name in ("track","untrack","depends","undepend"):
+        project = monitor.add_parser(name)
+        project.add_argument("project")
+        if name in ("depends","undepend"):
+            project.add_argument("dependency")
     monitor.add_parser("preview").add_argument("--once",action="store_true")
     monitor.add_parser("notifications").add_argument("mode",choices=["on","off"])
     monitor.add_parser("workspace-key").add_argument("server")

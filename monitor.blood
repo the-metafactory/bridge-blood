@@ -46,6 +46,7 @@ priv fn monitor_record(f:Follow) -> std.json.Value needs {std.sys.Env,std.sys.Fs
     obj.push("id",text_value(f.id))
     obj.push("kind",text_value(match f.kind { .Review => "review", .Reply => "reply", .Project => "project" }))
     obj.push("project",text_value(f.repo))
+    obj.push("revision",text_value(f.revision))
     obj.push("pendingReply",.Bool(pending_reply(f)))
     obj.push("progress",text_value(match f.progress {
         .Queued => "queued", .Active => "active", .Returned => "returned", .Failed => "failed",

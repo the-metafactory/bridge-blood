@@ -6,6 +6,7 @@ import sys
 import time
 import uuid
 
+import timeline
 import health
 import policy
 from storage import ROOT, read, transaction, publish
@@ -55,8 +56,12 @@ def serve(device, request, now):
         if request["action"] != "pull":
             if not policy.view(state, now)["fresh"]:
                 raise ValueError("Monitor unavailable")
+            changed = request["nonce"] not in state["actions"]
             policy.apply(state, request, now)
         result = policy.view(state, now, remote=bool(device))
+    if request["action"] != "pull" and changed:
+        item = state["incidents"][request["ref"].split(".")[0]]
+        timeline.best_effort(timeline.action, item, request, now)
     return result
 
 

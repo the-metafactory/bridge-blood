@@ -20,6 +20,9 @@ priv fn terminal_keys(mut w: Workspace, input: str) -> str needs {std.sys.Fs, st
         refuse_confirmation(mut w,"Alert changed or offline · nothing sent")
         return "draw"
     }
+    if !w.demo && w.page == .List && (input == "T" || input == "I") {
+        return open_report(mut w,if input == "T" { "timeline" } else { "ivy" })
+    }
     if !w.demo && w.page == .List && input == "H" { return open_report(mut w,"health") }
     if !w.demo && w.page == .Detail && (input == "C" || w.conversation) {
         return conversation_key(mut w,input)

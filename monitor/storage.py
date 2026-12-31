@@ -65,7 +65,7 @@ def lock(name, wait=True):
 
 
 @contextmanager
-def transaction(refresh=None):
+def transaction(refresh=None, *, readonly=False):
     with lock("writer.lock"):
         obj = read("ledger.json", None)
         if obj is None:
@@ -77,6 +77,8 @@ def transaction(refresh=None):
             if data["version"] != 1 or obj["checksum"] != token(data):
                 raise ValueError("Monitor ledger integrity failure")
         yield data
+        if readonly:
+            return
         save("ledger.json", dict(data=data, checksum=token(data)))
         if obj is None:
             save("initialized", True)

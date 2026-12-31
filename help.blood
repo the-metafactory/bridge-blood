@@ -104,6 +104,7 @@ priv fn pane_keys(w:Workspace,page:Page) -> Vec<str> {
                 "f|Filter by field", "/|Find text", "x|Clear filters and search"]
             if !w.composer.key.is_empty() { keys.push("a|Resume saved reply") }
             if !w.demo {
+                keys.push("T / I|Development timeline or Ivy priorities")
                 keys.push("H|Monitor health and build versions")
                 keys.push("i|Open inbox")
                 keys.push("P|Browse projects")
@@ -137,7 +138,7 @@ priv fn pane_keys(w:Workspace,page:Page) -> Vec<str> {
             "R|Review a Ranger retry", "V|Request a local review", "F|Delegate a read-only follow-up",
             "r / i|Refresh inbox"],
         .Cockpit => keys = ["j / k|Move down or up (also ↓ ↑)", "Enter|Open project, task or review",
-            "N|Assign local task", "V|Request HEAD review", "i|Read project brief", "r|Refresh and compare activity"],
+            "T / I|Project timeline or Ivy priorities", "N|Assign local task", "V|Request HEAD review", "i|Read project brief", "r|Refresh and compare activity"],
         .Alert => {
             keys = ["j / k|Scroll down or up (also ↓ ↑)"]
             if !w.report.is_empty() { keys.push("r|Refresh report") }
