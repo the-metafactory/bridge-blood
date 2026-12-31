@@ -1,4 +1,6 @@
 """Pure incident transitions. Times are UTC seconds except source evidence (ms)."""
+import supervision
+
 from datetime import datetime
 from zoneinfo import ZoneInfo
 import hashlib
@@ -237,6 +239,8 @@ def reconcile(state, sample, now):
             items[ident] = prior
         else:
             advance_reminder(prior, previous, now)
+        allowed = unmuted(prior, now) and (link.get("page") != "record" or sample["tracking"])
+        supervision.observe(prior, link, previous, now, allowed, STALE_AFTER)
         prior.update(known=True, seen=now, link=link, title=title)
         matched.add(prior["id"])
     # Only retire a missing attempt when the same node has a unique successor.
@@ -289,6 +293,7 @@ def apply(state, request, now):
         retire(state, item, now)
     else:
         raise ValueError("Action unavailable")
+    item.pop("watchSince", None)
     item["generation"] += 1
     item["changed"] = now
     state["actions"][nonce] = [action, ref]
@@ -315,7 +320,7 @@ def destination(item, remote):
     return dict(page="mini")
 
 
-LANES = ["Blocker", "Check", "Coverage", "Info", "History"]
+LANES = ["Blocker", "Follow up", "Check", "Coverage", "Info", "History"]
 
 
 def group_rows(rows, remote):
@@ -368,15 +373,23 @@ def view(state, now, remote=False):
         if link.get("page") == "mini":
             label += " · on Mini"
         lane = category(i, fresh, now)
+        actionable = lane in ("Blocker", "Check")
+        suggestion = supervision.intervention(i, actionable)
+        next_step = NEXT.get(k, "Inspect follow-ups")
+        if suggestion:
+            reason, next_step = suggestion
+            label = reason + " · " + label
+            if lane == "Check":
+                lane = "Follow up"
         original = i.get("link", {})
         project = original.get("project", "")
         group = project if project and project not in ("Unlinked","Unassigned") else " / ".join(
             part for part in (original.get("host"), original.get("source", k)) if part)
         if not remote and original.get("detail"):
             label += " · " + original["detail"]
-        rows.append((group, dict(lane=lane, actionable=lane in ("Blocker", "Check"), ref=reference(i),
+        rows.append((group, dict(lane=lane, actionable=actionable, ref=reference(i),
                          label=label, kind=k, urgent=urgent, link=link,
-                         next=NEXT.get(k, "Inspect follow-ups"), at=i["opened"])))
+                         followUp=bool(suggestion), next=next_step, at=i["opened"])))
     rows = group_rows(rows, remote)
     return dict(rows=rows, pending=pending, sampled=state["sampled"], fresh=fresh, brief=brief,
                 slot=digest.get("key",""), notify=(remote or state["notify"]) and fresh and daytime(now))
