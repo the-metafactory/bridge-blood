@@ -17,7 +17,7 @@ RULES = {
 }
 
 
-def observe(item, link, previous, now, allowed, stale_after):
+def observe(item, link, *, previous, now, allowed, stale_after):
     """Require consecutive observations of unchanged evidence, never a timer alone."""
     if not allowed or item["kind"] not in RULES:
         item.pop("watchSince", None)

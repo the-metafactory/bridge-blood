@@ -240,7 +240,8 @@ def reconcile(state, sample, now):
         else:
             advance_reminder(prior, previous, now)
         allowed = unmuted(prior, now) and (link.get("page") != "record" or sample["tracking"])
-        supervision.observe(prior, link, previous, now, allowed, STALE_AFTER)
+        supervision.observe(prior, link, previous=previous, now=now,
+                            allowed=allowed, stale_after=STALE_AFTER)
         prior.update(known=True, seen=now, link=link, title=title)
         matched.add(prior["id"])
     # Only retire a missing attempt when the same node has a unique successor.
