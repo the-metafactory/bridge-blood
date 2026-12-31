@@ -64,7 +64,11 @@ priv fn live_command(args:Vec<str>) -> Option<u8> needs {
     if args.is_empty() { return .None }
     let demo = demo_env()
     if args[0] == "peer" {
-        if demo || !(std.os.env("BRIDGE_INSTANCE") ?? "").is_empty() { return .Some(2) }
+        let help = args.len() == 2 && (args[1] == "--help" || args[1] == "-h")
+        if !help && (demo || !(std.os.env("BRIDGE_INSTANCE") ?? "").is_empty()) {
+            std.sys.Stdio.eprintln("Peer commands require a live terminal outside a paired Bridge workspace.")
+            return .Some(2)
+        }
         return .Some(monitor_cli(args))
     }
     if !(std.os.env("BRIDGE_INSTANCE") ?? "").is_empty() &&

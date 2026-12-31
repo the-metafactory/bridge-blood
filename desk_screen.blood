@@ -69,7 +69,7 @@ priv fn desk_focus(w:Workspace,width:u64,available:u64) -> Vec<str> {
     if w.selected >= w.rows.len() { return ["No selection · j/k to choose"] }
     let row = w.rows[w.selected]
     let o = row.item
-    let status = if desk_has_question(w,row) { "Inferred · blocking unknown" } else { desk_status(w,row) }
+    let status = if native_decision(row) == .None && desk_has_question(w,row) { "Inferred · blocking unknown" } else { desk_status(w,row) }
     let info = "$status · ${desk_agent_name(o)} · ${desk_text(o.host)}"
     if !o.pane.session_label.is_empty() && o.pane.session_label != o.title { info.push(" · Rex ${desk_text(o.pane.session_label)}") }
     lines.push(move info)

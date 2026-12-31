@@ -427,7 +427,7 @@ A Codex resume record without a trust flag requires a matching process and eithe
 
 **d** on a local Codex or Claude session opens a bounded diff. The first section lists paths observed in the most recent transcript turn. The diff compares tracked files on disk against HEAD, including edits by other processes. File hints do not establish authorship. It excludes index-only changes, untracked files and submodules. Large files, symlinks and binary content may be skipped. Review the checkout before committing. Sensitive text masking is best effort.
 
-**M** shows questions escalated by agents. The mailbox is local to one OS user. Agents explicitly exchange questions with the following commands. Replace the example variables with a full Rex block ID and the request ID returned by ask.
+**M** shows questions escalated by agents. The mailbox is local to one OS user. Run peer commands in a live terminal outside a paired Bridge workspace. Only top-level peer help is available in a demo or paired workspace. Agents explicitly exchange questions with the following commands. Replace the example variables with a full Rex block ID and the request ID returned by ask.
 
 ```sh
 bridge_blood peer ask "$recipient" "Which test suite should I use?" --can-continue

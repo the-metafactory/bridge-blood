@@ -113,12 +113,15 @@ test "desk choices stay editable, preserve custom replies and never send" {
 test "desk leaves native questions and permissions with the reporting program" {
     let proc = r#"{"foreground":{"name":"codex","pid":42}}"#
     let status = r#"{"records":[{"state":"blocked","kind":"permission","owner":{"name":"codex","pid":42},"updated_at":"2026-01-01T00:00:00Z"}]}"#
-    for kind in ["permission","question"] {
+    for kind in ["permission","approval","question","input"] {
         let obs = rex_observe("mini",Pane {},status.replace("permission",kind),proc)
+        obs.pending_questions = true
+        let permission = kind == "permission" || kind == "approval"
+        assert obs.detail.contains("Permission required") == permission
         let w = Workspace {desk:Desk {enabled:true},rows:[Work {key:"live",item:obs.clone(),observations:[obs]}]}
         assert desk_enter(w) == .Native
         let frame = screen(w,110,25,false)
         assert frame.contains("Enter open Rex") && frame.contains("blocked")
-        assert frame.contains("review command") == (kind == "permission")
+        assert frame.contains("review command") == permission && !frame.contains("blocking unknown")
     }
 }
