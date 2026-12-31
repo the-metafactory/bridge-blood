@@ -226,6 +226,9 @@ def control(args):
 
 
 def main():
+    if sys.argv[1:2] == ["insights"]:
+        import insights
+        return insights.main(sys.argv[2:])
     os.umask(0o077)
     if os.getenv("BRIDGE_DEMO") == "1":
         raise ValueError("Monitoring is unavailable in demos")

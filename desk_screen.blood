@@ -1,8 +1,21 @@
 namespace bridge_blood
 
+priv fn desk_shows_summary(w:Workspace) -> bool { !w.desk.log && w.page == .List }
+
+@derive(Copy)
+priv struct DeskWindow { start:u64, end:u64 }
+
+priv fn desk_window(n:u64,height:u64,scroll:u64,from_top:bool) -> DeskWindow {
+    let limit = if n > height { n-height } else { 0 }
+    let offset = std.num.min(scroll,limit)
+    let start = if from_top { offset } else { limit-offset }
+    DeskWindow {start,end:std.num.min(n,start+height)}
+}
+
 priv fn desk_thread(w:Workspace,width:u64) -> Vec<str> {
     let lines:Vec<str> = []
     if w.selected >= w.rows.len() { return [] }
+    if desk_shows_summary(w) { return insight_lines(w,width) }
     let row = w.rows[w.selected]
     if w.desk.key == row.key && !w.desk.lines.is_empty() {
         for line in w.desk.lines { detail_wrap(mut lines,line,width) }
@@ -66,8 +79,8 @@ priv fn desk_focus(w:Workspace,width:u64,available:u64) -> Vec<str> {
     if w.selected >= w.rows.len() { return ["No selection · j/k to choose"] }
     let row = w.rows[w.selected]
     let o = row.item
-    let info = "${desk_status(w,row)} · ${desk_agent_name(o)} · ${o.host}"
-    if !o.pane.session_label.is_empty() && o.pane.session_label != o.title { info.push(" · Rex ${o.pane.session_label}") }
+    let info = "${desk_status(w,row)} · ${desk_agent_name(o)} · ${desk_text(o.host)}"
+    if !o.pane.session_label.is_empty() && o.pane.session_label != o.title { info.push(" · Rex ${desk_text(o.pane.session_label)}") }
     lines.push(move info)
     if w.page == .Compose || available < 4 { return lines }
     let prompt = desk_prompt(w,row,width)
@@ -79,7 +92,7 @@ priv fn desk_focus(w:Workspace,width:u64,available:u64) -> Vec<str> {
             lines.push(line.clone())
         }
     }
-    if available >= lines.len()+3 && !w.desk.lines.is_empty() {
+    if w.desk.log && available >= lines.len()+3 && !w.desk.lines.is_empty() {
         lines.push(if w.desk.scroll > 0 { "CONVERSATION · G live" } else { "RECENT CONVERSATION" })
     }
     lines
@@ -104,7 +117,15 @@ priv fn desk_clamp(mut w:Workspace,width:u64,height:u64) {
     w.desk.scroll = if n > visible { std.num.min(w.desk.scroll,n-visible) } else { 0 }
 }
 
+priv fn desk_footer_line(w:Workspace,footer:Vec<str>,i:u64,has_more:bool) -> str {
+    if i+2 == footer.len() && footer[i].is_empty() && has_more && desk_shows_summary(w) {
+        return "J more · K back · G live"
+    }
+    footer[i].clone()
+}
+
 priv fn desk_screen(w:Workspace,width:u64,height:u64,color:bool) -> str {
+    if w.desk.activity.open { return desk_activity_screen(w,width,height,color) }
     if w.desk.op.action != .None { return session_screen(w,width,height) }
     let layout = desk_layout(w,width,height)
     let footer = layout.footer
@@ -130,8 +151,7 @@ priv fn desk_screen(w:Workspace,width:u64,height:u64,color:bool) -> str {
     let title = if left > 0 { "${fit_cell("SESSIONS  j/k",left)} │ ${fit_cell(name,right)}" } else { fit_cell(name,width) }
     out.push(decorate(title,115,color))
     let thread = desk_thread(w,right)
-    let end = thread.len()-std.num.min(w.desk.scroll,if thread.len() > h { thread.len()-h } else { 0 })
-    let start = if end > h { end-h } else { 0 }
+    let window = desk_window(thread.len(),h,w.desk.scroll,desk_shows_summary(w))
     let capacity = layout.body/2
     let first = if w.selected < w.rows.len() && w.selected >= capacity { w.selected+1-capacity } else { 0 }
     for i in 0..layout.body {
@@ -149,13 +169,14 @@ priv fn desk_screen(w:Workspace,width:u64,height:u64,color:bool) -> str {
             }
             line.push(decorate(fit_cell(text,right),shade,color))
         } else {
-            let at = start+i-layout.summary.len()
-            if at < end { line.push(fit_cell(thread[at],right)) }
+            let at = window.start+i-layout.summary.len()
+            if at < window.end { line.push(fit_cell(thread[at],right)) }
         }
         out.push(move line)
     }
     for i in footer.len()-count..footer.len() {
-        out.push(decorate(fit_cell(footer[i],width),if i+1 == footer.len() { 115 } else { 215 },color))
+        let text = desk_footer_line(w,footer,i,window.end < thread.len())
+        out.push(decorate(fit_cell(text,width),if i+1 == footer.len() { 115 } else { 215 },color))
     }
     std.text.join(out,"\n")
 }

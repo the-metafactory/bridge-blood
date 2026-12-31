@@ -64,7 +64,17 @@ priv fn observe_fields(host:str,p:Pane,status:std.json.Cursor,proc:std.json.Curs
             item.title = label.clone()
             item.monitor_status = state.clone()
             item.state = tags[i]
-            item.detail = details[i].clone()
+            // Rex messages may include command arguments or credentials. Only surface
+            // recognized blocking categories for the selected foreground process.
+            item.detail = if state == "blocked" {
+                match jtext(row,"kind") {
+                    "permission" | "approval" => "Permission required · review in Rex",
+                    "question" | "input" => "Agent needs an answer in Rex",
+                    "auth" | "login" | "sign_in" | "signin" => "Sign in required in Rex",
+                    "rate_limit" | "usage_limit" => "Usage limit reached",
+                    _ => details[i].clone(),
+                }
+            } else { details[i].clone() }
             item.updated_at = updated.clone()
         }
     }
@@ -219,7 +229,7 @@ for _,b in ipairs(list.blocks) do
                     row.records={}
                     for i,r in ipairs(s.records) do
                         row.records[i]={owner=owner(r.owner),state=r.state,updated_at=r.updated_at,
-                            effective_app=r.effective_app,app=r.app,title=r.title}
+                            kind=r.kind,effective_app=r.effective_app,app=r.app,title=r.title}
                     end
                 end
             end
@@ -545,4 +555,13 @@ test "positive question flags surface only verified completed Claude and Codex t
     replace_data(mut w, [Reading { items:[active, question_status(done,false)] }])
     assert w.rows.len() == 1 && w.lost_key == original && highlighted(w).is_empty()
     assert !reply(w, ["status","--all"]).contains("pendingQuestions")
+}
+
+test "Rex labels only known foreground blocking reasons and never displays raw messages" {
+    let proc = r#"{"foreground":{"name":"codex","pid":42}}"#
+    let status = r#"{"records":[{"state":"blocked","kind":"permission","msg":"secret","owner":{"name":"codex","pid":42},"updated_at":"2026-01-01T00:00:00Z"}]}"#
+    let o = rex_observe("m",Pane {},status,proc)
+    assert o.detail == "Permission required · review in Rex" && o.state == .Decision
+    assert rex_observe("m",Pane {},status.replace("permission","secret"),proc).detail == "Waiting for input"
+    assert rex_observe("m",Pane {},status,proc.replace("42","43")).state == .Limited
 }

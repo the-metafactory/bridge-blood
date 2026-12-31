@@ -1,0 +1,26 @@
+namespace bridge_blood
+
+priv fn watch_desk() -> Option<std.sys.IoChild> needs {std.sys.Process} {
+    let cmd = monitor_command(["insights","watch"])
+    let child = std.sys.spawn_io(cmd,std.sys.SpawnOptions {stdin:.Pipe,stdout:.Null,stderr:.Null,
+        own_group:true,reset_sigpipe:true}) ?? return .None
+    .Some(move child)
+}
+
+priv fn stop_watch(move watcher:Option<std.sys.IoChild>) needs {std.sys.Process} {
+    let child = watcher ?? return
+    {
+        child.close_stdin()
+        let _ = child.wait_within(300000000) ?? .None
+        child.abort()
+    }
+}
+
+priv fn event_marker() -> str needs {std.sys.Env,std.sys.Fs,std.os.Libc} {
+    let root = settings_root()
+    if root.is_empty() { return "" }
+    let path = "$root/bridge-blood/monitor/change.json"
+    if !private_file(path,32) { return "" }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path,32) ?? return ""
+    bytes.to_str() ?? ""
+}

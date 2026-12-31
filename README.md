@@ -414,3 +414,11 @@ The laptop runs a USB camera test. Its Rex client also displays a build and a do
 After building, run `python3 scripts/check-parity.py`. This check requires Python 3 with Unix pseudoterminal support, Bun on `PATH` and the original TypeScript checkout at `../bridge`. It uses only the Python standard library and imports the reference workspace and query functions through Bun.
 
 The check compares 77 parsed JSON replies across 11 successive demo states, covering pinning, disconnects, search, filters and explicit inspection keys. It waits for each terminal redraw, uses temporary settings and a fresh instance UUID, and checks that the socket directory disappears on exit. It starts neither Rex nor a model.
+
+### Session insights (A41–A46)
+
+On the desk, **L** switches between the summary and the live conversation. **A** opens recent activity across up to 50 local Codex and Claude panes in the current list. **Enter** selects a matching live pane. Use **?** for navigation. Rex events prompt a fresh inventory with periodic polling as fallback.
+
+Bridge reads local JSONL transcripts on demand from the standard Codex and Claude directories. It uses the first observed user request as the objective, and summarizes observed tools, plans, delegated tasks and completed turns. Large transcripts use bounded head and tail samples. Partial evidence can miss edits, steps, tests and intervening turns. A stale label means no transcript write for over an hour. The timeline covers available sessions, not a permanent archive. Closing a pane can remove it from this view.
+
+A Codex resume record without a trust flag requires a matching process and either an open rollout or matching thread and directory metadata (marked inferred). Claude requires a trusted resume record. These hints cannot authorize a reply. Summaries are local, with best-effort sensitive text filtering. Bridge stores only the event wake-up timestamp for this feature. Use care when screen sharing.
