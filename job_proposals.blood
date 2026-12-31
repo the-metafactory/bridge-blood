@@ -37,19 +37,23 @@ priv fn job_screen(job:JobProposal,width:u64,height:u64) -> str {
     std.text.join(lines,"\n")
 }
 
+priv fn edit_assignment(mut job:JobProposal,input:str) needs {std.sys.Clock} {
+    if input == "\r" || input == "\n" {
+        let task = clean(job.assignment)
+        if !job.shown || task.is_empty() { return }
+        job.assignment = move task
+        job.editing = false
+        job.shown = false
+        job.expires = std.sys.Clock.now()+60000000000
+    } else {
+        job.assignment = edit_query(job.assignment,input,240)
+    }
+}
+
 priv fn job_key(mut w:Workspace,input:str) -> str needs {std.sys.Fs,std.os.Libc,std.sys.Env,std.sys.Process,std.sys.Clock} {
     if input == "\x03" || input == "\x04" { return "quit" }
     if w.job.editing && input != "\x1b" {
-        if input == "\r" || input == "\n" {
-            let task = clean(w.job.assignment)
-            if !w.job.shown || task.is_empty() { return "draw" }
-            w.job.assignment = move task
-            w.job.editing = false
-            w.job.shown = false
-            w.job.expires = std.sys.Clock.now()+60000000000
-        } else {
-            w.job.assignment = edit_query(w.job.assignment,input,240)
-        }
+        edit_assignment(mut w.job,input)
         return "draw"
     }
     if input == "b" || input == "\x1b" {
@@ -67,4 +71,15 @@ priv fn job_key(mut w:Workspace,input:str) -> str needs {std.sys.Fs,std.os.Libc,
     } else { w.page = .List }
     w.job = JobProposal {}
     "draw"
+}
+
+test "assignment preview needs a new approval screen" {
+    provide {std.sys.Host,std.os.Libc} {
+        let job = JobProposal {editing:true,alert_ref:"alert",assignment:"Inspect changes"}
+        edit_assignment(mut job,"\r")
+        assert job.editing
+        job.shown = true
+        edit_assignment(mut job,"\r")
+        assert !job.editing && !job.shown && job.assignment == "Inspect changes"
+    }
 }
