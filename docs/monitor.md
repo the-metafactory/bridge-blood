@@ -26,6 +26,18 @@ Counts cover observed working and waiting rows, known unmuted priorities, and co
 - Each item includes a suggested next check. Project ideas, deferred suggestions, reply text and model-generated recommendations stay out of automated alerts. No model or external messaging service is called.
 - Polling can miss work that starts and ends between samples. A stale source cannot clear an incident. Old Rex detectors can confirm positives but cannot prove negatives. When a complete reading no longer lists a pane or task, its question, decision, notice, silence or detector gap closes. Failures and completions stay. A missing pane in a partial or unavailable reading leaves the item unknown. Archive it to clear it. A closed question, decision, notice, silence or detector gap alerts again if the same evidence returns. An archived failure, interruption or completion does not. Verified Rex turn timestamps distinguish occurrences. Ranger needs versioned attempt evidence for urgent failures. The Mini sees its own tracking records, local sources and optionally a registered laptop Rex host. Laptop-only Ranger, Soma and local tracking records are outside that scope.
 
+## Proactive follow-up
+
+The Mini checks open incidents during its normal sampling cycle. Two observations at least 55 seconds apart must agree on the same incident and evidence. A missing observation, outage, stale gap or changed evidence restarts the check. The check looks for these patterns.
+
+- A worker still quiet after 30 minutes or a review still overdue after a day.
+- A delivery still unconfirmed an hour after the alert opened.
+- Questions, decisions, notices, failures, interruptions and ready reports still open a day after detection.
+
+Press **i**, then **t**. Blockers keep their priority and other follow-ups appear before ordinary checks. Look for the reason and suggested next step on the selected line. **Enter** opens the evidence for your decision. The same guidance appears in `bridge_blood inbox` and `inbox --json` exposes `followUp` and `next` on each row.
+
+Follow-up suggestions never contact a worker, change the alert reference, override acknowledgement or snooze, or add notification requests. The inbox remains available during quiet hours. A recommendation asks you to investigate. Silence alone does not prove a failed worker.
+
 ## Mini setup
 
 Use a trusted checkout with the built executable and its sibling `monitor/` directory. The companion uses the standard library of macOS /usr/bin/python3 (3.9 or later). Install Apple Command Line Tools for Swift and Python. Install the [Rex detector](questions.md) on both hosts. Preview samples without advancing tracking or sending alerts.

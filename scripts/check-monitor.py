@@ -9,6 +9,7 @@ import tempfile
 import uuid
 from unittest.mock import patch
 
+from supervision_checks import check_supervision
 from pty_harness import open_terminal, read_frame, REDRAW
 
 BASE = Path(__file__).resolve().parents[1]
@@ -474,6 +475,7 @@ with tempfile.TemporaryDirectory() as folder:
     for k in ("BRIDGE_INSTANCE","BRIDGE_LAPTOP_REX","SOMA_HOME","BRIDGE_EXPECT_PAIR"):
         os.environ.pop(k,None)
     import policy, storage, service, feed, bridge
+    check_supervision(policy,fixture,stamp)
     storage.prepare()
     for check in (quiet_hours,historical,dedup,snoozing,reminders,failures,closed_pane,archive_unknown,archived_failure_stays_archived,briefing,routing,triage,watch_disconnect,waiting_and_stalls,recover_probes):
         check()
