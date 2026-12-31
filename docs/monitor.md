@@ -56,6 +56,21 @@ Install the matching executable and companion directory on the laptop. Use the s
 3. On the laptop run `./bridge_blood monitor receive mini-hostname.local`, then `./bridge_blood monitor notifications on`. Check status and the inbox on both devices. The laptop retrieves a redacted current snapshot and can submit explicit inbox actions. On disconnect its cached view ages and actions cannot complete. A banner already in flight can race an acknowledgement.
 4. Revoke with `./bridge_blood monitor revoke "$DEVICE"` on the Mini and remove the corresponding restricted public key line. Disable the receiver on the laptop. A revoked device cannot fetch or change the inbox.
 
+## Act on a selected inbox item
+
+Press one uppercase key in the live inbox. Opening a proposal leaves the item unacknowledged. Bridge rechecks the alert reference when you approve. Each action also uses the relevant worker, turn or repository checks.
+
+| Key | Available for | Approval |
+| --- | --- | --- |
+| **Q** | A verified unanswered Rex question | Edit the answer in the existing reply editor and review the recipient before sending. |
+| **R** | A failed or parked Ranger implementation worker with a resumable technical reason | Check the generation and hold status, then type the requested clearance and resume words. A held or already queued worker is ineligible. |
+| **V** | A local Rex turn at a Git checkout root, or a tracked project or review record | Check the path and full commit. Press **y** to launch a read-only Codex review or **b** to cancel. |
+| **F** | The same local targets as **V** | Enter a short follow-up for a new read-only Codex session, press **Enter** to preview, then **y** to launch. **Esc** cancels. |
+
+Keep follow-ups to one line of at most 240 characters. Avoid secrets. The task goes to Codex as a visible process argument. Bridge never copies a task title, worker output or report text into the assignment. Reviews and assignments can incur model charges. A session receipt confirms launch only. Check **u** and Rex for progress before trying again.
+
+Clear conflicting pins and finish any saved reply first. For a tracked record the recorded commit must still be HEAD. For a remote item, open the task on its owner with **Enter**. Use the owner's local inbox for new review and delegation requests. The restricted laptop key does not grant project launch access.
+
 ## Optional access to Mini work
 
 This grants interactive Bridge access, including normal operator actions for the opened work. Only install it on a trusted laptop. Use a separate key from the receiver. Verify the Mini's Rex host UUID locally with `rex whoami --json` and use the enrolled device ID above.
@@ -76,18 +91,3 @@ Use `monitor pause`, `monitor resume`, `monitor notifications off` or `monitor d
 Check `monitor status` for the last sync, pairing, presentation result and source coverage. Time values are Unix seconds. If state is corrupt, stop the job and recover the ledger from a trusted backup. The service refuses to silently replace missing or damaged initialized state. If a helper fails to start, verify the install path and notification permissions. A terminal view older than 150 seconds warns that monitoring is stale.
 
 Run `/usr/bin/python3 -B scripts/check-monitor.py` after building for isolated policy, replay, privacy, receiver and interactive checks. They never send real notifications.
-
-## Act on a selected inbox item
-
-Press one uppercase key in the live inbox. Opening a proposal leaves the item unacknowledged. Bridge rechecks the alert reference when you approve. Each action also uses the relevant worker, turn or repository checks.
-
-| Key | Available for | Approval |
-| --- | --- | --- |
-| **Q** | A verified unanswered Rex question | Edit the answer in the existing reply editor and review the recipient before sending. |
-| **R** | A failed or parked Ranger implementation worker with a resumable technical reason | Check the generation and hold status, then type the requested clearance and resume words. A held or already queued worker is ineligible. |
-| **V** | A local Rex turn at a Git checkout root, or a tracked project or review record | Check the path and full commit. Press **y** to launch a read-only Codex review or **b** to cancel. |
-| **F** | The same local targets as **V** | Enter a short follow-up for a new read-only Codex session, press **Enter** to preview, then **y** to launch. **Esc** cancels. |
-
-Keep follow-ups to one line of at most 240 characters. Avoid secrets. The task goes to Codex as a visible process argument. Bridge never copies a task title, worker output or report text into the assignment. Reviews and assignments can incur model charges. A session receipt confirms launch only. Check **u** and Rex for progress before trying again.
-
-Clear conflicting pins and finish any saved reply first. For a tracked record the recorded commit must still be HEAD. For a remote item, open the task on its owner with **Enter**. Use the owner's local inbox for new review and delegation requests. The restricted laptop key does not grant project launch access.
