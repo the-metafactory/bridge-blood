@@ -6,7 +6,7 @@ priv fn job_command(command:str) -> bool {
 
 priv fn propose_job(mut w:Workspace,args:Vec<str>) -> bool
     needs {std.sys.Fs,std.sys.Process,std.sys.Env,std.sys.Clock} {
-    if w.demo || demo_env() || w.page != .List ||
+    if w.demo || demo_env() || w.page != .List || w.desk.op.action != .None ||
         !w.composer.key.is_empty() || args.len() != 3 || !job_command(args[0]) { return false }
     let .Some(job) = prepare_job(args[1],args[2],args[0] == "request-review") else { return false }
     w.job = move job

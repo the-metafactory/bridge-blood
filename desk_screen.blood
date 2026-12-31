@@ -4,7 +4,7 @@ priv fn desk_badge(w:Workspace,row:Work) -> str {
     if parked(w,row) { return "parked" }
     if reply_attempted(w,row) { return "tracked" }
     if row.item.cached { return "cached" }
-    if desk_rank(w,row) == 0 { return "question" }
+    if desk_rank(w,row) == .Question { return "question" }
     row.item.state.name()
 }
 
@@ -53,10 +53,34 @@ priv fn desk_footer(w:Workspace,width:u64) -> Vec<str> {
     lines
 }
 
+priv fn desk_queue_cell(w:Workspace,idx:u64,left:u64,color:bool) -> str {
+    let label = ""
+    if idx < w.rows.len() {
+        let row = w.rows[idx]
+        let mark = if idx == w.selected { "›" } else if desk_needs_user(w,row) { "●" } else { " " }
+        let title = if !row.item.pane.session_label.is_empty() { row.item.pane.session_label.clone() } else if row.item.title.is_empty() { row.item.project.clone() } else { row.item.title.clone() }
+        label = "$mark ${desk_badge(w,row)} · $title"
+    }
+    let cell = fit_cell(label,left)
+    if idx == w.selected { decorate(cell,115,color) } else { move cell }
+}
+
+priv fn desk_left(width:u64) -> u64 {
+    if width >= 72 { std.num.min(width/3,38) } else { 0 }
+}
+
+priv fn desk_clamp(mut w:Workspace,width:u64,height:u64) {
+    let left = desk_left(width)
+    let right = if left > 0 { width-left-3 } else { width }
+    let visible = height-2-std.num.min(desk_footer(w,width).len(),height-5)
+    let n = desk_thread(w,right).len()
+    w.desk.scroll = if n > visible { std.num.min(w.desk.scroll,n-visible) } else { 0 }
+}
+
 priv fn desk_screen(w:Workspace,width:u64,height:u64,color:bool) -> str {
-    if w.desk.action != .None { return session_screen(w,width,height) }
+    if w.desk.op.action != .None { return session_screen(w,width,height) }
     let needs_user:u64 = 0
-    for row in w.rows { if desk_rank(w,row) < 2 { needs_user += 1 } }
+    for row in w.rows { if desk_needs_user(w,row) { needs_user += 1 } }
     let mode = if w.demo { "DEMO" } else { "BRIDGE" }
     let heading = "$mode / DESK   $needs_user need you   ${w.rows.len()} visible"
     if filtering(w.filters) { heading.push(" · filtered") }
@@ -68,7 +92,7 @@ priv fn desk_screen(w:Workspace,width:u64,height:u64,color:bool) -> str {
     }
     let count = std.num.min(footer.len(),height-5)
     let h = height-count-2
-    let left:u64 = if width >= 72 { std.num.min(width/3,38) } else { 0 }
+    let left = desk_left(width)
     let right = if left > 0 { width-left-3 } else { width }
     let name = if w.selected < w.rows.len() {
         let o = w.rows[w.selected].item
@@ -83,16 +107,7 @@ priv fn desk_screen(w:Workspace,width:u64,height:u64,color:bool) -> str {
     for i in 0..h {
         let line = ""
         if left > 0 {
-            let idx = first+i
-            let label = ""
-            if idx < w.rows.len() {
-                let row = w.rows[idx]
-                let mark = if idx == w.selected { "›" } else if desk_rank(w,row) < 2 { "●" } else { " " }
-                let title = if !row.item.pane.session_label.is_empty() { row.item.pane.session_label.clone() } else if row.item.title.is_empty() { row.item.project.clone() } else { row.item.title.clone() }
-                label = "$mark ${desk_badge(w,row)} · $title"
-            }
-            let cell = fit_cell(label,left)
-            line = if idx == w.selected { decorate(cell,115,color) } else { move cell }
+            line = desk_queue_cell(w,first+i,left,color)
             line.push(" │ ")
         }
         if i+start < end { line.push(fit_cell(thread[i+start],right)) }

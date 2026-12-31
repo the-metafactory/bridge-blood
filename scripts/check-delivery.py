@@ -110,7 +110,7 @@ for raw in sys.stdin:
 '''
 
 
-def prepare(root, real):
+def prepare(root, real, reading=READING, rex=REX, server=SERVER):
     home = root/".codex"
     thread, turn = CODEX["seed"](home, "fixture" if real else "openai")
     stamp = json.loads(next(home.rglob("*.jsonl")).read_text().splitlines()[0])["timestamp"]
@@ -120,16 +120,16 @@ def prepare(root, real):
     app = root/"inbox_open.blood"
     line = "    live(read_pair(),label)"
     assert line in app.read_text()
-    app.write_text(app.read_text().replace(line, READING.replace("STAMP",stamp)+"    move data"))
+    app.write_text(app.read_text().replace(line, reading.replace("STAMP",stamp)+"    move data"))
     app = root/"terminal.blood"
     line = "    let data = if w.demo { demo(w.online) } else { live(pair) }"
     source = app.read_text()
     assert source.count(line) == 1
-    app.write_text(source.replace(line, READING.replace("STAMP",stamp)))
+    app.write_text(source.replace(line, reading.replace("STAMP",stamp)))
     subprocess.run(["blood","build","-o",root/"bridge_blood"],cwd=root,check=True,timeout=120)
     codex = root/".local/bin/codex"
     codex.parent.mkdir(parents=True)
-    for path, script in [(root/"rex",REX),(codex,SERVER)]:
+    for path, script in [(root/"rex",rex),(codex,server)]:
         if path == codex and real:
             path.symlink_to(Path(shutil.which("codex")).resolve())
             (codex.parent/"node").symlink_to(Path(shutil.which("node")).resolve())

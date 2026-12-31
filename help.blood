@@ -26,7 +26,7 @@ priv fn help_name(page:Page) -> str {
 }
 
 priv fn text_entry(w:Workspace) -> bool {
-    (w.page == .List && w.desk.action != .None && !w.desk.confirming) || w.page == .Search || (w.page == .Compose && w.composer.stage == .Edit) ||
+    (w.page == .List && w.desk.op.action != .None && !w.desk.op.confirming) || w.page == .Search || (w.page == .Compose && w.composer.stage == .Edit) ||
         (w.page == .Job && w.job.editing)
 }
 
@@ -109,12 +109,12 @@ priv fn pane_keys(w:Workspace,page:Page) -> Vec<str> {
         .List => {
             keys = ["j / k|Move down or up (also ↓ ↑)", "Enter|Open task details", "p|Pin or release",
                 "f|Filter by field", "/|Find text", "x|Clear filters and search"]
-            if w.desk.action != .None && w.page == .List {
+            if w.desk.op.action != .None && w.page == .List {
                 return ["Type|Label or CLOSE","Enter|Preview session operation","y|Approve displayed operation","Esc|Cancel"]
             }
             if w.desk.enabled {
-                keys = ["j / k|Select session (also arrows)", "Enter / a|Answer current questions inline",
-                    "Tab|Insert a local suggested reply", "v|Request editable answers from paired Ivy", "n|Next item needing attention",
+                keys = ["j / k|Select session (also arrows)", "Enter|Answer questions or open details",
+                    "a|Open existing reply","Tab|Insert a local suggested reply", "v|Request editable answers from paired Ivy", "n|Next item needing attention",
                     "J / K|Scroll newer / older", "G|Resume live view","o|Open native Rex or show picker route",
                     "e|Full details", "z|Park or restore for this visit", "W|Classic work list",
                     "p|Pin or release", "f / /|Filter or find", "x|Clear filters"]

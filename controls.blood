@@ -132,7 +132,7 @@ priv fn live_ranger_target(observations:Vec<Obs>) -> Option<RangerTarget> {
 priv fn begin_control(mut w: Workspace, key: str, action: ControlAction, paired: bool) -> str
     needs {std.sys.Env,std.sys.Fs,std.sys.Process,std.sys.Clock} {
     if w.demo || (std.os.env("BRIDGE_DEMO") ?? "") == "1" { return "Controls are live only." }
-    if w.page != .Detail && w.page != .List { return "Finish the current screen first." }
+    if w.desk.op.action != .None || (w.page != .Detail && w.page != .List) { return "Finish the current screen first." }
     let effective = if w.pin.is_empty() { highlighted(w) } else { w.pin.clone() }
     if key.is_empty() || key != effective { return "Selection changed or pin conflicts. Check the target." }
     let target:Option<RangerTarget> = .None

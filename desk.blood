@@ -3,12 +3,16 @@ namespace bridge_blood
 @derive(Copy, Eq)
 pub enum SessionAction { None, Create, Rename, Close }
 
+pub struct SessionOp {
+    pub action:SessionAction = .None, pub label:str = "", pub shown:bool = false,
+    pub target:Pane = Pane {}, pub expires:u64 = 0, pub confirming:bool = false,
+}
+
 pub struct Desk {
     pub enabled:bool = false, pub inline_reply:bool = false,
     pub key:str = "", pub lines:Vec<str> = [], pub scroll:u64 = 0,
     pub parked:Vec<str> = [], pub sampled:u64 = 0, pub first:bool = true,
-    pub action:SessionAction = .None, pub label:str = "", pub shown:bool = false,
-    pub target:Pane = Pane {}, pub expires:u64 = 0, pub confirming:bool = false,
+    pub op:SessionOp = SessionOp {},
     pub created:str = "", pub client:bool = false, pub feedback:str = "",
 }
 
@@ -21,15 +25,27 @@ priv fn parked(w:Workspace,row:Work) -> bool {
     w.desk.parked.contains(row.key)
 }
 
-priv fn desk_rank(w:Workspace,row:Work) -> u64 {
+@derive(Copy, Eq)
+priv enum DeskRank { Question, Decision, Review, Agent, Other }
+
+priv fn rank_order(rank:DeskRank) -> u64 {
+    match rank { .Question => 0, .Decision => 1, .Review => 2, .Agent => 3, .Other => 4 }
+}
+
+priv fn desk_needs_user(w:Workspace,row:Work) -> bool {
+    let rank = desk_rank(w,row)
+    rank == .Question || rank == .Decision
+}
+
+priv fn desk_rank(w:Workspace,row:Work) -> DeskRank {
     let o = row.item
-    if o.cached || parked(w,row) || reply_attempted(w,row) { return 4 }
+    if o.cached || reply_attempted(w,row) { return .Other }
     for obs in row.observations {
-        if obs.source == "rex" && obs.pending_questions && !obs.cached { return 0 }
+        if obs.source == "rex" && obs.pending_questions && !obs.cached { return .Question }
     }
-    if o.state == .Decision || is_notice(o) { return 1 }
-    if o.state == .Review && !turn_finished(o) { return 2 }
-    4
+    if o.state == .Decision || is_notice(o) { return .Decision }
+    if o.state == .Review && !turn_finished(o) { return .Review }
+    .Other
 }
 
 priv fn desk_agent(row:Work) -> bool {
@@ -43,27 +59,26 @@ priv fn desk_next(mut w:Workspace,first:bool) {
     let n = w.rows.len()
     if n == 0 { return }
     let start = if first || w.selected >= n { 0 } else { (w.selected+1)%n }
-    let best:u64 = 4
+    let best = DeskRank.Other
     let at = w.selected
     for step in 0..n {
         let idx = (start+step)%n
-        if !first && idx == w.selected { continue }
+        if parked(w,w.rows[idx]) || (!first && idx == w.selected) { continue }
         let rank = desk_rank(w,w.rows[idx])
-        if first && rank != 0 && !w.demo {
-            if !desk_agent(w.rows[idx]) || parked(w,w.rows[idx]) || reply_attempted(w,w.rows[idx]) { continue }
-            if rank == 4 { rank = 3 }
+        if first && rank != .Question && !w.demo {
+            if !desk_agent(w.rows[idx]) || reply_attempted(w,w.rows[idx]) { continue }
+            if rank == .Other { rank = .Agent }
         }
-        if rank < best { best = rank; at = idx }
+        if rank_order(rank) < rank_order(best) { best = rank; at = idx }
     }
-    if best < 4 {
+    if best != .Other {
         clear_lost(mut w)
         w.selected = at
         w.desk.scroll = 0
     } else if !first && w.desk.feedback.is_empty() { w.desk.feedback = "No other pending items" }
 }
 
-priv fn desk_sample(mut w:Workspace) needs {std.sys.Clock,std.sys.Process,std.sys.Env} {
-    if !w.desk.enabled || w.page != .List || w.help.pane.is_some() || w.desk.action != .None { return }
+priv fn desk_settle_selection(mut w:Workspace) {
     if !w.desk.created.is_empty() {
         for i in 0..w.rows.len() {
             let p = w.rows[i].item.pane
@@ -79,6 +94,11 @@ priv fn desk_sample(mut w:Workspace) needs {std.sys.Clock,std.sys.Process,std.sy
         w.desk.first = false
         if w.pin.is_empty() && w.lost_key.is_empty() { desk_next(mut w,true) }
     }
+}
+
+priv fn desk_sample(mut w:Workspace) needs {std.sys.Clock,std.sys.Process,std.sys.Env} {
+    if !w.desk.enabled || w.page != .List || w.help.pane.is_some() || w.desk.op.action != .None { return }
+    desk_settle_selection(mut w)
     let key = highlighted(w)
     let changed = key != w.desk.key
     if !changed && w.desk.sampled != 0 &&
@@ -89,9 +109,7 @@ priv fn desk_sample(mut w:Workspace) needs {std.sys.Clock,std.sys.Process,std.sy
     if w.selected < w.rows.len() {
         if w.demo {
             let row = w.rows[w.selected].clone()
-            w.page = .Detail
-            w.desk.lines = recent_lines(w,row,240)
-            w.page = .List
+            w.desk.lines = demo_lines(row,240)
         } else {
             load_recent(mut w,conversation_limit())
             w.desk.lines = w.recent.clone()
@@ -194,14 +212,16 @@ priv fn desk_compose(mut w:Workspace,input:str) -> str needs {std.sys.Clock,std.
 priv fn desk_key(mut w:Workspace,input:str) -> str needs {std.sys.Clock,std.sys.Process,std.sys.Env,std.sys.Fs,std.os.Libc} {
     if w.page == .Compose && w.desk.inline_reply { return desk_compose(mut w,input) }
     if w.page != .List { return "" }
-    if w.desk.action != .None { return session_input(mut w,input) }
+    if w.desk.op.action != .None { return session_input(mut w,input) }
     w.desk.feedback = ""
     if input == "n" { desk_next(mut w,false) }
     else if input == "J" || input == "K" {
-        if input == "K" && w.desk.scroll < 4000 { w.desk.scroll += 1 }
+        if input == "K" { w.desk.scroll += 1 }
         else if w.desk.scroll > 0 { w.desk.scroll -= 1 }
     } else if input == "G" { w.desk.scroll = 0; w.desk.sampled = 0 }
-    else if input == "\r" || input == "\n" || input == "a" || input == "\t" || input == "v" {
+    else if (input == "\r" || input == "\n") && reply_target(w).is_none() && w.composer.key.is_empty() {
+        return ""
+    } else if input == "\r" || input == "\n" || input == "a" || input == "\t" || input == "v" {
         desk_open(mut w,input == "v")
         if input == "\t" && w.page == .Compose && w.composer.stage == .Edit { desk_suggest(mut w) }
     } else if input == "o" {
@@ -238,6 +258,7 @@ test "desk parking and editable suggestions stay local and never send" {
         let original = highlighted(w)
         let _ = terminal_keys(mut w,"z")
         assert highlighted(w) != original && w.desk.parked.contains(original)
+        assert screen(w,100,20,false).contains("1 need you")
         w.selected = 0
         let _ = terminal_keys(mut w,"z")
         assert w.desk.parked.is_empty()
@@ -248,7 +269,7 @@ test "desk parking and editable suggestions stay local and never send" {
         let _ = terminal_keys(mut w,"\x1b")
         assert w.page == .List && w.composer.key == original
         let _ = terminal_keys(mut w,"X")
-        assert w.desk.action == .None
+        assert w.desk.op.action == .None
     }
 }
 

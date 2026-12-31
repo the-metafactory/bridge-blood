@@ -9,8 +9,8 @@ import tempfile
 from pty_harness import REDRAW, open_terminal, read_frame
 
 base = Path(__file__).resolve().parents[1]
-prepare = runpy.run_path(str(base/"scripts/check-delivery.py"))["prepare"]
-fixtures = prepare.__globals__
+fixtures = runpy.run_path(str(base/"scripts/check-delivery.py"))
+prepare = fixtures["prepare"]
 
 
 def identifier(index):
@@ -34,13 +34,16 @@ def build(root):
     record.state = {".Decision" if i < 5 else ".Working"}
     rows.push(record.clone())
 '''
-    fixtures["READING"] = prefix+"    let data:"+tail.replace("items:[record]", "items:rows")
-    fixtures["REX"] = fixtures["REX"].replace("a = sys.argv[4:]", """
+    assert tail.count("items:[record]") == 1
+    assert fixtures["REX"].count("a = sys.argv[4:]") == 1
+    assert fixtures["SERVER"].count('assert p["threadId"] == thread') == 1
+    reading = prefix+"    let data:"+tail.replace("items:[record]", "items:rows")
+    rex = fixtures["REX"].replace("a = sys.argv[4:]", """
 a = sys.argv[4:]
 if a and a[0] in ("session","new") and "inspect" not in a:
     with Path("actions").open("a") as log:
         print(json.dumps(a), file=log)
-    print("{}")
+    print(json.dumps(dict(session_id="session:"+host)) if mode != "malformed" else "{}")
     sys.exit()
 for arg in a:
     if arg.startswith("session:"):
@@ -51,9 +54,9 @@ if a == ["session","inspect",sid,"--json"]:
     print(json.dumps(dict(session_id=sid,windows=[dict(window_id=wid,focused_block_id=bid)])))
     sys.exit()
 """)
-    fixtures["SERVER"] = fixtures["SERVER"].replace('assert p["threadId"] == thread',
+    server = fixtures["SERVER"].replace('assert p["threadId"] == thread',
         'thread = p["threadId"]\n        assert thread.startswith("22222222-")')
-    prepare(root, False)
+    prepare(root, False, reading, rex, server)
 
 
 def exercise(root):
@@ -131,6 +134,11 @@ def exercise(root):
         assert new == ["new","new-one","--json"]
         assert rename[:2] == ["session","rename"] and rename[2] in preview and rename[3] == "renamed"
         assert close == ["session","kill",rename[2]]
+        mode.write_text("malformed")
+        frame("N","New shell")
+        frame("other","other")
+        frame("\r","y confirm")
+        frame("y","Creation uncertain")
         assert not (root/"unexpected").exists()
     finally:
         proc.kill()

@@ -167,33 +167,37 @@ priv fn verified_excerpt(p: Pane, pid: u64, name: str, turn: str, capture:Captur
     recent_text(jtext(obj, "text"),capture)
 }
 
+priv fn demo_lines(row:Work,width:u64) -> Vec<str> {
+    let lines:Vec<str> = []
+    if row.item.cached { return lines }
+    let pane = for o in row.observations {
+        if o.source == "rex" && !o.cached && !o.pane.block.is_empty() { break o.pane.block.clone() }
+    } else { "" }
+    let answer = match pane {
+        "release" => std.text.join(demo_questions()," "),
+        "index" => "I reduced the batch size for this attempt.",
+        "notes" => "I am checking the last two layouts.",
+        "glossary" => "I saved the approved wording.",
+        "draft" => "I made two layouts for you to compare.",
+        "audit" => "I am tracing the shortcut conflicts.",
+        "photos" => "I will wait for the photographer’s reply.",
+        _ => { return lines },
+    }
+    lines.push("Simulated conversation")
+    let question = if pane == "release" { "Is the guide ready to publish?" } else { "How is this going?" }
+    detail_wrap(mut lines, "You · $question", width)
+    detail_wrap(mut lines, "Agent · $answer", width)
+    lines
+}
+
 pub fn recent_lines(w: Workspace, row: Work, width: u64) -> Vec<str> {
     let lines: Vec<str> = []
     if w.page != .Detail || row.key != highlighted(w) || row.item.cached { return lines }
-    if w.demo {
-        let pane = for o in row.observations {
-            if o.source == "rex" && !o.cached && !o.pane.block.is_empty() { break o.pane.block.clone() }
-        } else { "" }
-        let answer = match pane {
-            "release" => std.text.join(demo_questions()," "),
-            "index" => "I reduced the batch size for this attempt.",
-            "notes" => "I am checking the last two layouts.",
-            "glossary" => "I saved the approved wording.",
-            "draft" => "I made two layouts for you to compare.",
-            "audit" => "I am tracing the shortcut conflicts.",
-            "photos" => "I will wait for the photographer’s reply.",
-            _ => { return lines },
-        }
-        lines.push("Simulated conversation")
-        let question = if pane == "release" { "Is the guide ready to publish?" } else { "How is this going?" }
-        detail_wrap(mut lines, "You · $question", width)
-        detail_wrap(mut lines, "Agent · $answer", width)
-    } else {
-        lines.push("Terminal excerpt")
-        if w.recent_key == row.key && !w.recent.is_empty() {
-            for text in w.recent { detail_wrap(mut lines, "│ $text", width) }
-        } else { detail_wrap(mut lines, "No verified excerpt available.", width) }
-    }
+    if w.demo { return demo_lines(row,width) }
+    lines.push("Terminal excerpt")
+    if w.recent_key == row.key && !w.recent.is_empty() {
+        for text in w.recent { detail_wrap(mut lines, "│ $text", width) }
+    } else { detail_wrap(mut lines, "No verified excerpt available.", width) }
     lines
 }
 
