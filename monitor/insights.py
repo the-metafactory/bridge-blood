@@ -208,7 +208,7 @@ def rollup(rows, agent, partial=False, cwd=""):
             # observed history but resume only at a new, verified user request.
             current = pending = None
             tools.clear()
-            result.update(plan="", agents="", resources="")
+            result.update(plan="", agents="", resources="", context_percent=0)
             continue
         stamp = row.get("timestamp", "")
         p = row.get("payload") if agent == "codex" else row
@@ -229,7 +229,8 @@ def rollup(rows, agent, partial=False, cwd=""):
         if kind == "token_count" and p.get("info"):
             info = p["info"]
             if info.get("model_context_window"):
-                result["resources"] = "Context %d%%" % (100*info["last_token_usage"]["total_tokens"]/info["model_context_window"])
+                result["context_percent"] = int(100*info["last_token_usage"]["total_tokens"]/info["model_context_window"])
+                result["resources"] = "Context %d%%" % result["context_percent"]
         if isinstance(question, str) and question.strip() and not question.lstrip().startswith(WRAPPERS):
             pending = None
             request = clean(question)
@@ -295,6 +296,8 @@ def inspect(group):
             if meta.get("id") != thread or meta.get("cwd") != cwd or not os.path.isabs(cwd):
                 raise ValueError()
         result, turns = rollup(rows, agent, partial, cwd)
+        import recovery
+        result["resources"] = recovery.resources(rows,result)
         flags = []
         if inferred:
             flags.append("inferred")

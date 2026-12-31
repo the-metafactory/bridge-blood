@@ -143,6 +143,7 @@ pub struct Workspace {
     pub nav_choices: Vec<NavChoice> = [],
     pub nav_index: u64 = 0,
     pub nav_presented: bool = false,
+    pub visit_refs:Vec<str> = [], pub visit_since:str = "",
     pub report_project:str = "",
     pub report:str = "",
     pub conversation:bool = false,

@@ -64,6 +64,9 @@ def tick():
         receiver = read("receiver.json", None)
         current = sync_receiver(receiver) if receiver else sample_mini()
         if current:
+            if not receiver and current["fresh"]:
+                import planning
+                timeline.best_effort(planning.tick, int(time.time()))
             service.present(current, int(time.time()))
 
 
@@ -235,6 +238,17 @@ def main():
         return peer.main(sys.argv[2:])
     if os.getenv("BRIDGE_DEMO") == "1":
         raise ValueError("Monitoring is unavailable in demos")
+    if sys.argv[1:2] in (["plan"],["briefing"]) and os.getenv("BRIDGE_INSTANCE"):
+        raise ValueError("Use a live standalone Bridge terminal")
+    if sys.argv[1:2] == ["plan"]:
+        import planning
+        prepare()
+        if read("receiver.json",None):
+            raise ValueError("Manage assignments and routines on the Mini")
+        return planning.main(sys.argv[2:])
+    if sys.argv[1:2] == ["briefing"]:
+        import briefing
+        return briefing.main(sys.argv[2:])
     if sys.argv[1:2] == ["insights"]:
         import insights
         return insights.main(sys.argv[2:])

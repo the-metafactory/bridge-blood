@@ -32,6 +32,16 @@ NEXT = {
 }
 
 
+def briefing_step(kind, fallback=None):
+    return {
+        "interrupted": "Interrupted · u check follow-ups and current owner before resuming in Rex",
+        "disconnected": "Disconnected · H check coverage, then check the original pane before restarting",
+        "uncertain": "Delivery uncertain · u reconcile the receipt in Rex before retrying",
+        "silent": "Quiet · inspect the last turn in Rex before acting",
+        "gap": "H check coverage before relying on this interval",
+    }.get(kind, fallback or NEXT.get(kind,"T inspect history"))
+
+
 def guidance(kind):
     return NEXT.get(kind, "Inspect follow-ups")
 

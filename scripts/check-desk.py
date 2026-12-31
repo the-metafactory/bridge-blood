@@ -9,7 +9,7 @@ import runpy
 import subprocess
 import tempfile
 
-from pty_harness import REDRAW, open_terminal, read_frame
+from pty_harness import REDRAW, open_terminal, read_frame, write_inbox_view
 
 base = Path(__file__).resolve().parents[1]
 fixtures = runpy.run_path(str(base/"scripts/check-delivery.py"))
@@ -63,6 +63,15 @@ if a == ["session","inspect",sid,"--json"]:
     (root/"monitor").mkdir(exist_ok=True)
     (root/"monitor/bridge.py").write_text(r"""
 import sys, json
+if sys.argv[1] == "briefing":
+    assert sys.argv[2:] in (["--json"],["--json","100"])
+    from pathlib import Path
+    if Path("mode").read_text() == "fail-brief":
+        sys.exit(1)
+    if Path("mode").read_text() == "retry-brief":
+        assert sys.argv[2:] == ["--json","100"]
+    print(json.dumps(dict(text="Since prior visit · [1] Waiting",links=["missing","a"*32+".1"],since="100")))
+    sys.exit()
 if sys.argv[1:] == ["peer","held"]:
     print(json.dumps(dict(text="agent-1 to agent-2 · held · can continue")))
     sys.exit()
@@ -143,6 +152,21 @@ def exercise(root):
         fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack("HHHH",27,110,0,0))
         frame("", "ACTIVITY")
         frame("\r", "Objective · Check delivery 1")
+        frame("B","Since prior visit")
+        frame("r","Since prior visit")
+        mode.write_text("fail-brief")
+        frame("r","Briefing unavailable")
+        mode.write_text("retry-brief")
+        frame("r","Since prior visit")
+        mode.write_text("")
+        frame("1","Briefing item changed")
+        frame("b","Objective · Check delivery 1")
+        write_inbox_view(env, "Second decision", dict(page="tracking"))
+        frame("B","Since prior visit")
+        assert "Second decision" in frame("2","From briefing")
+        frame("\r","Follow-up tracking")
+        frame("b","Second decision")
+        frame("b","Objective · Check delivery 1")
         diff = frame("d", "Working tree 1")
         assert "b desk" in diff and "+change" in diff and "not-for-display" not in diff
         frame("r", "Working tree 1")

@@ -121,7 +121,7 @@ priv fn pane_keys(w:Workspace,page:Page) -> Vec<str> {
                     "L|Switch between summary and log", "J / K|Scroll down / up", "G|Resume live view","o|Open native Rex or show picker route",
                     "e|Full details", "z|Park or restore for this visit", "W|Classic work list",
                     "p|Pin or release", "f / /|Filter or find", "x|Clear filters"]
-                if !w.demo { keys.push("d|Inspect local Git changes"); keys.push("M|Read peer questions held for you"); keys.push("A|Browse activity across projects"); keys.push("N / R / X|New shell, rename or close local session") }
+                if !w.demo { keys.push("d|Inspect local Git changes"); keys.push("M|Read peer questions held for you"); keys.push("B|Ivy briefing since last visit · 1–9 select inbox item"); keys.push("A|Browse activity across projects"); keys.push("N / R / X|New shell, rename or close local session") }
             } else {
                 keys.push("W|Open session desk")
                 if !w.composer.key.is_empty() { keys.push("a|Resume saved reply") }

@@ -37,6 +37,7 @@ priv fn terminal_keys(mut w: Workspace, input: str) -> str needs {std.sys.Fs, st
     if !w.demo && w.page == .List && project_report(input) is .Some(name) {
         return open_report(mut w,name)
     }
+    if !w.demo && w.page == .List && input == "B" { return visit_briefing(mut w) }
     if !w.demo && w.page == .List && input == "H" { return open_report(mut w,"health") }
     if !w.demo && w.page == .Detail && (input == "C" || w.conversation) {
         return conversation_key(mut w,input)
