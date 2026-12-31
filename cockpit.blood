@@ -154,9 +154,9 @@ priv fn cockpit_key(mut w:Workspace,input:str) -> str
     }
     if c.selected >= c.groups.len() { return "draw" }
     let g = c.groups[c.selected].clone()
-    if (input == "T" || input == "I") && w.list_presented {
+    if w.list_presented && project_report(input) is .Some(name) {
         w.report_project = g.name.clone()
-        return open_report(mut w,if input == "T" { "timeline" } else { "ivy" })
+        return open_report(mut w,name)
     }
     if (input == "N" || input == "V") && w.list_presented {
         let reason = cockpit_proposal(mut w,g.name,input == "V")

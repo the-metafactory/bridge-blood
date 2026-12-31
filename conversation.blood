@@ -25,15 +25,20 @@ priv fn conversation_lines(w:Workspace,width:u64) -> Vec<str> {
     lines
 }
 
+priv fn reload_conversation(mut w:Workspace,expanded:bool) needs {std.sys.Process,std.sys.Env,std.sys.Clock} {
+    load_recent(mut w,expanded)
+    w.conversation = expanded
+    w.offset = if expanded { 4000 } else { 0 }
+}
+
 priv fn conversation_key(mut w:Workspace,input:str) -> str needs {std.sys.Process,std.sys.Env,std.sys.Clock} {
     if is_quit(input) { return "quit" }
-    if is_back(input) || input == "a" || input == "r" || !w.conversation {
-        let expanded = !is_back(input) && input != "a"
-        load_recent(mut w,expanded)
-        w.conversation = expanded
-        w.offset = if expanded { 4000 } else { 0 }
-        if input == "a" { start_composer(mut w) }
-    } else if input == "C" || input == "[" || input == "]" {
+    if is_back(input) { reload_conversation(mut w,false) }
+    else if input == "a" {
+        reload_conversation(mut w,false)
+        start_composer(mut w)
+    } else if input == "r" || !w.conversation { reload_conversation(mut w,true) }
+    else if input == "C" || input == "[" || input == "]" {
         let n = conversation_questions(w.recent).len()
         if input == "C" || n == 0 { w.question = 0 }
         else if input == "]" { w.question = if w.question >= n { 1 } else { w.question+1 } }

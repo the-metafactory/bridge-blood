@@ -198,7 +198,11 @@ priv fn task_shortcuts(w:Workspace) -> Vec<str> {
     keys
 }
 
-priv fn inspect_screen(w: Workspace, width: u64, height: u64, color: bool) -> str {
+priv struct InspectLayout {
+    heading:str, lines:Vec<str>, notes:Vec<str>, help:Vec<str>, visible:u64, start:u64,
+}
+
+priv fn inspect_layout(w:Workspace,width:u64,height:u64) -> InspectLayout {
     let evidence = w.page == .Evidence
     let mode = if w.demo { "DEMO" } else { "LIVE" }
     let page = if w.conversation { "CONVERSATION" } else if evidence { "EVIDENCE" } else { "DETAIL" }
@@ -231,6 +235,17 @@ priv fn inspect_screen(w: Workspace, width: u64, height: u64, color: bool) -> st
     let n = notes.len()
     let h = height - 1 - help.len() - n
     let start = if lines.len() > h { std.num.min(w.offset, lines.len()-h) } else { 0 }
+    InspectLayout {heading,lines,notes,help,visible:h,start}
+}
+
+priv fn inspect_screen(w: Workspace, width: u64, height: u64, color: bool) -> str {
+    let layout = inspect_layout(w,width,height)
+    let heading = layout.heading
+    let lines = layout.lines
+    let notes = layout.notes
+    let help = layout.help
+    let start = layout.start
+    let h = layout.visible
     if lines.len() > h { heading.push(" · ${start+1}/${lines.len()}") }
     let out: Vec<str> = [decorate(fit_cell(heading, width), 115, color)]
     for i in 0..h {
@@ -241,7 +256,7 @@ priv fn inspect_screen(w: Workspace, width: u64, height: u64, color: bool) -> st
             out.push(decorate(text, 147, color))
         } else { out.push(move text) }
     }
-    for i in 0..n { out.push(decorate(fit_cell(notes[i], width), 215, color)) }
+    for i in 0..notes.len() { out.push(decorate(fit_cell(notes[i], width), 215, color)) }
     for line in help { out.push(decorate(fit_cell(line, width), 115, color)) }
     std.text.join(out, "\n")
 }

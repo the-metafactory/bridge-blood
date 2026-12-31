@@ -10,6 +10,7 @@ from storage import lock, read, save
 FILE = "timeline.json"
 CONFIG = "projects.json"
 MAX_EVENTS = 2000
+SHA = re.compile("[0-9a-f]{40}|[0-9a-f]{64}")
 
 
 def config():
@@ -30,7 +31,7 @@ def commits(path):
     if git(path, "rev-parse", "--show-toplevel") != [path]:
         raise ValueError("Expected an exact checkout root")
     return [sha for sha in git(path, "log", "-20", "--format=%H", "HEAD", "--")
-            if re.fullmatch("[0-9a-f]{40}|[0-9a-f]{64}", sha)]
+            if SHA.fullmatch(sha)]
 
 
 def prerequisites(edges, project):
@@ -90,7 +91,7 @@ def observations(sample, now):
     for record in sample["records"]:
         project = record.get("project")
         revision = record.get("revision", "")
-        if project and re.fullmatch("[0-9a-f]{40}|[0-9a-f]{64}", revision):
+        if project and SHA.fullmatch(revision):
             yield revision, project, "git", "commit", 0
         kind = policy.record_flow(record, now) or record["progress"]
         yield record["id"], project, record["kind"], kind, 0

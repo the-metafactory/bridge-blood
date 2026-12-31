@@ -1,5 +1,9 @@
 namespace bridge_blood
 
+priv fn project_report(input:str) -> Option<str> {
+    match input { "T" => .Some("timeline"), "I" => .Some("ivy"), _ => .None }
+}
+
 priv fn report_text(name:str,project:str) -> str needs {std.sys.Process} {
     let args:Vec<str> = ["monitor",name.clone()]
     if !project.is_empty() { args.push("--project=$project") }
