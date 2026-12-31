@@ -302,34 +302,38 @@ def inspect(group):
     return dict(unavailable=True,coverage="Transcript unavailable"), []
 
 
+def stream_events(proc):
+    """Return True on parent shutdown, False when the stream needs to reconnect."""
+    with selectors.DefaultSelector() as sel:
+        sel.register(sys.stdin, selectors.EVENT_READ)
+        sel.register(proc.stdout, selectors.EVENT_READ)
+        save("change.json", time.time_ns())
+        pending = False
+        last = 0
+        tail = b""
+        while True:
+            for key, _ in sel.select(.4):
+                if key.fileobj == sys.stdin:
+                    return True
+                chunk = os.read(proc.stdout.fileno(),65536)
+                if not chunk:
+                    return False
+                data = tail+chunk
+                pending |= bool(re.search(rb'program_status_(changed|removed)|child_exited|block_closed|session_(created|removed)',data))
+                tail = data[-32:]
+            if pending and time.monotonic()-last > 1:
+                save("change.json",time.time_ns())
+                pending, last = False, time.monotonic()
+
+
 def watch():
     prepare()
     while True:
         with subprocess.Popen(REX+["events","--all","--json"],env=ENV,stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE,stderr=subprocess.DEVNULL) as proc:
             try:
-                with selectors.DefaultSelector() as sel:
-                    sel.register(sys.stdin, selectors.EVENT_READ)
-                    sel.register(proc.stdout, selectors.EVENT_READ)
-                    save("change.json", time.time_ns())
-                    pending = False
-                    last = 0
-                    tail = b""
-                    while True:
-                        for key, _ in sel.select(.4):
-                            if key.fileobj == sys.stdin:
-                                return
-                            chunk = os.read(proc.stdout.fileno(),65536)
-                            if not chunk:
-                                raise EOFError
-                            data = tail+chunk
-                            pending |= bool(re.search(rb'program_status_(changed|removed)|child_exited|block_closed|session_(created|removed)',data))
-                            tail = data[-32:]
-                        if pending and time.monotonic()-last > 1:
-                            save("change.json",time.time_ns())
-                            pending, last = False, time.monotonic()
-            except EOFError:
-                pass
+                if stream_events(proc):
+                    return
             finally:
                 proc.kill()
         with selectors.DefaultSelector() as sel:
