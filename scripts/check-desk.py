@@ -63,6 +63,10 @@ if a == ["session","inspect",sid,"--json"]:
     (root/"monitor").mkdir(exist_ok=True)
     (root/"monitor/bridge.py").write_text(r"""
 import sys, json
+if sys.argv[1] == "briefing":
+    assert sys.argv[2:] in (["--json"],["--json","100"])
+    print(json.dumps(dict(text="Since prior visit · [1] Waiting",links=["missing"],since="100")))
+    sys.exit()
 if sys.argv[1:] == ["peer","held"]:
     print(json.dumps(dict(text="agent-1 to agent-2 · held · can continue")))
     sys.exit()
@@ -129,6 +133,10 @@ def exercise(root):
         fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack("HHHH",27,110,0,0))
         frame("", "ACTIVITY")
         frame("\r", "Objective · Check delivery 1")
+        frame("B","Since prior visit")
+        frame("r","Since prior visit")
+        frame("1","Briefing item changed")
+        frame("b","Objective · Check delivery 1")
         diff = frame("d", "Working tree 1")
         assert "b desk" in diff and "+change" in diff and "not-for-display" not in diff
         frame("r", "Working tree 1")

@@ -175,7 +175,7 @@ priv fn desk_action_hint(w:Workspace,width:u64) -> str {
     }
     let keys:Vec<str> = []
     keys.push(if w.desk.log { "L summary" } else { "L log" })
-    if !w.demo { keys.push("A activity") }
+    if !w.demo { keys.push("B briefing"); keys.push("A activity") }
     if !w.demo && unique_pane(w).is_some() { keys.push("o open Rex") }
     if !w.demo { keys.push("d diff"); keys.push("M peers"); keys.push("P projects") }
     if action == .Answer { keys.push("Tab suggest"); keys.push("v Ivy") }

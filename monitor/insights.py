@@ -200,6 +200,8 @@ def inspect(group):
                 if meta.get("id") != thread or meta.get("cwd") != cwd or not os.path.isabs(cwd):
                     raise ValueError()
             result, turns = rollup(rows, agent, partial)
+            import recovery
+            result["resources"] = recovery.resources(rows,result)
             if inferred:
                 result["coverage"] += " · inferred link"
             if time.time()-path.stat().st_mtime > 3600:

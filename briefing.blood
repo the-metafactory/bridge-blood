@@ -1,0 +1,47 @@
+namespace bridge_blood
+
+priv fn visit_briefing(mut w:Workspace) -> str needs {std.sys.Process} {
+    if w.page != .Alert {
+        alert_note(mut w,"")
+        w.visit_since = ""
+    }
+    w.report = "Ivy briefing"
+    w.offset = 0
+    w.visit_refs = []
+    let args:Vec<str> = ["briefing","--json"]
+    if !w.visit_since.is_empty() { args.push(w.visit_since.clone()) }
+    let obj = std.json.Cursor.new(insight_call(args,3000000000))
+    let text = jtext(obj,"text")
+    let lines:Vec<str> = []
+    for line in text.lines() { lines.push(clean(line)) }
+    w.history = if lines.is_empty() { "Briefing unavailable · r retry" } else { std.text.join(lines,"\n") }
+    w.visit_since = jtext(obj,"since")
+    let links = obj.field("links") ?? return "draw"
+    loop {
+        let .Some(link) = links.next_elem() ?? .None else { break }
+        w.visit_refs.push(link.as_str() ?? "")
+    }
+    "draw"
+}
+
+priv fn visit_item(mut w:Workspace,input:str) -> str needs {std.sys.Env,std.sys.Fs,std.os.Libc,std.sys.Clock} {
+    if input.len() != 1 || input.byte(0) < 49 || input.byte(0) > 57 { return "" }
+    let index = input.byte(0).to_u64()-49
+    if index >= w.visit_refs.len() { return "draw" }
+    let target = w.visit_refs[index].clone()
+    let _ = return_to_origin(mut w)
+    w.visit_refs = []
+    w.page = .Inbox
+    w.actions_only = false
+    w.list_presented = false
+    read_inbox(mut w)
+    for i in 0..w.inbox_ids.len() {
+        if w.inbox_ids[i] == target {
+            w.inbox_at = i
+            w.inbox_message = "From briefing · Enter inspect"
+            return "draw"
+        }
+    }
+    w.inbox_message = "Briefing item changed · check the refreshed inbox"
+    "draw"
+}
