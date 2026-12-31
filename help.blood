@@ -230,11 +230,17 @@ test "help keeps the underlying selection, reply and editor punctuation intact" 
         assert !w.help.pane.is_some() && w.page == .List
         w.page = .Compose
         w.composer = Composer {stage:.Edit,questions:["What"],answers:["This"],deferred:[false]}
+        assert screen(w,36,10,false).contains("^G help")
         let _ = terminal_keys(mut w,"?")
         let _ = terminal_keys(mut w,"\x07")
         assert screen(w,80,20,false).contains("Clear answer")
         let _ = terminal_keys(mut w,"\r")
         let _ = terminal_keys(mut w,"?")
         assert w.composer.answers[0] == "This?" && w.composer.stage == .Edit
+        w.page = .Job
+        w.job = JobProposal {editing:true,alert_ref:"selected"}
+        let lines = job_lines(w.job,35)
+        assert lines[lines.len()-1].contains("^G help")
+        assert std.text.char_count(lines[lines.len()-1]) <= 35
     }
 }
