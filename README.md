@@ -16,7 +16,7 @@ Press **P** from the live list on either Mac. Projects with pending decisions ap
 
 ## Try a simulated workspace
 
-The package pins [Blood v0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25), a pre-alpha toolchain. Install the archive for your host, keep `blood` beside its bundled `std-store` and put its directory on `PATH`. Run these commands from the checkout root. The current target is macOS with a Unix terminal.
+The package pins [Blood v0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28), a pre-alpha toolchain. Install the archive for your host, keep `blood` beside its bundled `std-store` and put its directory on `PATH`. Run these commands from the checkout root. The current target is macOS with a Unix terminal.
 
 ```sh
 blood --version
