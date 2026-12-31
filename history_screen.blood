@@ -25,20 +25,6 @@ priv fn history_keys(mut w:Workspace,input:str) -> str
     "draw"
 }
 
-priv fn is_quit(input:str) -> bool {
-    input == "q" || input == "\x03" || input == "\x04"
-}
-
-priv fn is_back(input:str) -> bool {
-    input == "b" || input == "\x1b"
-}
-
-priv fn move_cursor(input:str,at:u64,n:u64) -> u64 {
-    if (input == "j" || input == "\x1b[B") && at+1 < n { return at+1 }
-    if (input == "k" || input == "\x1b[A") && at > 0 { return at-1 }
-    at
-}
-
 priv fn scroll_history(mut w:Workspace,input:str) {
     w.offset = move_cursor(input,w.offset,w.history_limit+1)
 }

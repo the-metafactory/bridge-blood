@@ -18,7 +18,7 @@ priv fn terminal_keys(mut w: Workspace, input: str) -> str needs {std.sys.Fs, st
     }
     if w.page == "alert" { return alert_key(mut w,input) }
     if !w.return_page.is_empty() && (w.page == "detail" || w.page == "sources" || w.page == "sleep") &&
-        (input == "b" || input == "\x1b") { return return_to_origin(mut w) }
+        is_back(input) { return return_to_origin(mut w) }
     if !w.demo && (w.page == "inbox" || (w.page == "list" && input == "i")) { return inbox_key(mut w,input) }
     if w.page == "job" { return job_key(mut w,input) }
     if history_page(w.page) || ((input == "u" || input == "h") && w.page == "list" && !w.demo) {
@@ -149,7 +149,7 @@ priv fn interact(mut w: Workspace, pair: Pair, listener: i32) needs {
             let heading = if remote && columns > 0 { "${fit_cell("REMOTE · ${w.remote_server}",columns-1)}\x1b[K\r\n" } else { "" }
             let frame = screen(w, columns, height, color).replace("\n", "\x1b[K\r\n")
             std.sys.Stdio.write_out("\x1b[H${heading}${frame}\x1b[K\x1b[J")?
-            w.inbox_shown = (w.page == "inbox" || w.page == "cockpit") && terminal_fits(columns,height)
+            w.list_presented = (w.page == "inbox" || w.page == "cockpit") && terminal_fits(columns,height)
             w.job.shown = w.page == "job" && terminal_fits(columns,height) && job_lines(w.job,columns-1).len() <= height
             w.control.presented = w.page == "control" && control_fits(w.control,columns,height)
             w.nav_presented = w.page == "clients" && terminal_fits(columns,height)

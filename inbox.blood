@@ -69,10 +69,10 @@ priv fn inbox_key(mut w:Workspace,input:str) -> str
     if input == "i" || input == "r" || input == "t" {
         w.page = "inbox"
         read_inbox(mut w)
-    } else if w.inbox_shown && (input == "\r" || input == "\n") {
+    } else if w.list_presented && (input == "\r" || input == "\n") {
         open_alert(mut w)
         if !w.remote_ref.is_empty() { return "quit" }
-    } else if w.inbox_shown && w.inbox_at < w.inbox_ids.len() && (input == "a" || input == "z" || input == "A") {
+    } else if w.list_presented && w.inbox_at < w.inbox_ids.len() && (input == "a" || input == "z" || input == "A") {
         let verb = if input == "a" { "ack" } else if input == "z" { "snooze" } else { "archive" }
         let cmd = monitor_command(["inbox",verb.clone(),w.inbox_ids[w.inbox_at].clone()])
         std.sys.timeout(mut cmd,12000000000)

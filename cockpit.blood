@@ -119,7 +119,7 @@ priv fn cockpit_key(mut w:Workspace,input:str) -> str
     let at = if c.inside { c.index } else { c.selected }
     at = move_cursor(input,at,n)
     if c.inside { w.cockpit.index = at } else { w.cockpit.selected = at }
-    if !w.inbox_shown || (input != "\r" && input != "\n") { return "draw" }
+    if !w.list_presented || (input != "\r" && input != "\n") { return "draw" }
     if !c.inside { w.cockpit.inside = true; w.cockpit.index = 0; return "draw" }
     let event = g.entries[at].clone()
     if !event.record.is_empty() { alert_note(mut w,alert_record(event.record)); return "draw" }
@@ -188,7 +188,7 @@ test "project decisions lead, separate checkout paths stay separate and back res
         assert screen(w,100,20,false).contains("Codex")
         let _ = terminal_keys(mut w,"\r")
         assert !w.cockpit.inside
-        w.inbox_shown = true
+        w.list_presented = true
         let _ = terminal_keys(mut w,"\r")
         assert w.cockpit.inside
         let _ = terminal_keys(mut w,"\r")
