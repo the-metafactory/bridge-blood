@@ -124,7 +124,7 @@ priv fn inbox_screen(w:Workspace,width:u64,height:u64,color:bool) -> str {
     out.push(fit_cell(w.inbox_message,width))
     let actions = if width < 44 { "Q reply R retry V review F assign" } else { "Q answer  R retry  V review  F delegate" }
     out.push(decorate(fit_cell(actions,width),115,color))
-    let help = if width < 66 { "Enter open B daily t filter b back" } else { "Enter open  B daily  t filter  a ack  z 1h  A archive  r  b back" }
+    let help = inbox_help(width)
     out.push(decorate(fit_cell(help,width),115,color))
     std.text.join(out,"\n")
 }
@@ -145,4 +145,19 @@ test "scheduled snapshots retain their heading and warn about stale caches" {
     assert daily_plan(body,251).starts_with("Cached")
     assert daily_plan(body.replace("true","false"),101).starts_with("Cached")
     assert daily_plan("{}",0).starts_with("No scheduled")
+}
+
+priv fn inbox_help(width:u64) -> str {
+    if width >= 64 { return "Enter open  B daily  t filter  a ack  z 1h  A archive  r  b back" }
+    if width >= 52 { return "Enter open B daily t filter a ack z 1h A archive r b" }
+    if width >= 40 { return "Enter open B daily t filter a ack b back" }
+    "Enter open B daily t filter a ack b"
+}
+
+test "inbox keeps acknowledgement and briefing hints on narrow terminals" {
+    for width in [35u64,39,40,51,52,56,63,64,65,80] {
+        let help = inbox_help(width)
+        assert help.len() <= width && help.contains("B daily") && help.contains("a ack")
+        if width >= 52 { assert help.contains("z 1h A archive r") || help.contains("z 1h  A archive  r") }
+    }
 }
