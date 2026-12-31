@@ -9,6 +9,9 @@ priv fn refresh(mut w: Workspace, pair: Pair) needs {std.sys.Clock, std.sys.Env,
 }
 
 priv fn terminal_keys(mut w: Workspace, input: str) -> str needs {std.sys.Fs, std.sys.Env, std.os.Libc, std.sys.Clock, std.sys.Process} {
+    if w.help.pane.is_some() || input == "\x07" || (input.starts_with("?") && !text_entry(w)) {
+        return help_key(mut w,input)
+    }
     if !w.remote_server.is_empty() && confirms_action(w,input) && !matches_server(w.remote_server) {
         refuse_confirmation(mut w)
         return "draw"
@@ -173,7 +176,13 @@ priv fn interact(mut w: Workspace, pair: Pair, listener: i32) needs {
         if remote && height > 0 { height -= 1 }
         let dims = columns * 65536 + height
         if pending || dims != previous {
-            if history_page(w.page) {
+            let visible = !w.help.pane.is_some()
+            if w.help.pane is .Some(page) && terminal_fits(columns,height) {
+                let lines = help_lines(w,page,columns-1,false).len()
+                w.help.limit = if lines > height-3 { lines-(height-3) } else { 0 }
+                w.help.offset = std.num.min(w.help.offset,w.help.limit)
+            }
+            if visible && history_page(w.page) {
                 w.history_limit = history_limit(w.history,columns,height)
                 w.offset = std.num.min(w.offset,w.history_limit)
             }
@@ -181,11 +190,11 @@ priv fn interact(mut w: Workspace, pair: Pair, listener: i32) needs {
             let heading = if remote && columns > 0 { "${fit_cell("REMOTE · ${w.remote_server}",columns-1)}\x1b[K\r\n" } else { "" }
             let frame = screen(w, columns, height, color).replace("\n", "\x1b[K\r\n")
             std.sys.Stdio.write_out("\x1b[H${heading}${frame}\x1b[K\x1b[J")?
-            w.list_presented = (w.page == .Inbox || w.page == .Cockpit) && terminal_fits(columns,height)
-            w.job.shown = w.page == .Job && terminal_fits(columns,height) && job_lines(w.job,columns-1).len() <= height
-            w.control.presented = w.page == .Control && control_fits(w.control,columns,height)
-            w.nav_presented = w.page == .Clients && terminal_fits(columns,height)
-            w.composer.presented = w.page == .Compose && composer_fits(w,columns,height)
+            w.list_presented = visible && (w.page == .Inbox || w.page == .Cockpit) && terminal_fits(columns,height)
+            w.job.shown = visible && w.page == .Job && terminal_fits(columns,height) && job_lines(w.job,columns-1).len() <= height
+            w.control.presented = visible && w.page == .Control && control_fits(w.control,columns,height)
+            w.nav_presented = visible && w.page == .Clients && terminal_fits(columns,height)
+            w.composer.presented = visible && w.page == .Compose && composer_fits(w,columns,height)
             if !approving && approval_shown(w) && discard_early_keys(mut poll)? { return }
             previous = dims
             pending = false

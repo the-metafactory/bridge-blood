@@ -1,0 +1,240 @@
+namespace bridge_blood
+
+// Browsing commands never changes the workspace page or its selection.
+@derive(Copy)
+pub struct Help {
+    pane:Option<Page> = .None,
+    offset:u64 = 0,
+    limit:u64 = 0,
+}
+
+priv fn help_pages(demo:bool) -> Vec<Page> {
+    if demo { return [.List,.Detail,.Evidence,.Compose,.Filters,.Search,.Sources,.Sleep] }
+    [.List,.Detail,.Evidence,.Inbox,.Cockpit,.Alert,.Compose,.Clients,.Control,.Job,
+        .Filters,.Search,.Sources,.Sleep,.Followups,.History]
+}
+
+priv fn help_name(page:Page) -> str {
+    match page {
+        .List => "Work list", .Detail => "Task details", .Evidence => "Evidence",
+        .Inbox => "Inbox", .Cockpit => "Projects", .Alert => "Alert or brief",
+        .Compose => "Reply", .Clients => "Rex clients", .Control => "Worker control",
+        .Job => "Job proposal", .Filters => "Filters", .Search => "Search",
+        .Sources => "Source coverage", .Sleep => "Sleep check", .Followups => "Follow-ups",
+        .History => "Action history",
+    }
+}
+
+priv fn text_entry(w:Workspace) -> bool {
+    w.page == .Search || (w.page == .Compose && w.composer.stage == .Edit) ||
+        (w.page == .Job && w.job.editing)
+}
+
+priv fn help_key(mut w:Workspace,input:str) -> str {
+    if input.contains("\x03") || input.contains("\x04") { return "quit" }
+    let .Some(page) = w.help.pane else {
+        w.help = Help {pane:.Some(w.page)}
+        return "draw"
+    }
+    if is_back(input) || input == "?" || input == "\x07" || input == "q" {
+        w.help = Help {}
+        return "draw"
+    }
+    let left = input == "h" || input == "\x1b[D"
+    if left || input == "l" || input == "\x1b[C" {
+        let pages = help_pages(w.demo)
+        for i in 0..pages.len() {
+            if pages[i] == page {
+                let at = if left { i+pages.len()-1 } else { i+1 }
+                w.help = Help {pane:.Some(pages[at % pages.len()])}
+                break
+            }
+        }
+    } else { w.help.offset = move_cursor(input,w.help.offset,w.help.limit+1) }
+    "draw"
+}
+
+priv fn reply_help(w:Workspace) -> Vec<str> {
+    let keys:Vec<str> = []
+    if w.page != .Compose {
+        keys = ["Enter|Write answers", "i|Request an editable Ivy draft", "x|Review discard choice",
+            "Ctrl-G|Help while typing", "e|Edit reviewed answers"]
+        if !w.demo {
+            keys.push("o|Open Rex for manual delivery")
+            keys.push("s|Check local Codex delivery")
+        }
+        keys.push(if w.demo { "d|Simulate delivery" } else { "d|Confirm manual delivery after opening Rex" })
+    } else {
+        match w.composer.stage {
+            .Choose => {
+                keys.push("Enter|Write or edit answers")
+                if (w.composer.answers.filter { a => !a.is_empty() }).is_empty() {
+                    keys.push(if w.demo { "i|Try a sample draft" } else { "i|Share questions with Ivy for a draft" })
+                }
+                keys.push("x|Review discard choice")
+            },
+            .Edit => return ["Enter|Next answer or options if blank", "Backspace|Delete last character",
+                "Ctrl-U|Clear answer", "↑ ↓|Scroll text", "Ctrl-G|Help without editing", "Esc|Return to reply choices"],
+            .Empty => { keys.push("d|Leave this question open"); keys.push("Enter|Edit answer") },
+            .Await => keys.push("b / Esc|Cancel draft request"),
+            .Discard => keys.push("y|Discard the saved reply"),
+            .Confirm => keys.push(if w.demo { "y|Simulate approval" } else { "y|Record manual delivery" }),
+            .Direct => return ["y|Approve sending this reply to Codex", "b / Esc|Cancel and review again"],
+            .Review => {
+                keys.push("e|Edit answers")
+                if w.demo { keys.push("d|Simulate approval") }
+                else {
+                    keys.push("o|Open Rex for manual delivery")
+                    if w.composer.approved { keys.push("d|Review manual delivery confirmation") }
+                    if w.composer.target.foreground_name == "codex" { keys.push("s|Check queue before sending") }
+                }
+            },
+        }
+    }
+    keys.push("j / k|Scroll down or up")
+    if w.page != .Compose || w.composer.stage != .Await { keys.push("b / Esc|Back") }
+    keys
+}
+
+priv fn pane_keys(w:Workspace,page:Page) -> Vec<str> {
+    let keys:Vec<str> = []
+    match page {
+        .List => {
+            keys = ["j / k|Move down or up (also ↓ ↑)", "Enter|Open task details", "p|Pin or release",
+                "f|Filter by field", "/|Find text", "x|Clear filters and search"]
+            if !w.composer.key.is_empty() { keys.push("a|Resume saved reply") }
+            if !w.demo {
+                keys.push("i|Open inbox")
+                keys.push("P|Browse projects")
+                keys.push("u|Check follow-ups")
+                keys.push("h|View action history")
+            }
+            keys.push("m|Toggle context rows when available")
+            keys.push("t|Toggle older finished turns when available")
+        },
+        .Detail => {
+            keys = ["e|Inspect evidence", "p|Pin or release", "o|Open Rex location"]
+            if w.page != .Detail {
+                keys.push("a|Answer questions or resume a draft")
+                if !w.demo {
+                    keys.push("D|Review project drain or reopen")
+                    keys.push("R / X|Review resume or stop for eligible workers")
+                }
+            } else {
+                for line in task_shortcuts(w) { keys.push(line.clone()) }
+            }
+        },
+        .Evidence | .Sources | .Sleep => (),
+        .Inbox => keys = ["j / k|Select alert (also ↓ ↑)", "Enter|Open current destination", "B|Read daily briefing",
+            "t|Toggle actionable items only", "a|Acknowledge without replying", "z|Snooze for one hour",
+            "A|Archive eligible result or unknown item", "Q|Edit an answer to a verified question",
+            "R|Review a Ranger retry", "V|Request a local review", "F|Delegate a read-only follow-up",
+            "r / i|Refresh inbox"],
+        .Cockpit => keys = ["j / k|Move down or up (also ↓ ↑)", "Enter|Open project, task or review",
+            "i|Read project brief", "r|Refresh and compare activity"],
+        .Alert => keys = ["j / k|Scroll down or up (also ↓ ↑)"],
+        .Followups | .History => keys = ["j / k|Scroll down or up (also ↓ ↑)", "r|Recheck this view",
+            "h|Open action history", "u|Open follow-ups"],
+        .Filters => return ["j / k|Choose field (also ↓ ↑)", "h / l|Previous or next value (also ← →)",
+            "Space|Next value", "Enter|Apply filters", "x|Clear all filters", "b / Esc|Cancel changes", "q|Quit Bridge"],
+        .Search => return ["Type|Find matching work", "Backspace|Delete last character", "Ctrl-U|Clear query",
+            "Enter|Apply search", "Esc|Cancel search", "Ctrl-G|Help while typing"],
+        .Clients => keys = ["j / k|Choose client (also ↓ ↑)", "Enter|Open verified Rex location", "r|Refresh work"],
+        .Compose => return reply_help(w),
+        .Control => {
+            if w.page != .Control || w.control.result.is_empty() {
+                keys.push("Type|Copy the displayed approval word")
+                keys.push("Backspace|Clear typed word")
+                keys.push("Enter|Confirm this step before expiry")
+            }
+            keys.push("b Esc q|Cancel or leave result")
+            return keys
+        },
+        .Job => {
+            if w.page == .Job && w.job.editing {
+                return ["Type|Write a one-line assignment", "Backspace|Delete last character",
+                    "Ctrl-U|Clear assignment", "Enter|Preview assignment", "Esc|Cancel", "Ctrl-G|Help while typing"]
+            }
+            return ["y|Start the displayed job once", "b / Esc|Cancel proposal"]
+        },
+    }
+    if page == .List || page == .Detail || page == .Evidence || page == .Sources || page == .Sleep {
+        if page != .List { keys.push("j / k|Scroll down or up (also ↓ ↑)") }
+        if page != .Sources { keys.push("s|Inspect source coverage") }
+        if page != .Sleep { keys.push("c|Open sleep check") }
+        keys.push("r|Refresh work")
+        if w.demo { keys.push("d|Toggle simulated laptop connection") }
+    }
+    if page != .List { keys.push("b / Esc|Back") }
+    keys.push(if w.remote_alert { "q|Return to laptop" } else { "q|Quit Bridge" })
+    keys
+}
+
+priv fn help_lines(w:Workspace,page:Page,width:u64,color:bool) -> Vec<str> {
+    let lines:Vec<str> = []
+    for entry in pane_keys(w,page) {
+        let parts = entry.split("|")
+        let rows:Vec<str> = []
+        detail_wrap(mut rows,parts[1],width-12)
+        for i in 0..rows.len() {
+            let key = if i == 0 { decorate(fit_cell(parts[0],10),215,color) } else { "          " }
+            lines.push("  ${key}${rows[i]}")
+        }
+    }
+    lines
+}
+
+priv fn help_screen(w:Workspace,page:Page,width:u64,height:u64,color:bool) -> str {
+    let rows = help_lines(w,page,width,color)
+    let count = height-3
+    let start = if rows.len() > count { std.num.min(w.help.offset,rows.len()-count) } else { 0 }
+    let end = std.num.min(rows.len(),start+count)
+    let title = "BRIDGE / HELP · ${help_name(page)}"
+    let current = if page == w.page { "Current pane" } else { "Command guide" }
+    let out:Vec<str> = [decorate(fit_cell(title,width),115,color),
+        fit_cell("$current · ${start+1}–$end of ${rows.len()}",width)]
+    for i in start..start+count { out.push(if i < end { rows[i].clone() } else { "" }) }
+    let hint = if width < 50 { "←→ panes  ↑↓ scroll  ? Esc close" }
+        else { "←/→ panes   j/k scroll   ? or Esc close   ^C quit" }
+    out.push(decorate(fit_cell(hint,width),115,color))
+    std.text.join(out,"\n")
+}
+
+test "the command guide covers every pane and fits minimum terminals" {
+    for demo in [false,true] {
+        let pages = help_pages(demo)
+        assert pages.len() == (if demo { 8 } else { 16 })
+        for pane in pages {
+            let w = Workspace {demo,page:pane,help:Help {pane:.Some(pane)}}
+            let body = screen(w,36,10,false)
+            assert body.contains("HELP") && body.lines().len() == 10
+            for line in body.lines() { assert std.text.char_count(line) <= 35 }
+            for line in help_lines(w,pane,35,false) { assert std.text.char_count(line) <= 35 }
+            let _ = help_key(mut w,"l")
+            let _ = help_key(mut w,"h")
+            assert w.help.pane == .Some(pane)
+        }
+    }
+}
+
+test "help keeps the underlying selection, reply and editor punctuation intact" {
+    provide {std.sys.Host,std.os.Libc} {
+        let w = workspace(true)
+        let selected = highlighted(w)
+        let _ = terminal_keys(mut w,"?\r")
+        assert w.help.pane == .Some(.List)
+        w.help.limit = 3
+        let _ = terminal_keys(mut w,"j")
+        assert w.help.offset == 1 && w.offset == 0 && highlighted(w) == selected
+        let _ = terminal_keys(mut w,"q")
+        assert !w.help.pane.is_some() && w.page == .List
+        w.page = .Compose
+        w.composer = Composer {stage:.Edit,questions:["What"],answers:["This"],deferred:[false]}
+        let _ = terminal_keys(mut w,"?")
+        let _ = terminal_keys(mut w,"\x07")
+        assert screen(w,80,20,false).contains("Clear answer")
+        let _ = terminal_keys(mut w,"\r")
+        let _ = terminal_keys(mut w,"?")
+        assert w.composer.answers[0] == "This?" && w.composer.stage == .Edit
+    }
+}

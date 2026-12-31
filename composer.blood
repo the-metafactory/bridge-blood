@@ -229,7 +229,7 @@ priv fn compose_screen(w: Workspace, width: u64, height: u64, color: bool) -> st
         let answer = c.answers[i]
         lines.push("")
         detail_wrap(mut lines,"$answer▏",width)
-        help.push("Enter next · empty Enter options")
+        help.push("Enter next · blank options · ^G help")
         help.push("↑↓ scroll Ctrl-U clear ${std.text.char_count(answer)}/512")
     } else if stage == .Review || stage == .Confirm {
         heading.push(if stage == .Review { "UNSENT REPLY" } else { "CONFIRM" })
