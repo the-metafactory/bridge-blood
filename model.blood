@@ -112,6 +112,7 @@ pub enum Page {
 }
 
 pub struct Workspace {
+    pub help:Help = Help {},
     pub job: JobProposal = JobProposal {},
     pub remote_server: str = "",
     pub cockpit:Cockpit = Cockpit {},

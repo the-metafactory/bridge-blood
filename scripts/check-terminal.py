@@ -30,6 +30,12 @@ def walkthrough(cols,rows,mode,state):
         raise AssertionError((mode,cols,key,fragment,len(data),proc.poll()))
     try:
         overview = check(None,b'1 decision' if mode=='demo' else b'of ')
+        assert b'? help' in overview
+        check(b'?',b'HELP')
+        check(b'\x1b[C',b'Task details')
+        check(b'\x1b[D',b'Work list')
+        check(b'\r',b'HELP')
+        check(b'?',b'? help')
         if mode=='demo':
             assert b'Needs you   Rex     ' in overview
             assert b'Working     Ranger+ ' in overview
@@ -57,6 +63,9 @@ def walkthrough(cols,rows,mode,state):
             assert b'Rex location' not in detail and b'Simulated conversation' in detail
             assert b'Needs you' in detail and b'Publish the field' in detail
             assert b'o open Rex' in detail and b'e evidence' in detail
+            check(b'?', b'Task details')
+            check(b'j', b'HELP')
+            check(b'\x1b', b'Recent conversation')
             check(b'p', b'Pinned')
             check(b'o', b'Rex stays here')
             evidence = check(b'e', b'Rex location')
@@ -79,7 +88,9 @@ def walkthrough(cols,rows,mode,state):
         check(b' ',b'Source')
         check(b'\r',b'source=rex')
         check(b'/',b'Search /')
-        check(b'qrb',b'qrb')
+        check(b'qrb?',b'qrb?')
+        check(b'\x07',b'HELP')
+        check(b'b',b'qrb?')
         check(b'\x15',b'Search /')
         if mode=='demo':
             assert b'Archived    Rex     ' in check(b'glossary',b'Update glossary')

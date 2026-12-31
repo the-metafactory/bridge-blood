@@ -202,6 +202,10 @@ class Fixture:
         self.frame("V review","i")
         self.frame("INBOX PROPOSAL","V")
         self.frame("INBOX PROPOSAL","yy")
+        self.frame("HELP","?")
+        self.frame("HELP","y")
+        self.frame("INBOX PROPOSAL","?")
+        assert self.starts.read_text()==before
         self.frame("Cancelled","b")
         self.frame("INBOX PROPOSAL","V")
         view["rows"][0]["ref"] = "a"*32+".2"
@@ -218,6 +222,8 @@ class Fixture:
         self.frame(self.sha,"F")
         task = "Check tests for --flag $(false) | cat"
         self.frame(task,task)
+        self.frame("HELP","\x07")
+        self.frame(task,"?")
         self.frame("Enter preview","\ry")
         assert "y start once" in self.frame(task,"\r")
         assert self.starts.read_text()==before

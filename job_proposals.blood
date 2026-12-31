@@ -23,7 +23,7 @@ priv fn job_lines(job:JobProposal,width:u64) -> Vec<str> {
         detail_wrap(mut lines,"No secrets · task visible in process arguments",width)
         detail_wrap(mut lines,"Task · ${job.assignment}",width)
     }
-    lines.push(if job.editing { "Enter preview · Esc cancel" } else { "y start once · b cancel" })
+    lines.push(if job.editing { "Enter preview · Esc back · ^G help" } else { "y start once · b cancel" })
     lines
 }
 

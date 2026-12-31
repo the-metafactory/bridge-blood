@@ -2,6 +2,10 @@
 
 A native terminal workspace for seeing which agent sessions need a decision, what is ready for review and where the evidence came from. This is an experimental sibling of [the-metafactory/bridge](https://github.com/the-metafactory/bridge), based on local revision `65a0705`. The executable runs without Bun or Node.
 
+## Keyboard help
+
+Press **?** to see commands for the current pane. Use **←/→** or **h/l** to browse other panes and **↑/↓** or **k/j** to scroll. Press **?**, **Esc**, **b** or **q** to close help. While typing a search, reply or assignment, use **Ctrl-G** for help so **?** stays available as punctuation.
+
 ## Alerts and shared inbox
 
 Press **i** on the live list to open the inbox. Select with **j/k** and press **Enter** to open the task, review, receipt or source details. Press **b** to return to the same alert. In the inbox, acknowledge with **a**, snooze one hour with **z**, archive a terminal result with **A**, refresh with **r** and return with **b**. The alert line updates without moving your selection. Acknowledging never answers a worker.

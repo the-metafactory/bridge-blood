@@ -180,6 +180,24 @@ priv fn evidence_lines(row: Work, width: u64) -> Vec<str> {
     lines
 }
 
+priv fn task_shortcuts(w:Workspace) -> Vec<str> {
+    let keys:Vec<str> = []
+    if w.selected >= w.rows.len() { return keys }
+    let row = w.rows[w.selected]
+    if !w.composer.key.is_empty() { keys.push("a|resume saved reply") }
+    else if (row.item.pending_questions || (w.demo && row.item.id == "release")) && !reply_attempted(w,row) {
+        keys.push("a|answer questions")
+    }
+    if !w.demo {
+        if live_ranger_target(row.observations) is .Some(t) {
+            keys.push("D|drain / reopen")
+            if t.list == "current" { keys.push("X|stop") }
+            else if t.resumable && technical_reason(t.reason) { keys.push("R|resume") }
+        }
+    }
+    keys
+}
+
 priv fn inspect_screen(w: Workspace, width: u64, height: u64, color: bool) -> str {
     let evidence = w.page == .Evidence
     let mode = if w.demo { "DEMO" } else { "LIVE" }
@@ -196,16 +214,8 @@ priv fn inspect_screen(w: Workspace, width: u64, height: u64, color: bool) -> st
     if evidence { help.push("b back to detail · j/k scroll") }
     else if width >= 45 { help.push("o open Rex p pin e evidence b back j/k scroll") }
     else { help.push("o open Rex  p pin  e evidence"); help.push("b back  j/k scroll") }
-    if !evidence && w.selected < w.rows.len() && (!w.composer.key.is_empty() ||
-        ((w.rows[w.selected].item.pending_questions || (w.demo && w.rows[w.selected].item.id == "release")) && !reply_attempted(w,w.rows[w.selected]))) {
-        help.push(if w.composer.key.is_empty() { "a answer questions" } else { "a resume saved reply" })
-    }
-    if !evidence && !w.demo && w.selected < w.rows.len() {
-        if live_ranger_target(w.rows[w.selected].observations) is .Some(t) {
-            help.push(if t.list == "current" { "D drain / reopen   X stop" }
-                else if t.resumable && technical_reason(t.reason) { "D drain / reopen   R resume" }
-                else { "D drain / reopen" })
-        }
+    if !evidence {
+        for shortcut in task_shortcuts(w) { help.push(shortcut.replace("|"," ")) }
     }
     let notes: Vec<str> = []
     if w.notice != row_notice(w) { detail_wrap(mut notes, w.notice, width) }
@@ -397,16 +407,14 @@ priv fn client_screen(w: Workspace, width: u64, height: u64, color: bool) -> str
 
 priv fn list_help(demo:bool,width:u64) -> str {
     if !demo {
-        if width >= 99 { return "Enter P projects i inbox f filter / find x clear p pin s info c sleep h history u track r reload q" }
-        if width >= 76 { return "Enter P projects i inbox f filter / find c sleep h history u track r reload" }
-        if width >= 45 { return "P projects i inbox f filter / find h history" }
-        return "P projects i inbox h history q"
+        if width >= 105 { return "Enter P projects i inbox f filter / find x clear p pin s info c sleep h history u track r reload q ? help" }
+        if width >= 76 { return "P projects i inbox f filter / find c sleep h history u track r reload ? help" }
+        if width >= 51 { return "P projects i inbox f filter / find h history ? help" }
+        return "P projects i inbox h history ? help"
     }
-    if width >= 76 {
-        return "Enter view f filter / find x clear p pin s info c sleep r reload q quit"
-    }
-    if width >= 45 { return "f filter / find s info c sleep q" }
-    "f filter / find c sleep q"
+    if width >= 76 { return "Enter f filter / find x clear p pin s info c sleep r reload q quit ? help" }
+    if width >= 45 { return "f filter / find s info c sleep q ? help" }
+    "f filter / find c sleep q ? help"
 }
 
 test "list help fits each width and advertises history only in live mode" {
@@ -414,6 +422,7 @@ test "list help fits each width and advertises history only in live mode" {
         for demo in [true,false] {
             let help = list_help(demo,width)
             if width >= 76 { assert help.contains("r reload") }
+            assert help.contains("? help")
             assert fit_cell(help,width).trim() == help && help.contains("h history") != demo
         }
     }
@@ -426,6 +435,7 @@ priv fn terminal_fits(columns:u64,height:u64) -> bool {
 priv fn screen(w: Workspace, columns: u64, height: u64, color: bool) -> str {
     if !terminal_fits(columns,height) { return fit_cell("Bridge · enlarge terminal", if columns > 0 { columns - 1 } else { 0 }) }
     let width = columns - 1
+    if w.help.pane is .Some(page) { return help_screen(w,page,width,height,color) }
     if w.page == .Job { return job_screen(w.job,width,height) }
     if w.page == .Cockpit { return cockpit_screen(w,width,height,color) }
     if w.page == .Inbox { return inbox_screen(w,width,height,color) }
@@ -570,8 +580,8 @@ priv fn screen(w: Workspace, columns: u64, height: u64, color: bool) -> str {
     } else { out.push(fit_cell(status, width)) }
     let footer = match w.page {
         .Filters => "↑↓ field  Space change  Enter save  b back",
-        .Search => "Enter save   Ctrl-U clear   Esc cancel",
-        .List if !w.composer.key.is_empty() => "a resume reply  Enter view  q quit",
+        .Search => "Ctrl-G help  Enter save  Esc cancel",
+        .List if !w.composer.key.is_empty() => "a resume reply  Enter view  ? help",
         .List => list_help(w.demo,width),
         .Sleep if w.demo => "b back ↑↓ scroll d laptop q quit",
         .Sleep => "b back ↑↓ scroll r refresh q quit",
