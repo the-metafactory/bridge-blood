@@ -13,16 +13,6 @@ def when(stamp):
     return policy.local(stamp).strftime("%d %b %H:%M")
 
 
-def recovery(kind, fallback):
-    return {
-        "interrupted": "Interrupted · u check follow-ups and current owner before resuming in Rex",
-        "disconnected": "Disconnected · H check coverage, then check the original pane before restarting",
-        "uncertain": "Delivery uncertain · u reconcile the receipt in Rex before retrying",
-        "silent": "Quiet · inspect the last turn in Rex before acting",
-        "gap": "H check coverage before relying on this interval",
-    }.get(kind, fallback)
-
-
 def coverage_lines(view, state, data):
     lines = []
     if not view["fresh"] or not data.get("sampled") or data["sampled"] < state["sampled"]:
@@ -45,7 +35,7 @@ def inbox_lines(view):
         if len(links)<9:
             links.append(row["ref"])
             prefix = "["+str(len(links))+"] "
-        lines.append(prefix+clean(row["label"],240)+" · "+clean(recovery(row["kind"],row["next"]),180))
+        lines.append(prefix+clean(row["label"],240)+" · "+clean(policy.briefing_step(row["kind"],row["next"]),180))
     if len(rows)>20:
         lines.append("i · "+str(len(rows)-20)+" more inbox items")
     return lines, links
@@ -61,7 +51,7 @@ def history_lines(data, since, now):
     if not recent:
         lines.append("No changes recorded in this interval")
     for stamp, project, source, kind, ref in reversed(recent[-80:]):
-        step = recovery(kind,policy.NEXT.get(kind,"T inspect history"))
+        step = policy.briefing_step(kind)
         lines.append(f"{when(stamp)} · {clean(project)} · {clean(source)} {clean(kind)} #{clean(ref)} · {step}")
     if len(recent)>80:
         lines.append("T · "+str(len(recent)-80)+" more observations")

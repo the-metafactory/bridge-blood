@@ -314,9 +314,13 @@ def run(key, token, report):
         item["runs"][-1]["status"]="running"
         save(FILE,data)
         proc = launch(item,report)
+    return supervise(proc,item["prompt"],report)
+
+
+def supervise(proc, prompt, report):
     with proc:
         try:
-            proc.communicate(item["prompt"].encode(),timeout=TIMEOUT)
+            proc.communicate(prompt.encode(),timeout=TIMEOUT)
         except subprocess.TimeoutExpired:
             try:
                 os.killpg(proc.pid,signal.SIGKILL)
