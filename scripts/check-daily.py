@@ -61,7 +61,7 @@ def disconnected_priority():
     incident = dict(kind="disconnected",known=True,open=True,ack=False,until=0,id="f"*32,
                     opened=now,title="private-title",link=dict(project="/secret"))
     report = daily.build(dict(incidents={"id":incident}),dict(sources=[]),policy.local(now),policy.digest_window(policy.local(now)),
-                         clean=policy.clean,unmuted=policy.unmuted,actions=policy.NEXT)
+                         clean=policy.clean,unmuted=policy.unmuted,guidance=policy.guidance)
     assert "Check Rex coverage" in str(report["receiver"])
     assert "private-title" not in str(report["receiver"]) and "/secret" not in str(report["receiver"])
 

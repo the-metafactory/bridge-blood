@@ -3,6 +3,10 @@ from collections import Counter, defaultdict
 from typing import NamedTuple
 
 
+PRIORITY = ("question", "decision", "failure", "uncertain", "ready", "overdue",
+            "interrupted", "disconnected", "silent", "notice")
+
+
 class Briefing(NamedTuple):
     header: list
     names: list
@@ -30,7 +34,7 @@ def activity(sample, incidents, start, now):
     return groups
 
 
-def build(state, sample, here, window, *, clean, unmuted, actions):
+def build(state, sample, here, window, *, clean, unmuted, guidance):
     slot, start, expiry = window
     now = int(here.timestamp())
     incidents = state["incidents"].values()
@@ -51,7 +55,7 @@ def build(state, sample, here, window, *, clean, unmuted, actions):
             priorities.append(item)
             stat = "pending decisions" if item["kind"] in ("question", "decision") else "checks"
             groups[project(item.get("link", {}))][stat] += 1
-    order = {kind: index for index, kind in enumerate(actions)}
+    order = {kind: index for index, kind in enumerate(PRIORITY)}
     priorities.sort(key=lambda i: (order.get(i["kind"],len(order)), i["opened"], i["id"]))
     names = list(dict.fromkeys([project(i.get("link", {})) for i in priorities] + sorted(groups)))
     heading = "Evening summary" if slot == "evening" else "Morning plan"
@@ -61,11 +65,11 @@ def build(state, sample, here, window, *, clean, unmuted, actions):
               f"Pending decisions · {decisions} / Acknowledged or snoozed · {muted}",
               f"Coverage gaps · {gaps} / Unknown · {unknown}"]
     brief = Briefing(header, names, groups, priorities, start.strftime("%d %b %H:%M"))
-    return dict(until=int(expiry.timestamp()), local=render(brief,actions,clean,remote=False),
-                receiver=render(brief,actions,clean,remote=True))
+    return dict(until=int(expiry.timestamp()), local=render(brief,guidance,clean,remote=False),
+                receiver=render(brief,guidance,clean,remote=True))
 
 
-def render(brief, actions, clean, *, remote):
+def render(brief, guidance, clean, *, remote):
     header, names, groups, priorities, start = brief
     labels = {name: f"Project {i}" if remote else clean(name, 90)
               for i, name in enumerate(names, 1)}
@@ -73,7 +77,7 @@ def render(brief, actions, clean, *, remote):
     for item in priorities[:8]:
         label = labels[project(item.get("link", {}))]
         title = "" if remote else " · " + clean(item["title"], 100)
-        action = actions.get(item["kind"],"Inspect follow-ups")
+        action = guidance(item["kind"])
         lines.append(f'{action} · #{item["id"][:8]} · {label}{title}')
     if len(priorities) > 8:
         lines.append(f"{len(priorities)-8} more · see inbox")

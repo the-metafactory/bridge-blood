@@ -20,18 +20,17 @@ LABEL = {
     "notice": "Worker notice", "gap": "Coverage gap", "interrupted": "Turn interrupted",
 }
 NEXT = {
-    "question": "Inspect the turn before replying",
-    "decision": "Inspect the decision",
-    "failure": "Check evidence before retrying",
-    "uncertain": "Inspect receipt before resending",
-    "ready": "Read and verify the report",
-    "overdue": "Check the Rex reviewer",
-    "interrupted": "Inspect the interrupted turn",
     "disconnected": "Check Rex coverage and the worker session",
-    "silent": "Check worker activity",
-    "notice": "Check worker ownership",
-    "gap": "Check source coverage",
+    "question": "Inspect the turn before replying", "failure": "Check evidence before retrying",
+    "decision": "Inspect the decision", "ready": "Read and verify the report",
+    "overdue": "Check the Rex reviewer", "silent": "Check worker activity",
+    "uncertain": "Inspect receipt before resending", "gap": "Check source coverage",
+    "interrupted": "Inspect the interrupted turn", "notice": "Check worker ownership",
 }
+
+
+def guidance(kind):
+    return NEXT.get(kind, "Inspect follow-ups")
 
 
 STALE_AFTER = 150
@@ -285,7 +284,7 @@ def schedule(state, now, sample):
     rows = [i for i in state["incidents"].values() if i["open"] and unmuted(i, now)
             and (i["changed"] > since or i["kind"] == "gap"
             or (slot == "morning" and i["kind"] in URGENT))]
-    report = daily.build(state, sample, here, window, clean=clean, unmuted=unmuted, actions=NEXT)
+    report = daily.build(state, sample, here, window, clean=clean, unmuted=unmuted, guidance=guidance)
     state.update(slot=key, briefed=now, digest=dict(key=key, at=now, ids=[i["id"] for i in rows], daily=report))
 
 
@@ -396,7 +395,7 @@ def view(state, now, remote=False):
             label += " · " + original["detail"]
         rows.append((group, dict(lane=lane, actionable=lane in ("Blocker", "Check"), ref=reference(i),
                          label=label, kind=k, urgent=urgent, link=link,
-                         next=NEXT.get(k, "Inspect follow-ups"), at=i["opened"])))
+                         next=guidance(k), at=i["opened"])))
     rows = group_rows(rows, remote)
     return dict(rows=rows, pending=pending, sampled=state["sampled"], fresh=fresh, brief=brief,
                 dailyUntil=digest.get("daily", {}).get("until", 0),
