@@ -30,7 +30,7 @@ pub struct Control {
     pub home: str = "", pub config: str = "", pub generation: u64 = 0,
     pub impact: str = "", pub deadline: u64 = 0, pub presented: bool = false,
     pub hold_unknown: bool = true,
-    pub back: str = "", pub result: str = "", pub paired: bool = false,
+    pub back: Page = .List, pub result: str = "", pub paired: bool = false,
 }
 
 @derive(Copy, Eq)
@@ -132,7 +132,7 @@ priv fn live_ranger_target(observations:Vec<Obs>) -> Option<RangerTarget> {
 priv fn begin_control(mut w: Workspace, key: str, action: ControlAction, paired: bool) -> str
     needs {std.sys.Env,std.sys.Fs,std.sys.Process,std.sys.Clock} {
     if w.demo || (std.os.env("BRIDGE_DEMO") ?? "") == "1" { return "Controls are live only." }
-    if w.page != "detail" && w.page != "list" { return "Finish the current screen first." }
+    if w.page != .Detail && w.page != .List { return "Finish the current screen first." }
     let effective = if w.pin.is_empty() { highlighted(w) } else { w.pin.clone() }
     if key.is_empty() || key != effective { return "Selection changed or pin conflicts. Check the target." }
     let target:Option<RangerTarget> = .None
@@ -147,7 +147,7 @@ priv fn begin_control(mut w: Workspace, key: str, action: ControlAction, paired:
     let .Some(check) = observe_target(t) else { return "Ranger target unavailable or changed. Refresh first." }
     let gate = check.gate
     if gate == .Visual && action != .Stop { return "Only an exact worker stop is available for visual maps." }
-    let c = Control { target:t.clone(),home,config,action,paired,back:w.page.clone() }
+    let c = Control { target:t.clone(),home,config,action,paired,back:w.page }
     if action == .Gate || action == .Drain {
         if action == .Drain && gate == .Drained { return "Already drained. No changes made." }
         c.action = if gate == .Open { .Drain } else { .Reopen }
@@ -160,7 +160,7 @@ priv fn begin_control(mut w: Workspace, key: str, action: ControlAction, paired:
     }
     c.deadline = std.sys.Clock.now() + 60000000000
     w.control = move c
-    w.page = "control"
+    w.page = .Control
     ""
 }
 
@@ -260,9 +260,9 @@ priv fn advance_approval(mut c:Control) needs {std.os.Libc,std.sys.Env,std.sys.P
 priv fn control_input(mut w: Workspace, input:str) -> str needs {std.os.Libc,std.sys.Env,std.sys.Process,std.sys.Clock,std.sys.Fs} {
     if input == "\x1b" || input == "b" || input == "q" {
         let changed = !w.control.result.is_empty()
-        w.page = w.control.back.clone()
+        w.page = w.control.back
         w.control = Control {}
-        if changed { w.page = "list"; return "refresh" }
+        if changed { w.page = .List; return "refresh" }
         return "draw"
     }
     if !w.control.presented || !w.control.result.is_empty() { return "draw" }
@@ -298,7 +298,7 @@ test "pause proposal rejects mismatched pin and never runs in demo" {
         assert begin_control(mut w,"cursor",.Drain,true).contains("pin conflicts")
         w.demo = true
         assert begin_control(mut w,"pinned",.Drain,true).contains("live only")
-        assert w.page == "list"
+        assert w.page == .List
     }
 }
 

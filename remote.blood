@@ -24,32 +24,32 @@ priv fn matches_server(server:str) -> bool needs {std.sys.Process,std.sys.Clock}
 
 priv fn confirms_action(w:Workspace,input:str) -> bool {
     match w.page {
-        "control" => w.control.result.is_empty() && (input == "\r" || input == "\n"),
-        "compose" => w.composer.stage == "direct" && input.contains("y"),
-        "job" => input == "y",
+        .Control => w.control.result.is_empty() && (input == "\r" || input == "\n"),
+        .Compose => w.composer.stage == .Direct && input.contains("y"),
+        .Job => input == "y",
         _ => false,
     }
 }
 
 priv fn refuse_remote(mut w:Workspace) {
     let reason = "Rex identity check failed · nothing sent"
-    if w.page == "control" {
+    if w.page == .Control {
         w.control.result = reason.clone()
         w.control.config = ""
-    } else if w.page == "compose" {
+    } else if w.page == .Compose {
         w.composer.delivery = DirectApproval {}
-        compose_stage(mut w,"review")
+        compose_stage(mut w,.Review)
     } else {
         w.job = JobProposal {}
-        w.page = "list"
+        w.page = .List
     }
     w.notice = reason
 }
 
 test "remote refusal retains the draft and clears direct approval" {
-    let w = Workspace { page:"compose",composer:Composer {stage:"direct",answers:["draft"],delivery:DirectApproval {thread:"example"}} }
+    let w = Workspace { page:.Compose,composer:Composer {stage:.Direct,answers:["draft"],delivery:DirectApproval {thread:"example"}} }
     assert confirms_action(w,"jy") && confirms_action(w,"y")
     refuse_remote(mut w)
-    assert w.composer.answers[0] == "draft" && w.composer.stage == "review"
+    assert w.composer.answers[0] == "draft" && w.composer.stage == .Review
     assert w.composer.delivery.thread.is_empty() && w.notice.contains("nothing sent")
 }

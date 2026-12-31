@@ -62,7 +62,7 @@ class Fixture:
                 assert '"/usr/bin/ssh"' in text
                 text=text.replace('"/usr/bin/ssh"',json.dumps(str(self.home/"ssh")))
             if src.name=="terminal.blood":
-                text=text.replace("else { live(pair) }",'else { let fixtures:Vec<Reading> = [Reading {source:"rex",coverage:"unavailable"}]; fixtures }')
+                text=text.replace("else { live(pair) }",'else { let fixtures:Vec<Reading> = [Reading {source:"rex",coverage:.Unavailable}]; fixtures }')
             (self.home/src.name).write_text(text)
         subprocess.run(["blood","build","-o","probe"],cwd=self.home,check=True)
 
