@@ -33,3 +33,11 @@ Routines start paused. Resume shows the project, prompt and frequency. Type the 
 Each review uses the local signed-in Codex CLI in ephemeral read-only mode. It can send context to the model and use credits. The runner passes the prompt over stdin. It records up to 500 characters of the result with best-effort masking. Keep secrets out of project labels, assignments and prompts. The monitor stores these records in its private state directory. Creation arguments may be visible in shell history and process listings.
 
 A timeout after two minutes, failed launch or lost runner pauses the routine. Inspect the checkout and `plan show ROUTINE_ID` before resuming. A missing or replaced checkout requires a new routine. The latest 20 runs are retained per routine. The local inventory holds up to 32 routines and 500 assignments with up to 32 prerequisites each. Intervals range from 5 to 525600 minutes.
+
+## Retire a record
+
+Use `bridge_blood plan remove ID` in a terminal and enter the ID again after inspecting the record. Removal permanently discards the local history. A routine must be paused and have no active run. An assignment must be finished and have no references in other assignments, including completed ones. Remove finished dependent assignments first.
+
+## Verify the installed CLI
+
+Run `/usr/bin/python3 -B scripts/check-planning.py --codex-flags` from the repository to check whether the installed Codex CLI parses the scheduler's arguments. This invokes help offline and checks that an unsupported flag fails. The regular test uses a substitute executable for scheduling. Neither test sends a prompt to a model or verifies live provider behavior.

@@ -27,6 +27,25 @@ def reject(*args):
     raise AssertionError(args)
 
 
+def reserve(key):
+    due = resume(key)["next"]
+    with patch("subprocess.Popen") as start:
+        planning.tick(due)
+        assert start.call_count==1
+    return due
+
+
+def remove(key, allowed=False, confirm=True):
+    answer = key if confirm else "no"
+    with patch("sys.stdin.isatty",return_value=True), patch("io.StringIO",TTY), patch("builtins.input",return_value=answer):
+        if allowed:
+            assert command("remove",key)=={"removed":key}
+            reject("show",key)
+        else:
+            reject("remove",key)
+            assert command("show",key)["id"]==key
+
+
 def resume(key):
     with patch("sys.stdin.isatty",return_value=True), patch("io.StringIO",TTY), patch("builtins.input",return_value=key):
         return command("resume",key)
@@ -35,6 +54,18 @@ def resume(key):
 class TTY(io.StringIO):
     def isatty(self):
         return True
+
+
+if "--codex-flags" in sys.argv:
+    import planning
+    argv = planning.codex_command(os.devnull)
+    probe = subprocess.run([*argv,"--help"],stdin=subprocess.DEVNULL,capture_output=True,timeout=10)
+    assert probe.returncode == 0 and b"Usage: codex exec" in probe.stdout,probe.stderr
+    invalid = "--bridge-unsupported-flag"
+    control = subprocess.run([*argv,invalid,"--help"],stdin=subprocess.DEVNULL,capture_output=True,timeout=10)
+    assert control.returncode and invalid.encode() in control.stderr
+    print("Installed Codex parses the routine arguments offline and rejects an unknown flag")
+    sys.exit(0)
 
 
 with tempfile.TemporaryDirectory() as tmp:
@@ -71,6 +102,13 @@ echo "Verified sample project" > "$2"
     command("finish",first["id"],"Verified")
     assert command("show",second["id"])["status"]=="open"
     assert command("show",first["id"])["outcome"]=="Verified"
+    remove(first["id"])
+    remove(second["id"])
+    command("finish",second["id"],"Complete")
+    remove(first["id"])
+    remove(second["id"],confirm=False)
+    remove(second["id"],allowed=True)
+    remove(first["id"],allowed=True)
     repo = home/"repo"
     repo.mkdir()
     for args in (["init"],["-c","user.name=Test","-c","user.email=test@example.com","commit","--allow-empty","-m","seed"]):
@@ -84,6 +122,7 @@ echo "Verified sample project" > "$2"
     with patch("sys.stdin.isatty",return_value=False):
         reject("resume",key)
     due = resume(key)["next"]
+    remove(key)
     processes = []
     start = subprocess.Popen
     def capture(*args,**kwargs):
@@ -110,34 +149,31 @@ echo "Verified sample project" > "$2"
         assert launch.call_count==1
     interrupted = command("show",key)
     assert interrupted["paused"] and interrupted["runs"][-1]["status"]=="interrupted"
-    due = resume(key)["next"]
-    with patch("subprocess.Popen"):
-        planning.tick(due)
+    due = reserve(key)
     command("pause",key)
+    remove(key)
     planning.worker(key,command("show",key)["active"])
     assert command("show",key)["runs"][-1]["status"]=="cancelled"
-    due = resume(key)["next"]
-    with patch("subprocess.Popen"):
-        planning.tick(due)
+    due = reserve(key)
     with planning.transaction() as state:
         state["paused"] = True
     planning.worker(key,command("show",key)["active"])
     assert command("show",key)["runs"][-1]["status"]=="cancelled"
     with planning.transaction() as state:
         state["paused"] = False
-    due = resume(key)["next"]
-    with patch("subprocess.Popen"):
-        planning.tick(due)
+    due = reserve(key)
     with patch("planning.time.time",return_value=due+61):
         planning.worker(key,command("show",key)["active"])
     assert command("show",key)["runs"][-1]["status"]=="interrupted"
-    due = resume(key)["next"]
-    with patch("subprocess.Popen"):
-        planning.tick(due)
+    due = reserve(key)
     repo.rename(home/"old")
     repo.mkdir()
     planning.worker(key,command("show",key)["active"])
     assert command("show",key)["runs"][-1]["status"]=="failed"
     assert (home/"invocations").read_text()=="Review the tests\n"
     assert "paused" in "\n".join(planning.summary(due))
-print("Verified handoff, dependencies, read-only routine, duplicate prevention, pause, interruption and replaced checkout")
+    with patch("sys.stdin.isatty",return_value=False):
+        reject("remove",key)
+    remove(key,confirm=False)
+    remove(key,allowed=True)
+print("Verified handoff, dependencies, fixture scheduler, duplicate prevention, pause, interruption, checkout identity and removal")

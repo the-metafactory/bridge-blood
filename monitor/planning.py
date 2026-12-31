@@ -111,7 +111,7 @@ def activate(key):
     print(json.dumps(item))
 
 
-def main(argv):
+def build_parser():
     parser = argparse.ArgumentParser(prog="bridge_blood plan",
             description="Record work locally. Create paused schedules with routine PROJECT MINUTES PROMPT.",
             epilog="Run plan resume ID in a terminal to enable a routine on a monitored Mini.")
@@ -133,54 +133,114 @@ def main(argv):
     cmd.add_argument("project")
     cmd.add_argument("minutes",type=int)
     cmd.add_argument("prompt")
-    for name in ("show","pause","resume"):
+    for name in ("show","pause","resume","remove"):
         commands.add_parser(name).add_argument("id")
     commands.add_parser("list")
-    args = parser.parse_args(argv)
-    if args.action=="resume":
-        return activate(args.id)
-    now = int(time.time())
+    return parser
+
+
+def removable(data, key):
+    tasks = data["tasks"]
+    if key in tasks:
+        if tasks[key]["status"]!="done" or any(key in t["depends"] for t in tasks.values()):
+            raise ValueError("Choose a completed assignment with no references")
+        return "tasks",tasks[key]
+    item = data["routines"].get(key)
+    if not item or not item["paused"] or item.get("active"):
+        raise ValueError("Choose a paused, inactive routine")
+    return "routines",item
+
+
+def remove(key):
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        raise ValueError("Removal requires an interactive terminal")
+    group, item = removable(load(),key)
+    print("Remove this record and its entire history?",json.dumps(item))
+    if input("Type its ID to remove > ")!=key:
+        raise ValueError("Record unchanged")
     with lock(LOCK):
         data = load()
-        tasks, routines = data["tasks"],data["routines"]
-        key = getattr(args,"id",None) or uuid.uuid4().hex[:12]
-        if args.action=="list":
-            print(json.dumps(dict(tasks=[task_view(t,tasks) for t in tasks.values()],
-                                  routines=list(routines.values()))))
-            return
-        if args.action=="add":
-            if len(tasks)>=500 or len(args.depends)>32 or any(d not in tasks for d in args.depends):
-                raise ValueError("Use up to 32 existing prerequisites and 500 assignments")
-            tasks[key] = dict(id=key,project=project_name(args.project),objective=field(args.objective),
-                              depends=list(dict.fromkeys(args.depends)),history=[],status="open",outcome="")
-        if args.action in ("add","handoff","finish"):
-            task = tasks.get(key)
-            if not task or task["status"]=="done":
-                raise ValueError("Choose an open assignment")
-            if args.action=="finish":
-                if blockers(task,tasks):
-                    raise ValueError("Resolve dependencies first")
-                task.update(status="done",outcome=field(args.outcome))
-            else:
-                session = args.session
-                if session.startswith("session:"):
-                    if session!="session:"+str(uuid.UUID(session[8:])):
-                        raise ValueError("Expected a full Rex session ID")
-                elif session:
-                    session = field(session)
-                task.update(owner=field(args.owner,100),session=session)
-            task["history"].append(dict(at=now,action=args.action,owner=task["owner"],session=task["session"]))
-        elif args.action=="routine":
-            if len(routines)>=32:
-                raise ValueError("Routine limit reached")
-            routines[key] = dict(schedule(args,now),id=key)
-        elif args.action=="pause" and key in routines:
-            routines[key].update(paused=True,next=None)
-        elif args.action!="show" or key not in tasks and key not in routines:
-            raise ValueError("Unknown assignment or routine")
-        if args.action!="show":
+        if removable(data,key)!=(group,item):
+            raise ValueError("Record changed. Inspect it before removing")
+        del data[group][key]
+        save(FILE,data)
+    print(json.dumps(dict(removed=key)))
+
+
+def add_task(tasks, key, args):
+    if len(tasks)>=500 or len(args.depends)>32 or any(d not in tasks for d in args.depends):
+        raise ValueError("Use up to 32 existing prerequisites and 500 assignments")
+    tasks[key] = dict(id=key,project=project_name(args.project),objective=field(args.objective),
+                      depends=list(dict.fromkeys(args.depends)),history=[],status="open",outcome="")
+    handoff(tasks[key],args)
+
+
+def handoff(task, args):
+    session = args.session
+    if session.startswith("session:"):
+        if session!="session:"+str(uuid.UUID(session[8:])):
+            raise ValueError("Expected a full Rex session ID")
+    elif session:
+        session = field(session)
+    task.update(owner=field(args.owner,100),session=session)
+
+
+def finish(task, tasks, outcome):
+    if blockers(task,tasks):
+        raise ValueError("Resolve dependencies first")
+    task.update(status="done",outcome=field(outcome))
+
+
+def change_task(tasks, key, args, now):
+    if args.action=="add":
+        add_task(tasks,key,args)
+    elif key not in tasks or tasks[key]["status"]=="done":
+        raise ValueError("Choose an open assignment")
+    elif args.action=="handoff":
+        handoff(tasks[key],args)
+    else:
+        finish(tasks[key],tasks,args.outcome)
+    task = tasks[key]
+    task["history"].append(dict(at=now,action=args.action,owner=task["owner"],session=task["session"]))
+    return task_view(task,tasks)
+
+
+def dispatch(data, args, now):
+    tasks, routines = data["tasks"],data["routines"]
+    key = getattr(args,"id",None) or uuid.uuid4().hex[:12]
+    if args.action=="list":
+        return dict(tasks=[task_view(t,tasks) for t in tasks.values()],routines=list(routines.values()))
+    if args.action=="show":
+        if key in tasks:
+            return task_view(tasks[key],tasks)
+        if key in routines:
+            return routines[key]
+        raise ValueError("Unknown assignment or routine")
+    if args.action in ("add","handoff","finish"):
+        return change_task(tasks,key,args,now)
+    if args.action=="routine":
+        if len(routines)>=32:
+            raise ValueError("Routine limit reached")
+        routines[key] = dict(schedule(args,now),id=key)
+    elif args.action=="pause" and key in routines:
+        routines[key].update(paused=True,next=None)
+    else:
+        raise ValueError("Unknown routine")
+    return routines[key]
+
+
+def main(argv):
+    args = build_parser().parse_args(argv)
+    if args.action=="resume":
+        return activate(args.id)
+    if args.action=="remove":
+        return remove(args.id)
+    with lock(LOCK):
+        data = load()
+        result = dispatch(data,args,int(time.time()))
+        if args.action not in ("show","list"):
             save(FILE,data)
-        print(json.dumps(task_view(tasks[key],tasks) if key in tasks else routines[key]))
+    print(json.dumps(result))
 
 
 def settle(item, now, status, result):
@@ -216,12 +276,16 @@ def tick(now):
             save(FILE,data)
 
 
+def codex_command(report):
+    return [CODEX,"exec","--sandbox","read-only","--ephemeral","--ignore-user-config",
+            "--no-subagents","--no-read-memories","--web-search","disabled","-c",'approval_policy="never"',
+            "--output-last-message",report,"-"]
+
+
 def launch(item, report):
     home = str(Path.home())
     env = dict(HOME=home,PATH=home+"/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin")
-    return subprocess.Popen([CODEX,"exec","--sandbox","read-only","--ephemeral","--ignore-user-config",
-            "--no-subagents","--no-read-memories","--web-search","disabled","-c",'approval_policy="never"',
-            "--output-last-message",report,"-"],cwd=item["project"],env=env,stdin=subprocess.PIPE,
+    return subprocess.Popen(codex_command(report),cwd=item["project"],env=env,stdin=subprocess.PIPE,
             stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
 
 
