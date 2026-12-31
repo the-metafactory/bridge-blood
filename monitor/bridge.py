@@ -49,8 +49,7 @@ def sample_mini():
         with transaction(now) as state:
             policy.reconcile(state, sample, now)
             state["cursor"] = cursor
-            state["coverage"] = [dict(source=s["source"], host=s["host"], coverage=s["coverage"],
-                                      message=s.get("message",""), count=len(s["rows"]), checked=sum(r["checked"] for r in s["rows"]))
+            state["coverage"] = [collector.source_health(s)
                                  for s in sample["sources"]]
     return feed.inbox()
 
@@ -83,10 +82,17 @@ def device_key(name="device"):
 
 def show_status(receiver):
     now = int(time.time())
+    receipt = read("presentation.json", {})
     status = dict(role="receiver" if receiver else "mini", installed=service.PLIST.exists(),
-                  presentation=read("presentation.json", {}).get("status","not requested"))
+                  presentation=receipt.get("status","not requested"),
+                  lastNotificationAttempt=receipt.get("at",0),
+                  lastDeliveryConfirmed=receipt.get("confirmed",0))
     if status["presentation"] == "permission denied":
         status["notificationHelp"] = "System Settings → Notifications → Bridge Ivy → Allow Notifications"
+    elif status["presentation"] == "accepted":
+        status["notificationHelp"] = "Accepted by macOS. Delivery unconfirmed. Check Notification Center and Focus."
+    elif status["presentation"] in ("delivery failed", "delivery unknown", "permission or delivery unknown"):
+        status["notificationHelp"] = "Check the Bridge Ivy helper and macOS notification settings"
     if receiver:
         status.update(receiver)
     else:
