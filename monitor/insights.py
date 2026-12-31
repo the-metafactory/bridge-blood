@@ -82,14 +82,17 @@ def records(path):
         for i, chunk in enumerate(chunks):
             if i:
                 rows.append(None)
-            for line in chunk.splitlines():
+            for line in chunk.splitlines(keepends=True):
                 try:
                     obj = json.loads(line)
                     if isinstance(obj, dict):
                         rows.append(obj)
                 except (ValueError, RecursionError):
                     partial = True
-                    rows.append(None)
+                    # A writer can still be appending this last record. No later
+                    # samples exist that could be attributed across the gap.
+                    if i+1 < len(chunks) or line.endswith((b"\n", b"\r")):
+                        rows.append(None)
         return rows, partial
 
 
@@ -174,16 +177,27 @@ WRAPPERS = ("<environment_context>", "# AGENTS.md", "<system-reminder>", "<permi
             "<local-command-stdout>", "[Request interrupted")
 
 
+def pending_command(text, stamp):
+    # Extract the slash name alone, never arguments or expanded skill text.
+    tag = re.search(r"<command-name>\s*/?([\w:.-]+)\s*</command-name>", text)
+    if not tag:
+        tag = re.search(r"<command-message>\s*/?([\w:.-]+)\s*</command-message>", text)
+    if tag and tag[1] not in ("clear", "model"):
+        return "/"+tag[1], stamp
+    return None
+
+
 def rollup(rows, agent, partial=False, cwd=""):
     result = dict(objective="", plan="", agents="", resources="",
                   coverage="Partial transcript" if partial else "Local transcript")
     turns, tools, current = [], {}, None
+    pending = None
     native = any(isinstance(r.get("payload"),dict) and r["payload"].get("type") == "user_message" for r in rows if r is not None)
     for row in rows:
         if row is None:
             # No attribution across a sampling gap or unreadable record. Keep
             # observed history but resume only at a new, verified user request.
-            current = None
+            current = pending = None
             tools.clear()
             result.update(plan="", agents="", resources="")
             continue
@@ -193,11 +207,22 @@ def rollup(rows, agent, partial=False, cwd=""):
             continue
         kind = p.get("type")
         question, calls = parse_claude(p) if agent == "claude" else parse_codex(p, native)
+        if agent == "claude":
+            if isinstance(question, str) and question.strip():
+                text = question.lstrip()
+                if text.startswith(("<command-name>", "<command-message>")):
+                    pending = pending_command(text, stamp)
+                elif text.startswith(("<local-command-stdout>", "[Request interrupted")):
+                    pending = None
+            elif kind == "assistant" and pending:
+                # Only an assistant response confirms the command started work.
+                question, stamp = pending
         if kind == "token_count" and p.get("info"):
             info = p["info"]
             if info.get("model_context_window"):
                 result["resources"] = "Context %d%%" % (100*info["last_token_usage"]["total_tokens"]/info["model_context_window"])
         if isinstance(question, str) and question.strip() and not question.lstrip().startswith(WRAPPERS):
+            pending = None
             request = clean(question)
             result["objective"] = result["objective"] or request
             current = dict(at=stamp, request=request, activity="Requested · "+request, paths=set(),
@@ -247,9 +272,14 @@ def inspect(group):
                 if meta.get("id") != thread or meta.get("cwd") != cwd or not os.path.isabs(cwd):
                     raise ValueError()
             result, turns = rollup(rows, agent, partial, cwd)
+            flags = []
             if inferred:
+                flags.append("inferred")
                 result["coverage"] += " · inferred link"
+            if partial:
+                flags.append("partial")
             if time.time()-path.stat().st_mtime > 3600:
+                flags.append("stale")
                 result["coverage"] += " · stale"
             events = []
             for t in turns:
@@ -258,7 +288,7 @@ def inspect(group):
                 at = parse_date(t["end"] or t["at"])
                 events.append(dict(block=block,pid=pid,session=session,at=at.strftime("%m-%d %H:%M"),
                                    project=clean(Path(cwd).name),activity=t["activity"],epoch=at.timestamp(),
-                                   coverage=result["coverage"]))
+                                   coverage=result["coverage"], flags=" ".join(flags)))
             return result, events
     except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError, subprocess.SubprocessError):
         pass

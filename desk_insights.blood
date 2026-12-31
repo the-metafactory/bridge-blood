@@ -10,7 +10,7 @@ pub struct DeskInsights {
 
 pub struct DeskEvent {
     pub project:str, pub activity:str, pub at:str,
-    pub block:str, pub session:str, pub pid:str, pub coverage:str = "",
+    pub block:str, pub session:str, pub pid:str, pub flags:str = "",
 }
 
 pub struct DeskActivity {
@@ -96,7 +96,7 @@ priv fn collect_activity(w:Workspace) -> DeskActivity needs {std.sys.Process} {
     feed.unavailable = obj.u64_or("unavailable",0) ?? 0
     loop {
         let .Some(event) = rows.next_elem() ?? { feed.notice = "Activity unavailable"; return feed } else { break }
-        feed.events.push(DeskEvent {coverage:clean(jtext(event,"coverage")),at:clean(jtext(event,"at")),project:clean(jtext(event,"project")),
+        feed.events.push(DeskEvent {flags:clean(jtext(event,"flags")),at:clean(jtext(event,"at")),project:clean(jtext(event,"project")),
             activity:clean(jtext(event,"activity")),block:jtext(event,"block"),session:jtext(event,"session"),pid:jtext(event,"pid")})
     }
     if feed.events.is_empty() && feed.unavailable == 0 { feed.notice = "No recorded activity" }
@@ -152,10 +152,7 @@ priv fn desk_activity_screen(w:Workspace,width:u64,height:u64,color:bool) -> str
     for i in first..std.num.min(n,first+count) {
         let event = feed.events[i]
         let mark = if i == feed.index { "›" } else { " " }
-        let flags = ""
-        if event.coverage.contains("inferred link") { flags.push("inferred ") }
-        if event.coverage.contains("Partial transcript") { flags.push("partial ") }
-        if event.coverage.contains("stale") { flags.push("stale ") }
+        let flags = if event.flags.is_empty() { "" } else { "${event.flags} " }
         let label = fit_cell("$mark $flags${event.at} · ${event.project}",width)
         out.push(if i == feed.index { decorate(label,215,color) } else { label.clone() })
         out.push(fit_cell("  ${event.activity}",width))

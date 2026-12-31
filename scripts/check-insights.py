@@ -34,9 +34,9 @@ claude = [dict(type="user",message=dict(content="Check API")),
 summary,_=insights.rollup(claude,"claude",True)
 assert summary["agents"]=="Inspect build" and "Partial" in summary["coverage"]
 
-for word in ("task-runner", "desk-ui", "disk-usage", "task-runner-with-long-name"):
-    assert insights.clean(word) == word
-assert "abcdef" not in insights.clean("key: sk-0123456789abcdef")
+for line in (base/"scripts/redaction.tsv").read_text().splitlines():
+    action, word = line.split("\t")
+    assert insights.clean(word) == ("[sensitive content hidden]" if action == "hide" else word)
 wrappers = [dict(type="user", message=dict(content=s)) for s in
             ("<command-name>/clear", "<command-message>/model", "<local-command-stdout>model",
              "[Request interrupted by user]")]
@@ -50,7 +50,41 @@ summary, turns = insights.rollup(wrappers+claude[:1]+claude_edit+claude[1:], "cl
 assert len(turns) == 1 and summary["objective"] == "Check API"
 assert summary["changes"] == edited and turns[0]["activity"] == "Turn finished · Check API"
 
+def command(text):
+    return dict(type="user", timestamp="2026-01-01T00:01:00Z", message=dict(content=text))
+
+
+review = command("<command-message>review</command-message>\n<command-name>/review</command-name>\n<command-args>ignored</command-args>")
+expansion = dict(command("Expanded prompt"), isMeta=True)
+pending = claude + [review, expansion]
+summary, turns = insights.rollup(pending, "claude")
+assert len(turns) == 1
+summary, turns = insights.rollup(pending + claude_edit, "claude")
+assert len(turns) == 2 and turns[-1]["request"] == "/review"
+assert summary["activity"] == "Tool · Edit" and "completion unconfirmed" in summary["coverage"]
+assert turns[-1]["at"] == review["timestamp"]
+summary, turns = insights.rollup([review, expansion]+claude_edit+claude[1:], "claude", cwd=cwd)
+assert summary["objective"] == "/review" and summary["changes"] == edited
+assert summary["activity"] == "Turn finished · /review"
+for skipped in ([command("<command-name>/clear</command-name>")],
+                [review, command("<local-command-stdout>output</local-command-stdout>")],
+                [review, None]):
+    _, turns = insights.rollup(skipped+claude[1:], "claude")
+    assert not turns
+summary, turns = insights.rollup([review]+claude, "claude")
+assert len(turns) == 1 and summary["objective"] == "Check API"
+
 with tempfile.TemporaryDirectory() as tmp:
+    live = Path(tmp)/"active.jsonl"
+    resource = event("token_count", info=dict(model_context_window=100, last_token_usage={"total_tokens": 50}))
+    spawn = event("function_call", name="spawn_agent", arguments='{"task_name":"reviewer"}')
+    live.write_text("\n".join(map(json.dumps, rows[:2]+[resource, spawn]))+'\n{"payload":')
+    sampled, partial = insights.records(live)
+    assert partial and None not in sampled
+    summary, _ = insights.rollup(sampled, "codex", partial)
+    assert summary["plan"] == "0/1 Inspect" and summary["agents"] == "reviewer"
+    assert summary["resources"] == "Context 50%"
+
     gap = Path(tmp)/"partial.jsonl"
     # A second request in the omitted middle owns every record in the tail.
     gap.write_text(json.dumps(rows[0])+"\n"+" "*1500000+"\n"+json.dumps(rows[-2])+"\n"+
@@ -69,6 +103,7 @@ with tempfile.TemporaryDirectory() as tmp:
         os.utime(gap, (0, 0))
         result, events = insights.inspect(["codex","1",cwd,"block","session"])
         assert len(events) == 1 and events[0]["coverage"] == result["coverage"]
+        assert events[0]["flags"] == "inferred partial stale"
         assert all(flag in result["coverage"] for flag in ("inferred link", "Partial transcript", "stale"))
 
 with tempfile.TemporaryDirectory() as tmp:
