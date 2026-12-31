@@ -145,6 +145,12 @@ priv fn discard_early_keys(mut poll: std.sys.Poller) -> bool needs {std.sys.Poll
     false
 }
 
+priv fn auto_refresh_allowed(w:Workspace) -> bool {
+    if w.demo || w.desk.op.action != .None { return false }
+    if w.desk.enabled && (w.desk.scroll > 0 || w.desk.activity.open) { return false }
+    w.page == .List || w.page == .Sleep
+}
+
 priv fn interact(mut w: Workspace, pair: Pair, listener: i32) needs {
     std.sys.Stdio, std.sys.Tty, std.sys.Poll, std.sys.Signals, std.sys.Clock, std.sys.Fs,
     std.sys.Process, std.sys.Env, std.sys.Unix, std.os.Libc
@@ -191,7 +197,7 @@ priv fn interact(mut w: Workspace, pair: Pair, listener: i32) needs {
             }
             next_event = std.sys.Clock.now()+700000000
         }
-        if reload || (!w.demo && w.desk.op.action == .None && (!w.desk.enabled || (w.desk.scroll == 0 && !w.desk.activity.open)) && (w.page == .List || w.page == .Sleep) && std.sys.Clock.now() >= next_refresh) {
+        if reload || (auto_refresh_allowed(w) && std.sys.Clock.now() >= next_refresh) {
             if w.data.is_empty() { std.sys.Stdio.write_out("\x1b[HBRIDGE / Reading metadata…")? }
             refresh(mut w, pair)
             if w.page == .Cockpit { load_cockpit(mut w) }

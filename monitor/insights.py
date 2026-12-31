@@ -288,11 +288,11 @@ def inspect(group):
                 at = parse_date(t["end"] or t["at"])
                 events.append(dict(block=block,pid=pid,session=session,at=at.strftime("%m-%d %H:%M"),
                                    project=clean(Path(cwd).name),activity=t["activity"],epoch=at.timestamp(),
-                                   coverage=result["coverage"], flags=" ".join(flags)))
+                                   flags=" ".join(flags)))
             return result, events
     except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError, subprocess.SubprocessError):
         pass
-    return dict(coverage="Transcript unavailable"), []
+    return dict(unavailable=True,coverage="Transcript unavailable"), []
 
 
 def watch():
@@ -347,7 +347,7 @@ def main(args):
         groups = [args[i:i+5] for i in range(1,min(len(args),251),5)]
         with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
             snapshots = list(pool.map(inspect, groups))
-        unavailable = sum(result["coverage"] == "Transcript unavailable" for result, _ in snapshots)
+        unavailable = sum(bool(result.get("unavailable")) for result, _ in snapshots)
         events = [event for _, rows in snapshots for event in rows]
         events.sort(key=lambda e:e["epoch"], reverse=True)
         print(json.dumps(dict(events=events[:150], unavailable=unavailable)))
