@@ -34,7 +34,7 @@ priv fn direct_lines(c: Composer, width: u64) -> Vec<str> {
 }
 
 priv fn composer_fits(w: Workspace, columns: u64, height: u64) -> bool {
-    terminal_fits(columns,height) && (w.composer.stage != "direct" ||
+    terminal_fits(columns,height) && (w.composer.stage != .Direct ||
         direct_lines(w.composer,columns-1).len() <= height)
 }
 
@@ -62,7 +62,7 @@ priv fn watch_delivery(mut w: Workspace, uncertain: bool) {
         delivery:if uncertain { .QueueUncertain } else { .Queued }})
     w.composer = Composer {}
     clear_recent(mut w)
-    w.page = "detail"
+    w.page = .Detail
     w.notice = if uncertain { "Queue uncertain · check thread first" } else { "Reply queued · reading unconfirmed" }
 }
 
@@ -115,7 +115,7 @@ priv fn prepare_delivery(w: Workspace) -> Option<DirectApproval> needs {std.sys.
 priv fn submit_delivery(w: Workspace) -> QueueResult needs {std.sys.Clock,std.sys.Process,std.sys.Env,std.sys.Fs,std.os.Libc} {
     let c = w.composer
     let d = c.delivery
-    if !c.presented || c.stage != "direct" || d.thread.is_empty() || d.turn.is_empty() ||
+    if !c.presented || c.stage != .Direct || d.thread.is_empty() || d.turn.is_empty() ||
         std.sys.Clock.now() >= d.expires || bound_thread(w) != d.thread || reviewed_message(c) != d.message { return .Blocked }
     let request = follow_id()
     if !full_id(request,"") { return .Blocked }
@@ -148,7 +148,7 @@ test "queue binding is unique, trusted, literal and owned by the running Codex" 
 }
 
 test "direct approval requires all reviewed lines on screen" {
-    let c = Composer {stage:"direct",questions:["Q29: First?", "Q32: Second?"],answers:["Yes","No"]}
+    let c = Composer {stage:.Direct,questions:["Q29: First?", "Q32: Second?"],answers:["Yes","No"]}
     c.delivery.message = reviewed_message(c)
     assert c.delivery.message == "Q29: Yes\nQ32: No"
     c.delivery.thread = "11111111-1111-4111-8111-111111111111"

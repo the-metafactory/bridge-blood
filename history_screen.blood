@@ -1,7 +1,7 @@
 namespace bridge_blood
 
-priv fn history_page(page:str) -> bool {
-    page == "history" || page == "followups" || page == "alert"
+priv fn history_page(page:Page) -> bool {
+    page == .History || page == .Followups || page == .Alert
 }
 
 priv fn history_keys(mut w:Workspace,input:str) -> str
@@ -9,15 +9,15 @@ priv fn history_keys(mut w:Workspace,input:str) -> str
     if is_quit(input) { return "quit" }
     if w.demo { return "draw" }
     if input == "h" || input == "u" || input == "r" {
-        if input == "u" { w.page = "followups" }
-        if input == "h" { w.page = "history" }
+        if input == "u" { w.page = .Followups }
+        if input == "h" { w.page = .History }
         w.offset = 0
-        if w.page == "followups" {
+        if w.page == .Followups {
             if input == "r" { refresh(mut w,read_pair()) }
             w.history = follow_text(follow_list(w.all,"",w.data))
         } else { w.history = history_text(history_query("")) }
     } else if is_back(input) {
-        w.page = "list"
+        w.page = .List
         w.offset = 0
         w.history = ""
         w.history_limit = 0
@@ -46,19 +46,19 @@ priv fn history_limit(text:str,cols:u64,height:u64) -> u64 {
 
 priv fn history_screen(w:Workspace,width:u64,height:u64,color:bool) -> str {
     let lines = history_lines(w.history,width)
-    let title = if w.page == "alert" && w.return_page == "cockpit" { "BRIDGE / PROJECT" } else if w.page == "alert" { "BRIDGE / ALERT" } else if w.page == "followups" { "BRIDGE / FOLLOW-UPS" } else { "BRIDGE / ACTION HISTORY" }
+    let title = if w.page == .Alert && w.return_page == .Some(.Cockpit) { "BRIDGE / PROJECT" } else if w.page == .Alert { "BRIDGE / ALERT" } else if w.page == .Followups { "BRIDGE / FOLLOW-UPS" } else { "BRIDGE / ACTION HISTORY" }
     let out:Vec<str> = [decorate(title,115,color)]
     for i in 0..height-2 {
         let at = i+w.offset
         out.push(if at < lines.len() { lines[at].clone() } else { "" })
     }
-    let help = if w.page == "alert" { "j/k scroll  ${origin_help(w)}" } else { "r recheck  u follow-ups  b back" }
+    let help = if w.page == .Alert { "j/k scroll  ${origin_help(w)}" } else { "r recheck  u follow-ups  b back" }
     out.push(decorate(help,115,color))
     std.text.join(out,"\n")
 }
 
 test "action history wraps long targets and retains its last observation at narrow widths" {
-    let w = Workspace { page:"history" }
+    let w = Workspace { page:.History }
     for i in 0..4 {
         w.history.push("2026-12-29T11:00:00Z · stop acme/long-name-for-a-service#5 #42 gen 3 · pending · now stopped\n")
     }

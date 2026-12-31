@@ -5,24 +5,24 @@ pub fn timestamp(s: str) -> i64 {
     t.ns / 1000000
 }
 
-priv fn priority(s: str) -> u64 {
+priv fn priority(s: WorkState) -> u64 {
     match s {
-        "decision" => 0, "review" => 1, "working" => 2, "waiting" => 3,
-        "limited" => 4, "dormant" => 5, "archived" => 6, _ => 7,
+        .Decision => 0, .Review => 1, .Working => 2, .Waiting => 3,
+        .Limited => 4, .Dormant => 5, .Archived => 6, .Idle => 7,
     }
 }
 
 pub fn is_notice(o: Obs) -> bool {
-    o.source == "ranger" && o.state == "limited" && !o.cached && !o.notice_status.is_empty()
+    o.source == "ranger" && o.state == .Limited && !o.cached && !o.notice_status.is_empty()
 }
 
-priv fn display(o: Obs, now: i64) -> str {
-    if o.cached && o.state != "idle" && o.state != "archived" { return "limited" }
-    if o.state == "working" {
+priv fn display(o: Obs, now: i64) -> WorkState {
+    if o.cached && o.state != .Idle && o.state != .Archived { return .Limited }
+    if o.state == .Working {
         let updated = timestamp(o.updated_at)
-        if updated >= 0 && now >= updated + 259200000 { return "dormant" }
+        if updated >= 0 && now >= updated + 259200000 { return .Dormant }
     }
-    o.state.clone()
+    o.state
 }
 
 priv fn obs_key(o: Obs) -> str {
@@ -63,7 +63,7 @@ pub fn reconcile(data: Vec<Reading>, now: i64) -> Vec<Work> {
     for reading in data {
         for record in reading.items {
             let o = record.clone()
-            if reading.coverage == "offline" || reading.coverage == "unavailable" { o.cached = true }
+            if reading.coverage == .Offline || reading.coverage == .Unavailable { o.cached = true }
             let id = obs_key(o)
             let k = if o.work_id.trim().is_empty() { id.clone() } else { std.json.encode<Vec<str>>(["work", o.work_id.clone()]) }
             let group = groups.remove(k) ?? Map.new<str, Obs>()
@@ -95,30 +95,30 @@ pub fn reconcile(data: Vec<Reading>, now: i64) -> Vec<Work> {
 test "stable observations and UTC age" {
     assert timestamp("1970-01-01T01:00:00+01:00") == 0
     assert timestamp("invalid") == -1
-    let rows = reconcile([Reading { items: [Obs { state: "working", updated_at: "1970-01-01T00:00:00Z" }] }], 259200000)
-    assert rows[0].item.state == "dormant"
+    let rows = reconcile([Reading { items: [Obs { state: .Working, updated_at: "1970-01-01T00:00:00Z" }] }], 259200000)
+    assert rows[0].item.state == .Dormant
 }
 
 test "ordinary finished turns trail actionable signals but precede limited coverage" {
     let rows = reconcile([Reading { items: [
-        Obs { id: "a", state: "review", source: "rex", detail: "Turn finished" },
-        Obs { id: "b", state: "limited", source: "ranger", notice_status: "parked" },
-        Obs { id: "c", state: "working" }, Obs { id: "d", state: "waiting" },
-        Obs { id: "e", state: "decision" }, Obs { id: "f", state: "limited" },
-        Obs { id: "g", state: "review" },
+        Obs { id: "a", state: .Review, source: "rex", detail: "Turn finished" },
+        Obs { id: "b", state: .Limited, source: "ranger", notice_status: "parked" },
+        Obs { id: "c", state: .Working }, Obs { id: "d", state: .Waiting },
+        Obs { id: "e", state: .Decision }, Obs { id: "f", state: .Limited },
+        Obs { id: "g", state: .Review },
     ] }], 0)
     let order = ""
     for row in rows { order.push(row.item.id) }
     assert order == "egcdbaf"
-    assert rows[5].item.state == "review"
+    assert rows[5].item.state == .Review
 }
 
 test "linked work retains its active observation when an older turn ended" {
     let w = Workspace { now: timestamp("2026-10-04T00:00:00Z") }
     replace_data(mut w, [Reading { items: [
-        Obs { source: "rex", work_id: "task", state: "review", detail: "Turn finished", updated_at: "2026-09-01T00:00:00Z" },
-        Obs { source: "ranger", work_id: "task", state: "working" },
+        Obs { source: "rex", work_id: "task", state: .Review, detail: "Turn finished", updated_at: "2026-09-01T00:00:00Z" },
+        Obs { source: "ranger", work_id: "task", state: .Working },
     ] }])
-    assert w.rows.len() == 1 && w.rows[0].item.state == "working"
+    assert w.rows.len() == 1 && w.rows[0].item.state == .Working
     assert w.rows[0].observations.len() == 2
 }

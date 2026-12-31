@@ -94,7 +94,7 @@ test "saved searches reveal matching older turns" {
         let restored = Workspace { now: timestamp("2026-10-04T00:00:00Z") }
         assert read_filters(mut restored, tmp.path())
         replace_data(mut restored, [Reading { items: [
-            Obs { source: "rex", title: "history", state: "review", detail: "Turn finished", updated_at: "2026-09-01T00:00:00Z" },
+            Obs { source: "rex", title: "history", state: .Review, detail: "Turn finished", updated_at: "2026-09-01T00:00:00Z" },
         ] }])
         assert restored.rows.len() == 1 && restored.show_finished
     }

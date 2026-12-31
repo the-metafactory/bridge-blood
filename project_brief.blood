@@ -15,23 +15,23 @@ priv fn worker_advice(o:Obs,replied:bool,now:i64) -> Advice {
     if is_notice(o) {
         return Advice {label:"Notice · ${clean(o.notice_status)}",next:"Check ownership in Ranger"}
     }
-    if o.source == "ranger" && o.state == "decision" && o.monitor_status.is_empty() {
+    if o.source == "ranger" && o.state == .Decision && o.monitor_status.is_empty() {
         return Advice {label:"Unconfirmed",next:"Refresh Ranger before acting"}
     }
-    let principal = o.state == "decision" && o.source == "ranger"
+    let principal = o.state == .Decision && o.source == "ranger"
     if o.monitor_status == "failed" || o.monitor_status == "error" {
         return Advice {label:"Failure",blocked:true,needs_user:principal,next:"Inspect failure evidence before retrying"}
     }
     if o.monitor_status == "blocked" {
         return Advice {label:"Blocked",blocked:true,needs_user:principal,next:"Inspect the worker prompt"}
     }
-    if o.state == "decision" {
+    if o.state == .Decision {
         return Advice {label:"Decision",needs_user:true,next:"Inspect the pending decision"}
     }
-    if o.state == "waiting" { return Advice {label:"Waiting",next:"Check the wait reason"} }
-    if o.state == "limited" { return Advice {label:"Limited",next:"Check source coverage"} }
-    if o.state == "review" { return Advice {label:"Turn ended",next:"Inspect the latest output"} }
-    Advice {label:clean(o.state),next:"Monitor progress"}
+    if o.state == .Waiting { return Advice {label:"Waiting",next:"Check the wait reason"} }
+    if o.state == .Limited { return Advice {label:"Limited",next:"Check source coverage"} }
+    if o.state == .Review { return Advice {label:"Turn ended",next:"Inspect the latest output"} }
+    Advice {label:clean(o.state.name()),next:"Monitor progress"}
 }
 
 priv fn record_advice(f:Follow,ready:bool,overdue:bool) -> Advice {
@@ -100,38 +100,38 @@ priv fn project_brief(group:ProjectGroup,now:i64,warning:str) -> str {
 }
 
 test "worker advice separates a question, a failed job and a wait with no confirmed owner" {
-    let ask = Obs {pending_questions:true,state:"decision"}
+    let ask = Obs {pending_questions:true,state:.Decision}
     assert worker_advice(ask,false,1).needs_user
     assert !worker_advice(ask,true,1).needs_user
     assert !worker_advice(Obs {cached:true,..ask},false,1).needs_user
-    let failed = worker_advice(Obs {state:"decision",source:"rex",monitor_status:"error"},false,1)
+    let failed = worker_advice(Obs {state:.Decision,source:"rex",monitor_status:"error"},false,1)
     assert failed.blocked && !failed.needs_user
-    let wait = worker_advice(Obs {state:"waiting",source:"soma"},false,1)
+    let wait = worker_advice(Obs {state:.Waiting,source:"soma"},false,1)
     assert !wait.blocked && !wait.needs_user
-    let notice = worker_advice(Obs {state:"limited",source:"ranger",notice_status:"failed"},false,1)
+    let notice = worker_advice(Obs {state:.Limited,source:"ranger",notice_status:"failed"},false,1)
     assert !notice.blocked && !notice.needs_user
-    let uncertain = worker_advice(Obs {state:"decision",source:"ranger"},false,1)
+    let uncertain = worker_advice(Obs {state:.Decision,source:"ranger"},false,1)
     assert !uncertain.needs_user
 }
 
 test "project brief compares stable identities and prioritizes the unanswered question" {
     provide {std.sys.Host,std.os.Libc} {
-        let w = Workspace {page:"cockpit",list_presented:true}
-        let first = Obs {project:"one",state:"working",title:"Build"}
+        let w = Workspace {page:.Cockpit,list_presented:true}
+        let first = Obs {project:"one",state:.Working,title:"Build"}
         w.all = [Work {key:"a",item:first.clone()}]
         w.cockpit.groups = project_groups(w,[])
-        let stopped = Obs {project:"one",state:"decision",monitor_status:"error",title:"Build"}
-        let ask = Obs {project:"one",state:"decision",pending_questions:true,title:"Scope"}
+        let stopped = Obs {project:"one",state:.Decision,monitor_status:"error",title:"Build"}
+        let ask = Obs {project:"one",state:.Decision,pending_questions:true,title:"Scope"}
         w.all = [Work {key:"a",item:stopped},Work {key:"b",item:ask},Work {key:"c",item:first}]
         w.cockpit.groups = project_groups(w,[])
         let group = w.cockpit.groups[0]
         assert group.changes.len() == 3 && group.needs_user == 1 && group.blocked == 1
         assert group.entries[0].key == "b"
         let _ = terminal_keys(mut w,"i")
-        assert w.page == "alert" && w.history.contains("working → Failure")
+        assert w.page == .Alert && w.history.contains("working → Failure")
         assert w.history.contains("Read the question") && w.history.contains("New · ")
         let _ = terminal_keys(mut w,"b")
-        assert w.page == "cockpit"
+        assert w.page == .Cockpit
         w.cockpit.groups = project_groups(w,[])
         assert w.cockpit.groups[0].changes.is_empty()
         let page = screen(w,36,10,false)
@@ -141,8 +141,8 @@ test "project brief compares stable identities and prioritizes the unanswered qu
 
 test "new projects, missing entries and uncertain decisions stay visible on refresh" {
     provide {std.sys.Host,std.os.Libc} {
-        let w = Workspace {page:"cockpit",cockpit:Cockpit {loaded:true}}
-        let card = Obs {project:"first",source:"ranger",state:"decision",title:"Pipeline"}
+        let w = Workspace {page:.Cockpit,cockpit:Cockpit {loaded:true}}
+        let card = Obs {project:"first",source:"ranger",state:.Decision,title:"Pipeline"}
         w.all = [Work {key:"a",item:card.clone()},Work {key:"b",item:card.clone()}]
         w.cockpit.groups = project_groups(w,[])
         assert w.cockpit.groups[0].changes.len() == 2
