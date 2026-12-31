@@ -172,9 +172,10 @@ def display_path(path, cwd):
     return clean(path, 240, pattern=PATH_SECRET)
 
 
+COMMAND_TAGS = ("<command-name>", "<command-message>")
+COMMAND_ENDS = ("<local-command-stdout>", "[Request interrupted")
 WRAPPERS = ("<environment_context>", "# AGENTS.md", "<system-reminder>", "<permissions instructions>",
-            "<skills_instructions>", "<subagent_notification>", "<command-name>", "<command-message>",
-            "<local-command-stdout>", "[Request interrupted")
+            "<skills_instructions>", "<subagent_notification>") + COMMAND_TAGS + COMMAND_ENDS
 
 
 def pending_command(text, stamp):
@@ -210,9 +211,9 @@ def rollup(rows, agent, partial=False, cwd=""):
         if agent == "claude":
             if isinstance(question, str) and question.strip():
                 text = question.lstrip()
-                if text.startswith(("<command-name>", "<command-message>")):
+                if text.startswith(COMMAND_TAGS):
                     pending = pending_command(text, stamp)
-                elif text.startswith(("<local-command-stdout>", "[Request interrupted")):
+                elif text.startswith(COMMAND_ENDS):
                     pending = None
             elif kind == "assistant" and pending:
                 # Only an assistant response confirms the command started work.
@@ -261,38 +262,44 @@ def parse_date(stamp):
     return datetime.fromisoformat(stamp.replace("Z","+00:00")).astimezone()
 
 
+def timeline_events(turns, group, flags):
+    _, pid, cwd, block, session = group
+    events = []
+    for t in turns:
+        if not t["at"]:
+            continue
+        at = parse_date(t["end"] or t["at"])
+        events.append(dict(block=block,pid=pid,session=session,at=at.strftime("%m-%d %H:%M"),
+                           project=clean(Path(cwd).name),activity=t["activity"],epoch=at.timestamp(),
+                           flags=" ".join(flags)))
+    return events
+
+
 def inspect(group):
-    agent, pid, cwd, block, session = group
+    agent, _, cwd, _, _ = group
     try:
         found = resume_path(*group)
-        if found:
-            path, inferred, thread = found
-            rows, partial = records(path)
-            if inferred:
-                meta = rows[0]["payload"] if rows else {}
-                if meta.get("id") != thread or meta.get("cwd") != cwd or not os.path.isabs(cwd):
-                    raise ValueError()
-            result, turns = rollup(rows, agent, partial, cwd)
-            import recovery
-            result["resources"] = recovery.resources(rows,result)
-            flags = []
-            if inferred:
-                flags.append("inferred")
-                result["coverage"] += " · inferred link"
-            if partial:
-                flags.append("partial")
-            if time.time()-path.stat().st_mtime > 3600:
-                flags.append("stale")
-                result["coverage"] += " · stale"
-            events = []
-            for t in turns:
-                if not t["at"]:
-                    continue
-                at = parse_date(t["end"] or t["at"])
-                events.append(dict(block=block,pid=pid,session=session,at=at.strftime("%m-%d %H:%M"),
-                                   project=clean(Path(cwd).name),activity=t["activity"],epoch=at.timestamp(),
-                                   flags=" ".join(flags)))
-            return result, events
+        if not found:
+            raise ValueError()
+        path, inferred, thread = found
+        rows, partial = records(path)
+        if inferred:
+            meta = rows[0]["payload"] if rows and rows[0] else {}
+            if meta.get("id") != thread or meta.get("cwd") != cwd or not os.path.isabs(cwd):
+                raise ValueError()
+        result, turns = rollup(rows, agent, partial, cwd)
+        import recovery
+        result["resources"] = recovery.resources(rows,result)
+        flags = []
+        if inferred:
+            flags.append("inferred")
+            result["coverage"] += " · inferred link"
+        if partial:
+            flags.append("partial")
+        if time.time()-path.stat().st_mtime > 3600:
+            flags.append("stale")
+            result["coverage"] += " · stale"
+        return result, timeline_events(turns, group, flags)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError, subprocess.SubprocessError):
         pass
     return dict(unavailable=True,coverage="Transcript unavailable"), []
@@ -334,20 +341,25 @@ def watch():
                 return
 
 
+PANE_FIELDS = 5
+ACTIVITY_PANES = 50
+
+
 def main(args):
     if args == ["watch"]:
         watch()
-    elif args[0] == "diff" and len(args)==6:
+    elif args[0] == "diff" and len(args)==1+PANE_FIELDS:
         import changes
         try:
             text = changes.diff(args[1:])
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
             text = "Diff unavailable · check the active pane and checkout"
         print(json.dumps(dict(text=text)))
-    elif args[0] == "session" and len(args) == 6:
+    elif args[0] == "session" and len(args) == 1+PANE_FIELDS:
         print(json.dumps(inspect(args[1:])[0]))
-    elif args[0] == "timeline" and len(args)%5 == 1:
-        groups = [args[i:i+5] for i in range(1,min(len(args),251),5)]
+    elif args[0] == "timeline" and len(args)%PANE_FIELDS == 1:
+        stop = min(len(args), 1+ACTIVITY_PANES*PANE_FIELDS)
+        groups = [args[i:i+PANE_FIELDS] for i in range(1,stop,PANE_FIELDS)]
         with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
             snapshots = list(pool.map(inspect, groups))
         unavailable = sum(bool(result.get("unavailable")) for result, _ in snapshots)

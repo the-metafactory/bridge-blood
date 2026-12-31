@@ -63,6 +63,10 @@ priv fn desk_insights(w:Workspace) -> DeskInsights needs {std.sys.Process} {
     DeskInsights {coverage:"Transcript unsupported"}
 }
 
+priv fn insight_row(mut lines:Vec<str>,label:str,value:str,width:u64) {
+    if !value.is_empty() { detail_wrap(mut lines,"$label · $value",width) }
+}
+
 priv fn insight_lines(w:Workspace,width:u64) -> Vec<str> {
     if w.selected >= w.rows.len() || w.desk.key != highlighted(w) { return [] }
     let s = w.desk.insights
@@ -70,11 +74,11 @@ priv fn insight_lines(w:Workspace,width:u64) -> Vec<str> {
     if !s.coverage.is_empty() { detail_wrap(mut lines,s.coverage,width) }
     if !s.objective.is_empty() { detail_wrap(mut lines,"Objective · ${s.objective}",width) }
     else { detail_wrap(mut lines,"Inferred title · ${desk_task(w.rows[w.selected].item)}",width) }
-    if !s.activity.is_empty() { detail_wrap(mut lines,"Activity · ${s.activity}",width) }
-    if !s.receipt.is_empty() { detail_wrap(mut lines,"Last turn · ${s.receipt}",width) }
-    if !s.plan.is_empty() { detail_wrap(mut lines,"Plan · ${s.plan}",width) }
-    if !s.agents.is_empty() { detail_wrap(mut lines,"Subagents · ${s.agents}",width) }
-    if !s.resources.is_empty() { detail_wrap(mut lines,"Resources · ${s.resources}",width) }
+    insight_row(mut lines,"Activity",s.activity,width)
+    insight_row(mut lines,"Last turn",s.receipt,width)
+    insight_row(mut lines,"Plan",s.plan,width)
+    insight_row(mut lines,"Subagents",s.agents,width)
+    insight_row(mut lines,"Resources",s.resources,width)
     if !s.changes.is_empty() {
         lines.push("Current turn · observed edits")
         for path in s.changes.lines() { detail_wrap(mut lines,"  $path",width) }
@@ -82,12 +86,15 @@ priv fn insight_lines(w:Workspace,width:u64) -> Vec<str> {
     lines
 }
 
+priv fn activity_panes() -> u64 { 50 }
+
 priv fn collect_activity(w:Workspace) -> DeskActivity needs {std.sys.Process} {
     let feed = DeskActivity {open:true}
     let args:Vec<str> = ["insights","timeline"]
+    let count:u64 = 0
     for row in w.rows {
         for o in row.observations {
-            if local_insight(o) && args.len() < 252 { insight_args(mut args,o) }
+            if local_insight(o) && count < activity_panes() { insight_args(mut args,o); count += 1 }
         }
     }
     let body = insight_call(args,3000000000)
@@ -160,7 +167,7 @@ priv fn desk_activity_screen(w:Workspace,width:u64,height:u64,color:bool) -> str
     for _ in out.len()..height-2 { out.push("") }
     let note = if !feed.notice.is_empty() { feed.notice.clone() }
         else if feed.unavailable > 0 { "Transcripts unavailable · ${feed.unavailable}" }
-        else { "Visible local sessions · up to 50" }
+        else { "Visible local sessions · up to ${activity_panes()}" }
     out.push(fit_cell(note,width))
     out.push(decorate(fit_cell("j/k move  Enter session  Esc back  r refresh",width),115,color))
     std.text.join(out,"\n")
