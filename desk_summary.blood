@@ -1,0 +1,194 @@
+namespace bridge_blood
+
+// Use the same decision for the Enter hint and the keyboard handler.
+@derive(Copy, Eq)
+priv enum DeskEnter { Select, Details, Answer, Resume }
+
+priv fn desk_enter(w:Workspace) -> DeskEnter {
+    if w.selected >= w.rows.len() { return .Select }
+    let row = w.rows[w.selected]
+    if !w.composer.key.is_empty() {
+        return if w.composer.key == row.key { .Resume } else { .Details }
+    }
+    if reply_attempted(w,row) || reply_target(w).is_none() || desk_questions(w,row).is_empty() { return .Details }
+    .Answer
+}
+
+priv fn desk_task(o:Obs) -> str {
+    if !o.title.is_empty() && o.title != "Rex terminal" { return clean(o.title) }
+    if !o.pane.session_label.is_empty() { return clean(o.pane.session_label) }
+    if !o.detail.is_empty() { return clean(o.detail) }
+    "Task unknown"
+}
+
+priv fn desk_project(o:Obs) -> str {
+    if o.project.is_empty() || o.project == "Unlinked" { return "Unassigned" }
+    clean(o.project)
+}
+
+priv fn desk_agent_name(o:Obs) -> str {
+    if !o.agent.is_empty() { return clean(o.agent) }
+    if !o.foreground_name.is_empty() { return clean(o.foreground_name) }
+    clean(o.source)
+}
+
+priv fn desk_has_question(w:Workspace,row:Work) -> bool {
+    desk_rank(w,row) == .Question || (w.demo && row.item.id == "release" && !row.item.cached && !reply_attempted(w,row))
+}
+
+priv fn desk_status(w:Workspace,row:Work) -> str {
+    let o = row.item
+    if o.cached { return "Cached" }
+    if reply_attempted(w,row) { return "Reply tracked" }
+    if desk_has_question(w,row) { return "Question" }
+    if o.monitor_status == "error" || o.monitor_status == "failed" { return "Failed" }
+    if o.monitor_status == "blocked" { return "Blocked" }
+    if is_notice(o) { return "Notice" }
+    if turn_finished(o) { return "Finished" }
+    label(o.state)
+}
+
+priv fn desk_questions(w:Workspace,row:Work) -> Vec<str> {
+    if row.item.cached || w.desk.key != row.key { return [] }
+    if w.demo && row.item.id == "release" { return demo_questions() }
+    if desk_rank(w,row) != .Question { return [] }
+    let n = w.desk.lines.len()
+    let limit = CaptureLimit {}
+    let start = if n > limit.lines { n-limit.lines } else { 0 }
+    closing_questions(w.desk.lines.slice(start,n))
+}
+
+priv fn desk_prompt(w:Workspace,row:Work,width:u64) -> Vec<str> {
+    let lines:Vec<str> = []
+    let o = row.item
+    if reply_attempted(w,row) {
+        detail_wrap(mut lines,"Reply attempted · check the receipt before sending again",width)
+        return lines
+    }
+    if desk_has_question(w,row) {
+        let questions = desk_questions(w,row)
+        if questions.is_empty() {
+            detail_wrap(mut lines,"Question flagged · check the latest turn in Rex",width)
+            return lines
+        }
+        for q in questions { detail_wrap(mut lines,q,width) }
+        return lines
+    }
+    if o.cached { detail_wrap(mut lines,"Cached reading · refresh before acting",width); return lines }
+    if !o.notice_reason.is_empty() { detail_wrap(mut lines,o.notice_reason,width) }
+    else if !o.detail.is_empty() && o.detail != o.title { detail_wrap(mut lines,o.detail,width) }
+    if desk_needs_user(w,row) {
+        let advice = worker_advice(o,false,w.now)
+        detail_wrap(mut lines,advice.next,width)
+    }
+    lines
+}
+
+priv struct DeskProject {
+    name:str, waiting:u64 = 0, working:u64 = 0, review:u64 = 0, total:u64 = 0,
+}
+
+priv struct DeskOverview {
+    projects:Vec<DeskProject> = [], needs_user:u64 = 0, working:u64 = 0, review:u64 = 0,
+}
+
+priv fn desk_overview(w:Workspace) -> DeskOverview {
+    let totals = DeskOverview {}
+    let positions = Map.new<str,u64>()
+    for row in w.rows {
+        let scope = project_scope(row.item)
+        let i = positions.get(scope) ?? totals.projects.len()
+        if i == totals.projects.len() {
+            positions.insert(scope.clone(),i)
+            totals.projects.push(DeskProject {name:desk_project(row.item)})
+        }
+        totals.projects[i].total += 1
+        if desk_needs_user(w,row) {
+            totals.projects[i].waiting += 1
+            totals.needs_user += 1
+        } else if !row.item.cached && row.item.state == .Working {
+            totals.projects[i].working += 1
+            totals.working += 1
+        } else if desk_rank(w,row) == .Review {
+            totals.projects[i].review += 1
+            totals.review += 1
+        }
+    }
+    totals
+}
+
+priv fn desk_project_line(totals:DeskOverview,width:u64) -> str {
+    let line = if totals.projects.len() == 1 { "1 project" } else { "${totals.projects.len()} projects" }
+    let shown:u64 = 0
+    for urgent in [true,false] {
+        for p in totals.projects {
+            if urgent != (p.waiting > 0) { continue }
+            let status = if p.waiting > 0 { "${p.waiting} pending" }
+                else if p.review > 0 { "${p.review} to review" }
+                else if p.working > 0 { "${p.working} working" }
+                else { "${p.total} visible" }
+            let name = fit_cell(p.name,18).trim()
+            let next = "$line · $name $status"
+            if fit_cell(next,width-7).trim() != next { return "$line +${totals.projects.len()-shown}" }
+            line = move next
+            shown += 1
+        }
+    }
+    line
+}
+
+priv fn desk_action_hint(w:Workspace,width:u64) -> str {
+    let action = desk_enter(w)
+    let hint = match action {
+        .Select => "j/k select",
+        .Resume => "Enter resume draft",
+        .Details => "Enter details",
+        .Answer => {
+            let target = reply_target(w) ?? Obs {}
+            if w.demo { "Enter try reply" }
+            else if target.foreground_name == "codex" && target.pane.route_label.is_empty() { "Enter reply" }
+            else { "Enter draft" }
+        },
+    }
+    let keys:Vec<str> = []
+    if !w.demo && unique_pane(w).is_some() { keys.push("o open Rex") }
+    if !w.demo { keys.push("P projects") }
+    if action == .Answer { keys.push("Tab suggest"); keys.push("v Ivy") }
+    for key in keys {
+        if hint.len()+key.len()+19 <= width { hint.push("  $key") }
+    }
+    hint.push("  n next  ? help")
+    hint
+}
+test "desk separates the reported task from the Rex label and keeps the request in view" {
+    provide {std.sys.Host,std.os.Libc} {
+        let w = workspace(true)
+        w.desk.enabled = true
+        desk_sample(mut w)
+        w.rows[w.selected].item.pane.session_label = "terminal-4"
+        w.desk.scroll = 6
+        for _ in 0..30 { w.desk.lines.push("older text") }
+        let body = screen(w,105,22,false)
+        assert body.contains("Publish the field guide") && body.contains("Approve the public release?")
+        assert body.contains("3 projects · Atlas 1 pending") && body.contains("Enter try reply")
+        assert desk_enter(w) == .Answer
+        let _ = terminal_keys(mut w,"j")
+        desk_sample(mut w)
+        assert desk_enter(w) == .Details
+        let next = screen(w,105,22,false)
+        assert next.contains("Enter details") && !next.contains("Approve the public release?")
+        let _ = terminal_keys(mut w,"\r")
+        assert w.page == .Detail
+    }
+}
+
+test "desk counts only live work and never presents cached questions as actionable" {
+    let row = Obs {id:"1",source:"rex",project:"Test",title:"Handle retries",pending_questions:true,state:.Decision}
+    let w = Workspace {desk:Desk {enabled:true}}
+    replace_data(mut w,[Reading {source:"rex",coverage:.Offline,items:[row]}])
+    let totals = desk_overview(w)
+    assert totals.needs_user == 0 && totals.working == 0
+    assert desk_enter(w) == .Details
+    let body = screen(w,90,16,false)
+    assert body.contains("Cached reading") && !body.contains("YOUR DECISION")
+}

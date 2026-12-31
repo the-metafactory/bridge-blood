@@ -79,7 +79,9 @@ def exercise(root):
         return result
 
     try:
-        screen = frame("", "5 need you")
+        screen = frame("", "Needs you 5")
+        assert "10 projects" in screen and "5 working" in screen
+        assert "YOUR DECISION" in screen and "Enter reply" in screen
         assert "10 visible" in screen and "Q1: Continue?" in screen
         mode.write_text("changed")
         frame("", "Q1: Changed?")
@@ -105,10 +107,11 @@ def exercise(root):
                 assert not attempts.read_text()
                 mode.write_text("")
                 frame("s","QUEUE IN LOCAL CODEX?")
-            screen = frame("\r",f"{4-i} need you")
+            screen = frame("\r",f"Needs you {4-i}")
             sent = [json.loads(line) for line in attempts.read_text().splitlines()]
             assert len(sent) == i+1 and sent[-1]["threadId"] == identifier(recipient)
             assert sent[-1]["input"][0]["text"] == "Q1: "+answer
+        assert "Enter details" in screen and "Enter reply" not in screen
         frame("?","Session desk")
         frame("?","DESK")
         frame("W","projects")

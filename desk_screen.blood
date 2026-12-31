@@ -1,25 +1,13 @@
 namespace bridge_blood
 
-priv fn desk_badge(w:Workspace,row:Work) -> str {
-    if parked(w,row) { return "parked" }
-    if reply_attempted(w,row) { return "tracked" }
-    if row.item.cached { return "cached" }
-    if desk_rank(w,row) == .Question { return "question" }
-    row.item.state.name()
-}
-
 priv fn desk_thread(w:Workspace,width:u64) -> Vec<str> {
     let lines:Vec<str> = []
-    if w.selected >= w.rows.len() { return ["No selection · j/k to choose"] }
+    if w.selected >= w.rows.len() { return [] }
     let row = w.rows[w.selected]
-    if !row.item.pane.session_label.is_empty() { detail_wrap(mut lines,"Rex · ${row.item.pane.session_label}",width) }
-    detail_wrap(mut lines,row.item.title,width)
     if w.desk.key == row.key && !w.desk.lines.is_empty() {
-        lines.push("")
         for line in w.desk.lines { detail_wrap(mut lines,line,width) }
     } else {
-        detail_wrap(mut lines,row.item.detail,width)
-        detail_wrap(mut lines,"No verified agent text · e details · o Rex",width)
+        if row.item.source == "rex" && !row.item.cached { detail_wrap(mut lines,"No verified conversation available",width) }
     }
     lines
 }
@@ -47,34 +35,66 @@ priv fn desk_footer(w:Workspace,width:u64) -> Vec<str> {
             else if w.desk.scroll > 0 { "Paused · G return to live" }
             else { w.inbox_banner.clone() }
         lines.push(move info)
-        lines.push(if width < 66 { "Enter reply  n next  o Rex  ? help" }
-            else { "Enter reply  Tab suggest  v Ivy  n next  o Rex  W list  ? help" })
+        lines.push(desk_action_hint(w,width))
     }
     lines
 }
 
-priv fn desk_queue_cell(w:Workspace,idx:u64,left:u64,color:bool) -> str {
-    let label = ""
-    if idx < w.rows.len() {
-        let row = w.rows[idx]
-        let mark = if idx == w.selected { "›" } else if desk_needs_user(w,row) { "●" } else { " " }
-        let title = if !row.item.pane.session_label.is_empty() { row.item.pane.session_label.clone() } else if row.item.title.is_empty() { row.item.project.clone() } else { row.item.title.clone() }
-        label = "$mark ${desk_badge(w,row)} · $title"
-    }
-    let cell = fit_cell(label,left)
-    if idx == w.selected { decorate(cell,115,color) } else { move cell }
+priv fn desk_queue_cell(w:Workspace,idx:u64,left:u64,second:bool,color:bool) -> str {
+    if idx >= w.rows.len() { return fit_cell("",left) }
+    let row = w.rows[idx]
+    let selected = idx == w.selected
+    let attention = desk_needs_user(w,row)
+    let mark = if selected { "›" } else if attention { "●" } else { " " }
+    let status = if parked(w,row) { "Parked" } else if reply_attempted(w,row) { "Tracked" } else { desk_status(w,row) }
+    let identity = "${desk_project(row.item)} · ${desk_agent_name(row.item)}"
+    let cell = if second { "  ${fit_cell(desk_task(row.item),left-2)}" }
+        else { "$mark ${fit_cell(status,10)} ${fit_cell(identity,left-13)}" }
+    if selected && color { return "\x1b[48;5;24;38;5;231m$cell\x1b[0m" }
+    if attention && !second { return decorate(cell,215,color) }
+    if second { return decorate(cell,250,color) }
+    cell
 }
 
 priv struct DeskLayout {
     left:u64, right:u64, visible:u64, count:u64, footer:Vec<str>,
+    summary:Vec<str>, projects:bool, body:u64,
+}
+
+priv fn desk_focus(w:Workspace,width:u64,available:u64) -> Vec<str> {
+    let lines:Vec<str> = []
+    if w.selected >= w.rows.len() { return ["No selection · j/k to choose"] }
+    let row = w.rows[w.selected]
+    let o = row.item
+    let info = "${desk_status(w,row)} · ${desk_agent_name(o)} · ${o.host}"
+    if !o.pane.session_label.is_empty() && o.pane.session_label != o.title { info.push(" · Rex ${o.pane.session_label}") }
+    lines.push(move info)
+    if w.page == .Compose || available < 4 { return lines }
+    let prompt = desk_prompt(w,row,width)
+    if !prompt.is_empty() {
+        if desk_needs_user(w,row) { lines.push(if desk_has_question(w,row) { "YOUR DECISION" } else { "WHAT NEEDS ATTENTION" }) }
+        let limit = std.num.min(available-2,7)
+        for line in prompt {
+            if lines.len() >= limit { lines.push("…  e for details"); break }
+            lines.push(line.clone())
+        }
+    }
+    if available >= lines.len()+3 && !w.desk.lines.is_empty() {
+        lines.push(if w.desk.scroll > 0 { "CONVERSATION · G live" } else { "RECENT CONVERSATION" })
+    }
+    lines
 }
 
 priv fn desk_layout(w:Workspace,width:u64,height:u64) -> DeskLayout {
     let left:u64 = if width >= 72 { std.num.min(width/3,38) } else { 0 }
     let right = if left > 0 { width-left-3 } else { width }
     let footer = desk_footer(w,width)
+    let projects = height >= 14 && w.page == .List
     let count = std.num.min(footer.len(),height-5)
-    DeskLayout {left,right,visible:height-count-2,count,footer}
+    let body = height-count-(if projects { 3 } else { 2 })
+    let summary = desk_focus(w,right,body)
+    let visible = body-summary.len()
+    DeskLayout {left,right,visible,count,footer,summary,projects,body}
 }
 
 priv fn desk_clamp(mut w:Workspace,width:u64,height:u64) {
@@ -86,39 +106,48 @@ priv fn desk_clamp(mut w:Workspace,width:u64,height:u64) {
 
 priv fn desk_screen(w:Workspace,width:u64,height:u64,color:bool) -> str {
     if w.desk.op.action != .None { return session_screen(w,width,height) }
-    let needs_user:u64 = 0
-    for row in w.rows { if desk_needs_user(w,row) { needs_user += 1 } }
-    let mode = if w.demo { "DEMO" } else { "BRIDGE" }
-    let heading = "$mode / DESK   $needs_user need you   ${w.rows.len()} visible"
-    if filtering(w.filters) { heading.push(" · filtered") }
-    if !w.pin.is_empty() { heading.push(" · pinned") }
-    let out:Vec<str> = [decorate(fit_cell(heading,width),115,color)]
     let layout = desk_layout(w,width,height)
     let footer = layout.footer
     let count = layout.count
     if w.page == .Compose && w.composer.stage == .Direct && footer.len() > count {
         return direct_screen(w.composer,width,height)
     }
+    let totals = desk_overview(w)
+    let mode = if w.demo { "DEMO" } else { "BRIDGE" }
+    let heading = "$mode / DESK   Needs you ${totals.needs_user}"
+    if filtering(w.filters) { heading.push(" · filtered") }
+    if !w.pin.is_empty() { heading.push(" · pinned") }
+    heading.push("  ·  ${totals.working} working  ·  ${totals.review} to review  ·  ${w.rows.len()} visible")
+    let out:Vec<str> = [decorate(fit_cell(heading,width),115,color)]
+    if layout.projects { out.push(decorate(fit_cell(desk_project_line(totals,width),width),215,color)) }
     let h = layout.visible
     let left = layout.left
     let right = layout.right
     let name = if w.selected < w.rows.len() {
         let o = w.rows[w.selected].item
-        "${o.agent} · ${o.host} · ${o.project} · ${o.title}"
+        "${desk_project(o)} · ${desk_task(o)}"
     } else { "No selected work" }
     let title = if left > 0 { "${fit_cell("SESSIONS  j/k",left)} │ ${fit_cell(name,right)}" } else { fit_cell(name,width) }
-    out.push(decorate(title,215,color))
+    out.push(decorate(title,115,color))
     let thread = desk_thread(w,right)
     let end = thread.len()-std.num.min(w.desk.scroll,if thread.len() > h { thread.len()-h } else { 0 })
     let start = if end > h { end-h } else { 0 }
-    let first = if w.selected < w.rows.len() && w.selected >= h { w.selected+1-h } else { 0 }
-    for i in 0..h {
+    let capacity = layout.body/2
+    let first = if w.selected < w.rows.len() && w.selected >= capacity { w.selected+1-capacity } else { 0 }
+    for i in 0..layout.body {
         let line = ""
         if left > 0 {
-            line = desk_queue_cell(w,first+i,left,color)
+            line = desk_queue_cell(w,first+i/2,left,i%2 == 1,color)
             line.push(" │ ")
         }
-        if i+start < end { line.push(fit_cell(thread[i+start],right)) }
+        if i < layout.summary.len() {
+            let text = layout.summary[i]
+            let shade:u64 = if text == "YOUR DECISION" || text == "WHAT NEEDS ATTENTION" { 215 } else if text.starts_with("RECENT CONVERSATION") { 115 } else { 252 }
+            line.push(decorate(fit_cell(text,right),shade,color))
+        } else {
+            let at = start+i-layout.summary.len()
+            if at < end { line.push(fit_cell(thread[at],right)) }
+        }
         out.push(move line)
     }
     for i in footer.len()-count..footer.len() {

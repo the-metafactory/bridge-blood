@@ -230,7 +230,7 @@ priv fn desk_key(mut w:Workspace,input:str) -> str needs {std.sys.Clock,std.sys.
         if input == "K" { w.desk.scroll += 1 }
         else if w.desk.scroll > 0 { w.desk.scroll -= 1 }
     } else if input == "G" { w.desk.scroll = 0; w.desk.sampled = 0 }
-    else if (input == "\r" || input == "\n") && reply_target(w).is_none() && w.composer.key.is_empty() {
+    else if (input == "\r" || input == "\n") && desk_enter(w) == .Details {
         return ""
     } else if input == "\r" || input == "\n" || input == "a" || input == "\t" || input == "v" {
         desk_open(mut w,input == "v")
@@ -269,7 +269,7 @@ test "desk parking and editable suggestions stay local and never send" {
         let original = highlighted(w)
         let _ = terminal_keys(mut w,"z")
         assert highlighted(w) != original && w.desk.parked.contains(original)
-        assert screen(w,100,20,false).contains("1 need you")
+        assert screen(w,100,20,false).contains("Needs you 1")
         w.selected = 0
         let _ = terminal_keys(mut w,"z")
         assert w.desk.parked.is_empty()
