@@ -125,6 +125,42 @@ def failures():
     assert policy.view(state,now+4)["rows"]
 
 
+def closed_pane():
+    now = stamp("2026-12-30T08:00")
+    for kind, coverage, remains in (("question","ready",False),("question","partial",True),
+                                    ("question","unavailable",True),("failure","ready",True)):
+        state, sample, row = fresh_state(now)
+        if kind == "failure":
+            row.update(status="error",eligible=False,question=False)
+            policy.reconcile(state,sample,now+1)
+        source = sample["sources"][0]
+        source.update(rows=[],coverage=coverage)
+        policy.reconcile(state,sample,now+60)
+        rows = [r for r in policy.view(state,now+60)["rows"] if r["kind"] == kind]
+        assert bool(rows) == remains, (kind,coverage,rows)
+
+
+def archive_unknown():
+    now = stamp("2026-12-30T08:00")
+    state, sample, row = fresh_state(now)
+    def archive(at):
+        ref, = [r["ref"] for r in policy.view(state,at)["rows"] if r["kind"] == "question"]
+        policy.apply(state,dict(action="archive",ref=ref,nonce=uuid.uuid4().hex),at)
+    try:
+        archive(now)
+        raise AssertionError("archived a confirmed question")
+    except ValueError:
+        pass
+    sample["sources"][0].update(rows=[],coverage="partial")
+    policy.reconcile(state,sample,now+60)
+    archive(now+60)
+    assert not [r for r in policy.view(state,now+60)["rows"] if r["kind"] == "question"]
+    # The same question must alert again if its pane returns.
+    sample["sources"][0].update(rows=[row],coverage="ready")
+    policy.reconcile(state,sample,now+120)
+    assert len(policy.view(state,now+120)["pending"]) == 1
+
+
 def briefing():
     now = stamp("2026-12-30T08:00")
     state, sample, _ = fresh_state(now)
@@ -329,7 +365,7 @@ with tempfile.TemporaryDirectory() as folder:
         os.environ.pop(k,None)
     import policy, storage, service, feed, bridge
     storage.prepare()
-    for check in (quiet_hours,historical,dedup,snoozing,reminders,failures,briefing,routing,triage):
+    for check in (quiet_hours,historical,dedup,snoozing,reminders,failures,closed_pane,archive_unknown,briefing,routing,triage):
         check()
     for check in (failed_tick,workspace_boundary,exclusive_lock,feed_boundary,inbox_pty,revocation,corruption):
         base = Path(folder)/check.__name__
