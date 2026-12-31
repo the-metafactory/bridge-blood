@@ -161,6 +161,21 @@ def archive_unknown():
     assert len(policy.view(state,now+120)["pending"]) == 1
 
 
+def archived_failure_stays_archived():
+    now = stamp("2026-12-30T08:00")
+    state, sample, row = fresh_state(now)
+    row.update(status="error",eligible=False,question=False)
+    policy.reconcile(state,sample,now+1)
+    source = sample["sources"][0]
+    source.update(rows=[],coverage="partial")
+    policy.reconcile(state,sample,now+60)
+    ref, = [r["ref"] for r in policy.view(state,now+60)["rows"] if r["kind"] == "failure"]
+    policy.apply(state,dict(action="archive",ref=ref,nonce=uuid.uuid4().hex),now+60)
+    source.update(rows=[row],coverage="ready")
+    policy.reconcile(state,sample,now+120)
+    assert not [r for r in policy.view(state,now+120)["rows"] if r["kind"] == "failure"]
+
+
 def briefing():
     now = stamp("2026-12-30T08:00")
     state, sample, _ = fresh_state(now)
@@ -365,7 +380,7 @@ with tempfile.TemporaryDirectory() as folder:
         os.environ.pop(k,None)
     import policy, storage, service, feed, bridge
     storage.prepare()
-    for check in (quiet_hours,historical,dedup,snoozing,reminders,failures,closed_pane,archive_unknown,briefing,routing,triage):
+    for check in (quiet_hours,historical,dedup,snoozing,reminders,failures,closed_pane,archive_unknown,archived_failure_stays_archived,briefing,routing,triage):
         check()
     for check in (failed_tick,workspace_boundary,exclusive_lock,feed_boundary,inbox_pty,revocation,corruption):
         base = Path(folder)/check.__name__
