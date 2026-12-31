@@ -199,14 +199,16 @@ priv fn interact(mut w: Workspace, pair: Pair, listener: i32) needs {
             let approving = approval_shown(w)
             let heading = if remote && columns > 0 { "${fit_cell("REMOTE · ${w.remote_server}",columns-1)}\x1b[K\r\n" } else { "" }
             let frame = screen(w, columns, height, color).replace("\n", "\x1b[K\r\n")
+            std.sys.Stdio.write_out("\x1b[H${heading}${frame}\x1b[K")?
             w.list_presented = visible && (w.page == .Inbox || w.page == .Cockpit) && terminal_fits(columns,height)
             w.job.shown = visible && w.page == .Job && terminal_fits(columns,height) && job_lines(w.job,columns-1).len() <= height
             w.control.presented = visible && w.page == .Control && control_fits(w.control,columns,height)
             w.nav_presented = visible && w.page == .Clients && terminal_fits(columns,height)
             w.composer.presented = visible && w.page == .Compose && composer_fits(w,columns,height)
-            // Discard before drawing. A key pressed once the screen is visible is an answer.
+            // The last code ends the frame. Send it after the discard, so a program that waits
+            // for a whole frame never sends a key that is then thrown away.
             if !approving && approval_shown(w) && discard_early_keys(mut poll)? { return }
-            std.sys.Stdio.write_out("\x1b[H${heading}${frame}\x1b[K\x1b[J")?
+            std.sys.Stdio.write_out("\x1b[J")?
             previous = dims
             pending = false
         }
