@@ -47,7 +47,7 @@ pub fn main() -> u8 {
             if reply(w, ["status", flag.clone()]).contains("fixture-secret") { return 4 }
         }
         let _ = terminal_keys(mut w, "ebpb")
-        if w.page != "list" || !w.recent.is_empty() || !w.recent_key.is_empty() { return 5 }
+        if w.page != .List || !w.recent.is_empty() || !w.recent_key.is_empty() { return 5 }
         0
     }
 }

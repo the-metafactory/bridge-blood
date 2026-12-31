@@ -43,16 +43,16 @@ test "a manual confirmation skips previously handled visible turns and leaves an
     assert w.watches.is_empty() && w.composer.key == recipient && highlighted(w) == recipient
     w.composer.approved = true
     let _ = confirm_delivery(mut w)
-    assert w.watches.len() == 1 && w.composer.key.is_empty() && w.page == "list"
+    assert w.watches.len() == 1 && w.composer.key.is_empty() && w.page == .List
     assert w.rows[w.selected].item.id == "draft" && w.watches[0].key == recipient
 }
 
 test "watches require a new, fresh report from exactly the same pane and foreground" {
-    let agent = Obs {id:"a", source:"rex", host:"Mini", state:"decision", foreground_name:"claude",
+    let agent = Obs {id:"a", source:"rex", host:"Mini", state:.Decision, foreground_name:"claude",
         foreground_pid:123, pane:Pane {session:"s",window:"w",block:"b"},updated_at:"2026-09-01T00:00:00Z"}
     let w = Workspace { now:timestamp("2026-09-01T00:10:00Z"),
         watches:[ReplyWatch { key:"key",target:agent.clone() }] }
-    let working = Obs {state:"working", updated_at:"2026-09-01T00:09:00Z", ..agent.clone()}
+    let working = Obs {state:.Working, updated_at:"2026-09-01T00:09:00Z", ..agent.clone()}
     for wrong in [Obs {cached:true,..working.clone()}, Obs {foreground_pid:124,..working.clone()},
         Obs {pane:Pane {window:"other",..agent.pane.clone()},..working.clone()},
         Obs {updated_at:"2026-09-01T00:02:00Z",..working.clone()},Obs {updated_at:"2026-09-01T00:11:00Z",..working.clone()}] {
@@ -64,7 +64,7 @@ test "watches require a new, fresh report from exactly the same pane and foregro
     track_resumption(mut w)
     assert w.watches[0].resumed
     w.watches = [ReplyWatch {key:"key",target:agent}]
-    let done = Obs {state:"review",detail:"Turn finished",..working}
+    let done = Obs {state:.Review,detail:"Turn finished",..working}
     w.all = [Work {key:"key",item:done.clone(),observations:[done.clone()]}]
     track_resumption(mut w)
     assert !w.watches[0].resumed && w.watches[0].newer_turn
@@ -227,7 +227,7 @@ priv fn reply_target(w: Workspace) -> Option<Obs> {
     if w.demo && row.item.id == "release" && !row.item.cached { return .Some(row.item.clone()) }
     if unique_pane(w).is_none() { return .None }
     for o in row.observations {
-        if o.source == "rex" && o.pending_questions && o.state == "decision" &&
+        if o.source == "rex" && o.pending_questions && o.state == .Decision &&
             o.foreground_pid > 0 && (o.foreground_name == "claude" || o.foreground_name == "codex") &&
             timestamp(o.updated_at) >= 0 { return .Some(o.clone()) }
     }
@@ -296,7 +296,8 @@ priv fn next_attention(w: Workspace) -> u64 {
             let o = row.item
             if o.cached || turn_finished(o) || reply_attempted(w,row) { continue }
             if kind == "review" && o.pane.block.is_empty() && o.source == "rex" { continue }
-            if o.state == kind || (kind == "notice" && is_notice(o)) { return idx }
+            let wanted = match kind { "decision" => o.state == .Decision, "review" => o.state == .Review, _ => is_notice(o) }
+            if wanted { return idx }
         }
     }
     w.selected
@@ -316,7 +317,7 @@ pub fn confirm_delivery(mut w: Workspace) -> str {
     w.watches.push(ReplyWatch {key:c.key.clone(),target:c.target.clone(),partial})
     w.composer = Composer {}
     clear_recent(mut w)
-    w.page = "list"
+    w.page = .List
     w.offset = 0
     w.selected = next_attention(w)
     if w.demo { return "Simulated · no message sent" }
@@ -337,7 +338,7 @@ pub fn track_resumption(mut w: Workspace) {
             let at = timestamp(o.updated_at)
             if !same_worker(o,watch.target) || at <= timestamp(watch.target.updated_at) ||
                 at > w.now || w.now-at >= 300000 { continue }
-            if o.state == "working" {
+            if o.state == .Working {
                 watch.resumed = true
                 w.notice = "Resumed · ${o.title}"
             } else if turn_finished(o) || o.pending_questions {
@@ -352,7 +353,7 @@ pub fn track_resumption(mut w: Workspace) {
 test "advance stays in visible order, bypasses completed deliveries and keeps deferred turns open" {
     let rows: Vec<Work> = []
     for id in ["first","second","third"] {
-        let o = Obs { source:"rex", id:id.clone(), state:"decision", pending_questions:true }
+        let o = Obs { source:"rex", id:id.clone(), state:.Decision, pending_questions:true }
         rows.push(Work {key:id.clone(),item:o.clone(),observations:[o.clone()]})
     }
     let w = Workspace {rows:move rows}

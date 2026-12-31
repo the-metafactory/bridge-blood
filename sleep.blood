@@ -116,13 +116,13 @@ test "sleep demo includes filtered work and transitions to unknown offline" {
 
 test "sleep trusts explicit roles, current Rex work and partial per-pane evidence only" {
     let w = Workspace { now: 300000 }
-    let fresh = Obs { source: "rex", host: "Laptop", id: "one", state: "working",
+    let fresh = Obs { source: "rex", host: "Laptop", id: "one", state: .Working,
         updated_at: "1970-01-01T00:00:01Z", title: "verified" }
-    let reading = Reading { source: "rex", host: "Laptop", coverage: "partial", items: [
+    let reading = Reading { source: "rex", host: "Laptop", coverage: .Partial, items: [
         fresh.clone(), Obs { id: "two", cached: true, ..fresh.clone() },
         Obs { id: "three", updated_at: "1970-01-01T00:00:00Z", ..fresh.clone() },
         Obs { id: "four", updated_at: "1970-01-01T00:10:00Z", ..fresh.clone() },
-        Obs { id: "five", state: "review", detail: "Turn finished", ..fresh },
+        Obs { id: "five", state: .Review, detail: "Turn finished", ..fresh },
     ] }
     replace_data(mut w, [reading.clone()])
     let unknown = std.json.Value.parse(reply(w, ["sleep"]))?
@@ -165,7 +165,7 @@ priv fn sleep_item(w: Workspace, row: Work, now: i64) -> SleepItem {
     let item = SleepItem { obs: row.item.clone() }
     let found = false
     for o in row.observations {
-        if o.source != "rex" || o.state != "working" { continue }
+        if o.source != "rex" || o.state != .Working { continue }
         if found {
             item.reason = "Multiple execution observations"
             return item
@@ -176,7 +176,7 @@ priv fn sleep_item(w: Workspace, row: Work, now: i64) -> SleepItem {
     let at = timestamp(item.obs.updated_at)
     if at >= 0 && at <= now { item.age = now - at }
     if item.obs.cached || row.item.cached { item.reason = "Cached"; return item }
-    if !found || row.item.state != "working" { item.reason = "Activity unconfirmed"; return item }
+    if !found || row.item.state != .Working { item.reason = "Activity unconfirmed"; return item }
     if !w.demo && (item.age < 0 || item.age >= 300000 || at > w.now || w.now > now) {
         item.reason = "Stale or unknown activity time"
         return item
@@ -187,7 +187,7 @@ priv fn sleep_item(w: Workspace, row: Work, now: i64) -> SleepItem {
         for record in source.items {
             if record.id != item.obs.id { continue }
             matches += 1
-            if source.coverage == "ready" || source.coverage == "partial" {
+            if source.coverage == .Ready || source.coverage == .Partial {
                 item.role = sleep_role(w, source)
             }
         }
@@ -207,8 +207,8 @@ priv fn sleep_report(w: Workspace, now: i64) -> SleepReport {
     for source in w.data {
         if source.source != "rex" || sleep_role(w, source) != "laptop" { continue }
         laptop = true
-        if source.coverage != "ready" {
-            report.gaps.push(clean("Laptop Rex · ${source.coverage} · ${source.message}"))
+        if source.coverage != .Ready {
+            report.gaps.push(clean("Laptop Rex · ${source.coverage.name()} · ${source.message}"))
         }
     }
     if !laptop { report.gaps.push("Laptop Rex not configured or missing") }
@@ -221,15 +221,15 @@ priv fn sleep_report(w: Workspace, now: i64) -> SleepReport {
             if role == "laptop" { continue }
             if role != "mini" { report.gaps.push("Local Rex role unconfirmed") }
         }
-        if source.coverage != "ready" {
-            report.gaps.push(clean("${source.host} ${source.source} · ${source.coverage}"))
+        if source.coverage != .Ready {
+            report.gaps.push(clean("${source.host} ${source.source} · ${source.coverage.name()}"))
         }
     }
     let context = context_counts(w.all)
     if context.unknown > 0 { report.gaps.push("${context.unknown} Soma sessions with unknown activity") }
     let work: Vec<SleepEvidence> = []
     for row in w.all {
-        if is_context(row) || row.item.state == "archived" || turn_finished(row.item) { continue }
+        if is_context(row) || row.item.state == .Archived || turn_finished(row.item) { continue }
         let item = sleep_item(w, row, now)
         let evidence = SleepEvidence { key: row.key.clone() }
         if item.reason.is_empty() {
@@ -301,9 +301,9 @@ priv fn sleep_json(w: Workspace, now: i64) -> str {
 test "sleep shows unavailable laptop explanations before long unknown lists" {
     let w = workspace(false)
     replace_data(mut w, [
-        Reading { source: "rex", execution_role: "mini", coverage: "ready",
-            items: [Obs { source: "rex", state: "limited", title: "uncertain" }] },
-        Reading { source: "rex", host: "Laptop", execution_role: "laptop", coverage: "unavailable",
+        Reading { source: "rex", execution_role: "mini", coverage: .Ready,
+            items: [Obs { source: "rex", state: .Limited, title: "uncertain" }] },
+        Reading { source: "rex", host: "Laptop", execution_role: "laptop", coverage: .Unavailable,
             message: "Connected viewer only" },
     ])
     assert sleep_lines(w)[1].contains("Connected viewer only")

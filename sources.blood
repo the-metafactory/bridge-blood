@@ -15,7 +15,7 @@ pub fn run_capture(program: str, args: Vec<str>, timeout_ns: u64) -> str needs {
 pub fn jtext(c: std.json.Cursor, k: str) -> str { c.str_or(k, "") ?? "" }
 
 pub fn unavailable(host: str, source: str) -> Reading {
-    Reading { host: host.clone(), source: source.clone(), coverage: "unavailable", message: "No valid $source reading" }
+    Reading { host: host.clone(), source: source.clone(), coverage: .Unavailable, message: "No valid $source reading" }
 }
 
 pub fn valid_document(body: str) -> bool {
@@ -34,7 +34,7 @@ pub fn soma_snapshot(host: str, body: str, now: i64) -> Reading {
     if !valid_document(body) { return bad }
     let root = std.json.Cursor.new(body)
     let sessions = root.field("sessions") ?? return bad
-    let reading = Reading { source:"soma", host:host.clone(), coverage:"ready", message:"Session metadata" }
+    let reading = Reading { source:"soma", host:host.clone(), coverage:.Ready, message:"Session metadata" }
     let invalid:u64 = 0
     let old:u64 = 0
     loop {
@@ -53,18 +53,18 @@ pub fn soma_snapshot(host: str, body: str, now: i64) -> Reading {
         let waiting = phase == "waiting"
         if !waiting && now - at >= 259200000 { old += 1; continue }
         reading.items.push(Obs { source:"soma", host:host.clone(), id:id.clone(), session_id:move id,
-            agent:move agent, title:move task, project:"Unlinked", state:if waiting { "waiting" } else { "limited" },
+            agent:move agent, title:move task, project:"Unlinked", state:if waiting { .Waiting } else { .Limited },
             detail:"Session $phase · outcome unknown", soma_phase:move phase, updated_at:move updated })
     }
     if old > 0 { reading.message.push(" · $old older omitted") }
     if invalid > 0 { reading.message.push(" · $invalid invalid") }
-    if invalid + old + reading.items.len() > 0 { reading.coverage = "partial" }
+    if invalid + old + reading.items.len() > 0 { reading.coverage = .Partial }
     reading
 }
 
 test "Soma metadata separates invalid and empty registries" {
-    assert soma_snapshot("m", "{}", 0).coverage == "unavailable"
-    assert soma_snapshot("m", r#"{"sessions":{}}"#, 0).coverage == "ready"
+    assert soma_snapshot("m", "{}", 0).coverage == .Unavailable
+    assert soma_snapshot("m", r#"{"sessions":{}}"#, 0).coverage == .Ready
 }
 
 priv fn valid_key(s: str) -> bool {
@@ -94,7 +94,7 @@ pub fn ranger_snapshot(host: str, body: str, now: i64) -> Reading {
     if at < 0 { return bad }
     let v1 = (root.u64_or("liveWorkVersion", 0) ?? 0) == 1
     let legacy = (root.opt_field("liveWorkVersion") ?? .None).is_none()
-    let reading = Reading { source:"ranger", host:host.clone(), coverage:if v1 {"ready"} else {"partial"},
+    let reading = Reading { source:"ranger", host:host.clone(), coverage:if v1 { .Ready } else { .Partial },
         message:if v1 {"Live work v1"} else {"Basic cards only, no live work v1"} }
     let subjects = Set.new<str>()
     let attempts = Map.new<str,u64>()
@@ -109,7 +109,7 @@ pub fn ranger_snapshot(host: str, body: str, now: i64) -> Reading {
             let node = jtext(card,"nodeId")
             let status = jtext(card,"status")
             if repo.trim() == "" || node.trim() == "" || status.trim() == "" {
-                reading.coverage = "partial"
+                reading.coverage = .Partial
                 continue
             }
             let subject = std.json.encode<Vec<str>>([repo.clone(),node.clone()])
@@ -127,7 +127,7 @@ pub fn ranger_snapshot(host: str, body: str, now: i64) -> Reading {
             let key:Vec<str> = [list.clone(), repo.clone(), node.clone()]
             let obs = Obs { ranger: ranger_target(card,list), source:"ranger", host:host.clone(), id:std.json.encode(key),
                 project:clean(repo), agent:"Ranger", title:clean("#$node ${jtext(card,"title")}"),
-                state:"limited", detail:clean("$status · ownership unknown") }
+                state:.Limited, detail:clean("$status · ownership unknown") }
             if v1 && valid_key(attempt) && valid_key(session) && fresh &&
                 (!has(card,"lastEvidenceAt") || event >= 0 && event <= at) &&
                 (!has(card,"startedAt") || start >= 0 && start <= at && (event < 0 || start <= event)) {
@@ -137,16 +137,16 @@ pub fn ranger_snapshot(host: str, body: str, now: i64) -> Reading {
                     let prior:Vec<str> = ["current",repo.clone(),node.clone(),attempt.clone()]
                     if merge && !current && status == "awaiting-merge" && wait == "principal" &&
                       prev.session_id == session && prev.id == std.json.encode(prior) {
-                        prev.state = "decision"
+                        prev.state = .Decision
                         prev.detail = "Awaiting merge · needs you"
                         let _ = reading.items.replace(idx,move prev) ?? return bad
                         continue
                     }
-                    prev.state = "limited"
+                    prev.state = .Limited
                     prev.monitor_status = ""
                     prev.detail = "Conflicting attempt"
                     let _ = reading.items.replace(idx,move prev) ?? return bad
-                    reading.coverage = "partial"
+                    reading.coverage = .Partial
                 } else {
                     attempts.insert(attempt.clone(),reading.items.len())
                     key.push(attempt.clone())
@@ -158,17 +158,17 @@ pub fn ranger_snapshot(host: str, body: str, now: i64) -> Reading {
                     if current && wait == "principal" && status == "awaiting-merge" {
                         let _ = merges.insert(move attempt)
                     } else if !current && !subjects.contains(subject) && wait == "principal" && notice {
-                        obs.state = "decision"
+                        obs.state = .Decision
                         obs.detail = "$status · needs you"
                     } else if current && wait == "other" {
-                        obs.state = "waiting"
+                        obs.state = .Waiting
                         obs.detail = clean("$status · external wait")
                     } else if active && !has(card,"waitingOn") && event >= 0 {
                         obs.monitor_active = !stale
-                        if now-event >= 259200000 { obs.state = "dormant" }
-                        else if !stale && now-event < 300000 { obs.state = "working" }
-                        obs.detail = if obs.state == "working" { status.clone() } else { "No fresh activity" }
-                    } else { reading.coverage = "partial" }
+                        if now-event >= 259200000 { obs.state = .Dormant }
+                        else if !stale && now-event < 300000 { obs.state = .Working }
+                        obs.detail = if obs.state == .Working { status.clone() } else { "No fresh activity" }
+                    } else { reading.coverage = .Partial }
                 }
             } else if legacy && !current && notice && fresh && !stale {
                 obs.notice_status = status.clone()
@@ -177,23 +177,23 @@ pub fn ranger_snapshot(host: str, body: str, now: i64) -> Reading {
                     obs.notice_reason = text[0..text.floor_char_boundary(std.num.min(text.len(),320))].clone()
                 }
             } else if legacy && active && !has(card,"waitingOn") && fresh && has(card,"stale") {
-                if !stale { obs.state = "working" }
+                if !stale { obs.state = .Working }
                 obs.detail = "$status · unlinked dashboard card"
-            } else { reading.coverage = "partial" }
+            } else { reading.coverage = .Partial }
             reading.items.push(move obs)
         }
     }
-    if merges.len() > 0 { reading.coverage = "partial" }
-    if v1 && reading.coverage == "partial" { reading.message = "Incomplete or conflicting activity" }
+    if merges.len() > 0 { reading.coverage = .Partial }
+    if v1 && reading.coverage == .Partial { reading.message = "Incomplete or conflicting activity" }
     reading
 }
 
 test "Ranger basic notice cannot assert a decision" {
     let body = r#"{"generatedAt":"2026-01-01T00:00:00Z","refreshError":null,"current":[],"needsYou":[{"repo":"r","nodeId":"1","status":"parked","reason":{"detail":"Hold"}}]}"#
     let reading = ranger_snapshot("m",body,timestamp("2026-01-01T00:00:00Z"))
-    assert reading.coverage == "partial"
+    assert reading.coverage == .Partial
     assert reading.items[0].notice_reason == "Hold"
-    assert reading.items[0].state == "limited"
+    assert reading.items[0].state == .Limited
 }
 
 priv fn read_soma(host: str) -> Reading needs {std.sys.Fs,std.sys.Env,std.sys.Clock} {
@@ -231,18 +231,18 @@ test "Ranger versioned merge requires matching subject and session" {
     let body = r#"{"generatedAt":"2026-01-01T00:00:00Z","liveWorkVersion":1,"refreshError":null,"current":[{"repo":"a","nodeId":"2","status":"awaiting-merge","waitingOn":"principal","attemptId":"A","sessionId":"B"}],"needsYou":[{"repo":"a","nodeId":"2","status":"awaiting-merge","waitingOn":"principal","attemptId":"A","sessionId":"B"}]}"#
     let at = timestamp("2026-01-01T00:00:00Z")
     let result = ranger_snapshot("m",body,at)
-    assert result.items.len() == 1 && result.items[0].state == "decision"
+    assert result.items.len() == 1 && result.items[0].state == .Decision
     let mismatch = body.replace(r#""B"}],"needsYou""#,r#""X"}],"needsYou""#)
     let conflict = ranger_snapshot("m",mismatch,at)
-    assert conflict.coverage == "partial" && conflict.items[0].state == "limited"
-    assert ranger_snapshot("m",body,at+300000).coverage == "unavailable"
-    assert ranger_snapshot("m",body,at-1).coverage == "unavailable"
+    assert conflict.coverage == .Partial && conflict.items[0].state == .Limited
+    assert ranger_snapshot("m",body,at+300000).coverage == .Unavailable
+    assert ranger_snapshot("m",body,at-1).coverage == .Unavailable
 }
 
 test "Soma preserves old explicit waits and omits inactive sessions" {
     let body = r#"{"sessions":{"a":{"phase":"waiting","sessionUUID":"x","substrate":"cli","task":"Example","updatedAt":"2026-01-01T00:00:00Z"}}}"#
     let at = timestamp("2026-01-01T00:00:00Z") + 259200000
-    assert soma_snapshot("m",body,at).items[0].state == "waiting"
+    assert soma_snapshot("m",body,at).items[0].state == .Waiting
     assert soma_snapshot("m",body.replace("waiting","idle"),at).items.is_empty()
 }
 
@@ -259,8 +259,8 @@ test "Ranger distinguishes ongoing work with old evidence from an explicit wait"
     let body = r#"{"generatedAt":"2026-01-01T01:00:00Z","liveWorkVersion":1,"refreshError":null,"current":[{"repo":"a","nodeId":"2","status":"running","attemptId":"A","sessionId":"B","lastEvidenceAt":"2026-01-01T00:00:00Z","stale":false}],"needsYou":[]}"#
     let now = timestamp("2026-01-01T01:00:00Z")
     let row = ranger_snapshot("m",body,now).items[0].clone()
-    assert row.monitor_active && row.state == "limited"
+    assert row.monitor_active && row.state == .Limited
     let wait = ranger_snapshot("m",body.replace(r#""stale":false"#,r#""stale":false,"waitingOn":"other""#),now)
-    assert !wait.items[0].monitor_active && wait.items[0].state == "waiting"
+    assert !wait.items[0].monitor_active && wait.items[0].state == .Waiting
     assert !ranger_snapshot("m",body.replace("false","true"),now).items[0].monitor_active
 }

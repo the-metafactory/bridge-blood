@@ -3,14 +3,14 @@ namespace bridge_blood
 test "recent detail is local to the highlight and back or refresh clears its text" {
     let w = workspace(true)
     key(mut w, "\r")
-    assert w.page == "detail"
+    assert w.page == .Detail
     assert std.text.join(recent_lines(w, w.rows[0], 80), " ").contains("Simulated conversation")
     key(mut w, "p")
     assert w.pin == highlighted(w)
     key(mut w, "e")
-    assert w.page == "evidence"
+    assert w.page == .Evidence
     key(mut w, "b")
-    assert w.page == "detail"
+    assert w.page == .Detail
     w.recent_key = highlighted(w)
     w.recent = ["excerpt-marker"]
     for command in ["status", "inspect", "selected", "sleep"] {
@@ -20,7 +20,7 @@ test "recent detail is local to the highlight and back or refresh clears its tex
     assert w.recent.is_empty() && w.recent_key.is_empty()
     w.recent = ["excerpt-marker"]
     key(mut w, "b")
-    assert w.page == "list" && w.recent.is_empty()
+    assert w.page == .List && w.recent.is_empty()
 }
 
 test "recent terminal output is bounded, cleaned, and never leaks into other details" {
@@ -129,7 +129,7 @@ return {session=sid,block=bid,pid=rex.args.pid,text=text,at=rex.args.at}
 
 priv fn load_recent(mut w: Workspace) needs {std.sys.Process, std.sys.Env, std.sys.Clock} {
     clear_recent(mut w)
-    if w.page != "detail" { return }
+    if w.page != .Detail { return }
     let .Some(p) = unique_pane(w) else { return }
     if p.block == (std.os.env("REX_BLOCK") ?? "") { return }
     let pid: u64 = 0
@@ -159,7 +159,7 @@ priv fn verified_excerpt(p: Pane, pid: u64, name: str, turn: str) -> Vec<str>
 
 pub fn recent_lines(w: Workspace, row: Work, width: u64) -> Vec<str> {
     let lines: Vec<str> = []
-    if w.page != "detail" || row.key != highlighted(w) || row.item.cached { return lines }
+    if w.page != .Detail || row.key != highlighted(w) || row.item.cached { return lines }
     if w.demo {
         let pane = for o in row.observations {
             if o.source == "rex" && !o.cached && !o.pane.block.is_empty() { break o.pane.block.clone() }

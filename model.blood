@@ -14,6 +14,35 @@ pub struct Pane {
     pub block: str = "",
 }
 
+// Names appear in JSON output, and the monitor reads them.
+@derive(Copy, Eq)
+pub enum WorkState { Decision, Review, Working, Waiting, Limited, Dormant, Archived, Idle }
+
+pub fn WorkState.name(value: WorkState) -> str {
+    match value {
+        .Decision => "decision",
+        .Review => "review",
+        .Working => "working",
+        .Waiting => "waiting",
+        .Limited => "limited",
+        .Dormant => "dormant",
+        .Archived => "archived",
+        .Idle => "idle",
+    }
+}
+
+@derive(Copy, Eq)
+pub enum Coverage { Ready, Partial, Unavailable, Offline }
+
+pub fn Coverage.name(value: Coverage) -> str {
+    match value {
+        .Ready => "ready",
+        .Partial => "partial",
+        .Unavailable => "unavailable",
+        .Offline => "offline",
+    }
+}
+
 pub struct Obs {
     pub ranger: RangerTarget = RangerTarget {},
     pub monitor_active:bool = false,
@@ -29,7 +58,7 @@ pub struct Obs {
     pub directory:str = "",
     pub project: str = "",
     pub agent: str = "",
-    pub state: str = "",
+    pub state: WorkState = .Limited,
     pub detail: str = "",
     pub updated_at: str = "",
     pub work_id: str = "",
@@ -48,7 +77,7 @@ pub struct Reading {
     pub execution_role: str = "",
     pub host: str = "",
     pub source: str = "",
-    pub coverage: str = "",
+    pub coverage: Coverage = .Partial,
     pub message: str = "",
     pub items: Vec<Obs> = [],
 }
@@ -76,6 +105,12 @@ pub struct Context {
     pub unknown: u64 = 0,
 }
 
+@derive(Copy, Eq)
+pub enum Page {
+    List, Detail, Compose, Clients, Sleep, Inbox, Search, Filters, Evidence,
+    Control, Alert, Job, Followups, Sources, History, Cockpit,
+}
+
 pub struct Workspace {
     pub job: JobProposal = JobProposal {},
     pub remote_server: str = "",
@@ -83,7 +118,7 @@ pub struct Workspace {
     pub remote_alert:bool = false,
     pub remote_ref:str = "",
     pub actions_only:bool = false,
-    pub return_page:str = "",
+    pub return_page:Option<Page> = .None,
     pub inbox_previous:str = "",
     pub inbox_banner:str = "",
     pub inbox_rows:Vec<str> = [],
@@ -117,7 +152,7 @@ pub struct Workspace {
     pub old_finished: u64 = 0,
     pub show_finished: bool = false,
     pub previous_show_finished: bool = false,
-    pub page: str = "list",
+    pub page: Page = .List,
     pub notice: str = "",
     pub offset: u64 = 0,
     pub cursor: u64 = 0,
@@ -129,4 +164,13 @@ pub struct Workspace {
     pub previous_key: str = "",
     pub previous_expanded: bool = false,
     pub dirty: bool = false,
+}
+
+test "names in JSON output stay fixed" {
+    let states:Vec<WorkState> = [.Decision,.Review,.Working,.Waiting,.Limited,.Dormant,.Archived,.Idle]
+    let names = states.map { s => s.name() }
+    assert std.text.join(names," ") == "decision review working waiting limited dormant archived idle"
+    let coverage:Vec<Coverage> = [.Ready,.Partial,.Unavailable,.Offline]
+    let words = coverage.map { c => c.name() }
+    assert std.text.join(words," ") == "ready partial unavailable offline"
 }
