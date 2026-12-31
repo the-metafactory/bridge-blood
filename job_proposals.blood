@@ -15,16 +15,21 @@ priv fn propose_job(mut w:Workspace,args:Vec<str>) -> bool
 }
 
 priv fn job_lines(job:JobProposal,width:u64) -> Vec<str> {
-    let lines:Vec<str> = ["IVY PROPOSAL · LOCAL CODEX",""]
+    let heading = if from_inbox(job) { "INBOX PROPOSAL" } else { "IVY PROPOSAL" }
+    let lines:Vec<str> = ["$heading · LOCAL CODEX",""]
     for line in proposal_summary(job).lines() { detail_wrap(mut lines,line,width) }
     lines.push("")
-    lines.push("y start once · b cancel")
+    if is_delegation(job) {
+        detail_wrap(mut lines,"No secrets · task visible in process arguments",width)
+        detail_wrap(mut lines,"Task · ${job.assignment}",width)
+    }
+    lines.push(if job.editing { "Enter preview · Esc cancel" } else { "y start once · b cancel" })
     lines
 }
 
 priv fn job_screen(job:JobProposal,width:u64,height:u64) -> str {
     let lines = job_lines(job,width)
-    if lines.len() > height { lines = ["Enlarge terminal · b cancel"] }
+    if lines.len() > height { lines = ["Enlarge terminal · Esc cancel"] }
     if lines.len() < height {
         lines.reserve(height-lines.len())
         while lines.len() < height { lines.push("") }
@@ -32,14 +37,49 @@ priv fn job_screen(job:JobProposal,width:u64,height:u64) -> str {
     std.text.join(lines,"\n")
 }
 
+priv fn edit_assignment(mut job:JobProposal,input:str) needs {std.sys.Clock} {
+    if input == "\r" || input == "\n" {
+        let task = clean(job.assignment)
+        if !job.shown || task.is_empty() { return }
+        job.assignment = move task
+        job.editing = false
+        job.shown = false
+        job.expires = std.sys.Clock.now()+60000000000
+    } else {
+        job.assignment = edit_query(job.assignment,input,240)
+    }
+}
+
 priv fn job_key(mut w:Workspace,input:str) -> str needs {std.sys.Fs,std.os.Libc,std.sys.Env,std.sys.Process,std.sys.Clock} {
     if input == "\x03" || input == "\x04" { return "quit" }
+    if w.job.editing && input != "\x1b" {
+        edit_assignment(mut w.job,input)
+        return "draw"
+    }
     if input == "b" || input == "\x1b" {
         w.notice = "Cancelled. Nothing started."
     } else if input == "y" && w.job.shown && !w.demo {
-        w.notice = dispatch_job(w.job).message
+        w.notice = if from_inbox(w.job) && !alert_job_ready(w) {
+            "Alert or project changed. Nothing started."
+        } else { dispatch_job(w.job).message }
     } else { return "draw" }
+    if from_inbox(w.job) {
+        w.page = .Inbox
+        read_inbox(mut w)
+        w.inbox_message = w.notice.clone()
+        w.notice = ""
+    } else { w.page = .List }
     w.job = JobProposal {}
-    w.page = .List
     "draw"
+}
+
+test "assignment preview needs a new approval screen" {
+    provide {std.sys.Host,std.os.Libc} {
+        let job = JobProposal {editing:true,alert_ref:"alert",assignment:"Inspect changes"}
+        edit_assignment(mut job,"\r")
+        assert job.editing
+        job.shown = true
+        edit_assignment(mut job,"\r")
+        assert !job.editing && !job.shown && job.assignment == "Inspect changes"
+    }
 }
