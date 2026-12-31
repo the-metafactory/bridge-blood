@@ -6,7 +6,10 @@ A native terminal workspace for seeing which agent sessions need a decision, wha
 
 Run `bridge_blood` in a terminal, or `bridge_blood desk --demo` to try it with synthetic work. **W** switches between the desk and classic list. `bridge_blood start` opens the classic list directly. Paired live launches open the desk. At 73 columns or wider the queue sits alongside the selected conversation. Narrow terminals show one conversation at a time.
 
-The header counts visible work across projects. The project strip puts pending decisions first and shows the highest-priority activity for each project that fits. **P** opens the full project view. In the session list, the first line shows status and project. The second shows the reported task, falling back to the Rex label or available details. The selected task and pending questions stay above the conversation as you scroll.\n\n| Key | Action |\n|---|---|
+The header counts visible work across projects. The project strip puts pending decisions first and shows the highest-priority activity for each project that fits. **P** opens the full project view. In the session list, the first line shows status, project and agent as space allows. The second shows the reported task, falling back to the Rex label or available details. The selected task and pending questions stay above the conversation as you scroll.
+
+| Key | Action |
+|---|---|
 | **j/k**, arrows | Select a row. The right pane reads up to 100 recent lines from a verified Codex or Claude terminal. |
 | **K/J**, **G** | Scroll back or forward, then return to live updates. The selected pane is sampled every two seconds while browsing. Inventory refreshes roughly every 20 seconds. Scrollback and editing pause automatic updates. |
 | **Enter** | Follow the footer to open details, resume a saved answer, or draft a reply to a detected question. Enter advances through the questions, then presents the exact outgoing message. On the local Codex queue preview press Enter again to approve once. **b** cancels the preview. |

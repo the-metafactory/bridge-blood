@@ -142,7 +142,11 @@ priv fn desk_screen(w:Workspace,width:u64,height:u64,color:bool) -> str {
         }
         if i < layout.summary.len() {
             let text = layout.summary[i]
-            let shade:u64 = if text == "YOUR DECISION" || text == "WHAT NEEDS ATTENTION" { 215 } else if text.starts_with("RECENT CONVERSATION") { 115 } else { 252 }
+            let shade:u64 = match text {
+                "YOUR DECISION" | "WHAT NEEDS ATTENTION" => 215,
+                "RECENT CONVERSATION" | "CONVERSATION · G live" => 115,
+                _ => 252,
+            }
             line.push(decorate(fit_cell(text,right),shade,color))
         } else {
             let at = start+i-layout.summary.len()
