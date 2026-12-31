@@ -1,5 +1,5 @@
 """Pure incident transitions. Times are UTC seconds except source evidence (ms)."""
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 import hashlib
 import json
@@ -9,6 +9,7 @@ import daily
 
 ZONE = ZoneInfo("Europe/Zurich")
 START_HOUR, END_HOUR = 8, 18
+EVENING = (17, 30)
 URGENT = {"question", "failure", "decision"}
 # These describe a live subject. Outcomes such as a failure outlive their pane.
 NEEDS_SUBJECT = {"question", "decision", "notice", "silent", "gap"}
@@ -263,11 +264,20 @@ def reconcile(state, sample, now):
     schedule(state, now, sample)
 
 
+def digest_window(here):
+    midnight = here.replace(hour=0, minute=0, second=0, microsecond=0)
+    evening = midnight.replace(hour=EVENING[0], minute=EVENING[1])
+    if here >= evening:
+        return "evening", midnight, midnight.replace(hour=START_HOUR) + timedelta(days=1)
+    return "morning", evening - timedelta(days=1), evening
+
+
 def schedule(state, now, sample):
     here = local(now)
     if not daytime(now):
         return
-    slot = "evening" if (here.hour, here.minute) >= (17, 30) else "morning"
+    window = digest_window(here)
+    slot = window[0]
     key = here.date().isoformat() + "-" + slot
     if state.get("slot") == key:
         return
@@ -275,7 +285,7 @@ def schedule(state, now, sample):
     rows = [i for i in state["incidents"].values() if i["open"] and unmuted(i, now)
             and (i["changed"] > since or i["kind"] == "gap"
             or (slot == "morning" and i["kind"] in URGENT))]
-    report = daily.build(state, sample, here, slot == "evening", clean=clean, unmuted=unmuted, actions=NEXT)
+    report = daily.build(state, sample, here, window, clean=clean, unmuted=unmuted, actions=NEXT)
     state.update(slot=key, briefed=now, digest=dict(key=key, at=now, ids=[i["id"] for i in rows], daily=report))
 
 

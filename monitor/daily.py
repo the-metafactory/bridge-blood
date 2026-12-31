@@ -1,6 +1,5 @@
 """A bounded, point-in-time briefing for each scheduled digest."""
 from collections import Counter, defaultdict
-from datetime import timedelta
 from typing import NamedTuple
 
 
@@ -31,9 +30,8 @@ def activity(sample, incidents, start, now):
     return groups
 
 
-def build(state, sample, here, evening, *, clean, unmuted, actions):
-    midnight = here.replace(hour=0, minute=0, second=0, microsecond=0)
-    start = midnight if evening else midnight - timedelta(hours=6, minutes=30)
+def build(state, sample, here, window, *, clean, unmuted, actions):
+    slot, start, expiry = window
     now = int(here.timestamp())
     incidents = state["incidents"].values()
     groups = activity(sample, incidents, start.timestamp(), now)
@@ -56,14 +54,13 @@ def build(state, sample, here, evening, *, clean, unmuted, actions):
     order = {kind: index for index, kind in enumerate(actions)}
     priorities.sort(key=lambda i: (order.get(i["kind"],len(order)), i["opened"], i["id"]))
     names = list(dict.fromkeys([project(i.get("link", {})) for i in priorities] + sorted(groups)))
-    heading = "Evening summary" if evening else "Morning plan"
+    heading = "Evening summary" if slot == "evening" else "Morning plan"
     decisions = sum(group["pending decisions"] for group in groups.values())
     header = [f"{heading} · {here:%Y-%m-%d %H:%M} Zurich",
               "Snapshot · recheck the inbox before acting",
               f"Pending decisions · {decisions} / Acknowledged or snoozed · {muted}",
               f"Coverage gaps · {gaps} / Unknown · {unknown}"]
     brief = Briefing(header, names, groups, priorities, start.strftime("%d %b %H:%M"))
-    expiry = midnight + timedelta(days=1, hours=8) if evening else midnight.replace(hour=17,minute=30)
     return dict(until=int(expiry.timestamp()), local=render(brief,actions,clean,remote=False),
                 receiver=render(brief,actions,clean,remote=True))
 

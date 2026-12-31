@@ -40,6 +40,7 @@ def schedule(day):
     assert "pending decisions 1" in text and "working 1" in text and "/secret/three" in text
     remote = policy.view(state,morning,True)
     assert remote["dailyUntil"] == evening
+    assert "since "+("28 Mar" if day.endswith("03-29") else "24 Oct")+" 17:30" in text
     assert "Project 1" in str(remote["daily"]) and "private-" not in str(remote) and "/secret/" not in str(remote)
     row.update(question=False,at=(morning+60)*1000,state="review")
     policy.reconcile(state,sample,morning+60)
@@ -59,7 +60,7 @@ def disconnected_priority():
     now = stamp("2026-07-01T08:00")
     incident = dict(kind="disconnected",known=True,open=True,ack=False,until=0,id="f"*32,
                     opened=now,title="private-title",link=dict(project="/secret"))
-    report = daily.build(dict(incidents={"id":incident}),dict(sources=[]),policy.local(now),False,
+    report = daily.build(dict(incidents={"id":incident}),dict(sources=[]),policy.local(now),policy.digest_window(policy.local(now)),
                          clean=policy.clean,unmuted=policy.unmuted,actions=policy.NEXT)
     assert "Check Rex coverage" in str(report["receiver"])
     assert "private-title" not in str(report["receiver"]) and "/secret" not in str(report["receiver"])
