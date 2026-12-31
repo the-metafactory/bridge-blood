@@ -209,6 +209,11 @@ def close_missing(state, sample, now):
 
 WATCH_TTL = 86400
 MISS_DELAY = 55
+WATCHED = {"working", "blocked"}
+
+
+def current_report(row, now):
+    return bool(row["status"]) and 0 < row["at"] <= now*1000
 
 
 def watch_scope(src):
@@ -225,8 +230,7 @@ def record_watches(watches, sample, now):
         rows = {r["id"]: r for r in src["rows"]}
         current[scope] = src, rows
         for row in rows.values():
-            if (row["status"] not in ("working", "blocked") or not row["pid"]
-                    or not 0 < row["at"] <= now*1000):
+            if row["status"] not in WATCHED or not row["pid"] or not current_report(row, now):
                 continue
             key = token(scope, row["id"], row["pid"])
             watches[key] = dict(scope=scope, pane=row["id"], pid=row["pid"],
@@ -249,8 +253,8 @@ def agent_facts(state, sample, now):
         row = rows.get(watch["pane"])
         if row and row["pid"] == watch["pid"]:
             watch.pop("missing", None)
-            if row["status"] and 0 < row["at"] <= now*1000:
-                if row["status"] not in ("working", "blocked"):
+            if current_report(row, now):
+                if row["status"] not in WATCHED:
                     del watches[key]
                 yield subject, "", "", "", {}
             continue
