@@ -10,6 +10,7 @@ PRIORITY = {
     "ready": "Read and verify the review",
     "overdue": "Check reviewer progress",
     "interrupted": "Inspect the interrupted turn",
+    "disconnected": "Check Rex coverage and the worker session",
     "silent": "Check worker activity",
     "notice": "Check worker ownership",
 }

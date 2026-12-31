@@ -52,6 +52,16 @@ def schedule(day):
     return remote
 
 
+def disconnected_priority():
+    import daily
+    now = stamp("2026-07-01T08:00")
+    incident = dict(kind="disconnected",known=True,open=True,ack=False,until=0,id="f"*32,
+                    opened=now,title="private-title",link=dict(project="/secret"))
+    report = daily.build(dict(incidents={"id":incident}),dict(sources=[]),policy.local(now),False,policy.clean)
+    assert "Check Rex coverage" in str(report["receiver"])
+    assert "private-title" not in str(report["receiver"]) and "/secret" not in str(report["receiver"])
+
+
 def surfaces(remote):
     storage.prepare()
     def command(*args):
@@ -87,6 +97,7 @@ with tempfile.TemporaryDirectory() as folder:
     for key in ("BRIDGE_INSTANCE","BRIDGE_LAPTOP_REX","BRIDGE_EXPECT_PAIR"):
         os.environ.pop(key,None)
     import policy,storage
+    disconnected_priority()
     schedule("2026-03-29")
     surfaces(schedule("2026-10-25"))
     print("PASS · morning, evening, DST, project activity, privacy, cache, CLI and terminal")
