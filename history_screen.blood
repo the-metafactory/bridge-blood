@@ -56,7 +56,7 @@ priv fn history_screen(w:Workspace,width:u64,height:u64,color:bool) -> str {
         let at = i+w.offset
         out.push(if at < lines.len() { lines[at].clone() } else { "" })
     }
-    let help = if w.page == "alert" { if w.cockpit.inside { "j/k scroll  b project" } else { "j/k scroll  b inbox" } } else { "r recheck  u follow-ups  b back" }
+    let help = if w.page == "alert" { "j/k scroll  ${origin_help(w)}" } else { "r recheck  u follow-ups  b back" }
     out.push(decorate(help,115,color))
     std.text.join(out,"\n")
 }

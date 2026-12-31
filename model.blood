@@ -80,7 +80,7 @@ pub struct Workspace {
     pub remote_alert:bool = false,
     pub remote_ref:str = "",
     pub actions_only:bool = false,
-    pub from_inbox:bool = false,
+    pub return_page:str = "",
     pub inbox_previous:str = "",
     pub inbox_banner:str = "",
     pub inbox_rows:Vec<str> = [],

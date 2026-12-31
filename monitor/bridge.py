@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import time
+import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import collector
@@ -126,6 +127,16 @@ def update_mini(name, args):
             state["notify"] = args.mode == "on"
 
 
+def workspace_key(server):
+    server = str(uuid.UUID(server))
+    with lock("sample.lock"):
+        receiver = read("receiver.json", {})
+        if not receiver.get("host"):
+            raise ValueError("Pair the receiver first")
+        device_key("workspace")
+        save("receiver.json",dict(receiver,workspace=server))
+
+
 def control(args):
     name = args.command
     if name == "preview":
@@ -146,17 +157,7 @@ def control(args):
     if name == "connect":
         return workspace.connect(args.ref)
     if name == "workspace-key":
-        if not receiver:
-            raise ValueError("Pair the receiver first")
-        import uuid
-        server = str(uuid.UUID(args.server))
-        with lock("sample.lock"):
-            receiver = read("receiver.json", {})
-            if not receiver.get("host"):
-                raise ValueError("Pair the receiver first")
-            device_key("workspace")
-            save("receiver.json",dict(receiver,workspace=server))
-        return
+        return workspace_key(args.server)
     if name == "device-key":
         return device_key()
     if name == "status":

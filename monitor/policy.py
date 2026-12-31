@@ -291,6 +291,23 @@ def destination(item, remote):
     return dict(page="mini")
 
 
+LANES = ["Blocker", "Check", "Coverage", "Info", "History"]
+
+
+def group_rows(rows, remote):
+    groups = {}
+    for row in sorted(rows, key=lambda r: -r["at"]):
+        groups.setdefault((row["lane"], row.pop("_group")), []).append(row)
+    rows = []
+    for (lane, group), related in sorted(groups.items(), key=lambda p: LANES.index(p[0][0])):
+        for idx, row in enumerate(related, 1):
+            name = "" if remote else " " + clean(group.rsplit("/",1)[-1].strip() if group.startswith("/") else group, 45)
+            position = f" {idx}/{len(related)}" if len(related) > 1 else ""
+            row["label"] = lane + name + position + " · " + row["label"]
+            rows.append(row)
+    return rows
+
+
 def category(item, fresh, now):
     if not fresh or not item["known"] or not unmuted(item, now):
         return "History"
@@ -335,16 +352,6 @@ def view(state, now, remote=False):
             label += " · " + original["detail"]
         rows.append(dict(lane=lane, actionable=lane in ("Blocker", "Check"), _group=group, ref=reference(i), label=label, kind=k, urgent=urgent, link=link,
                          next=NEXT.get(k, "Inspect follow-ups"), at=i["opened"]))
-    lanes = ["Blocker", "Check", "Coverage", "Info", "History"]
-    groups = {}
-    for row in sorted(rows, key=lambda r: -r["at"]):
-        groups.setdefault((row["lane"], row.pop("_group")), []).append(row)
-    rows = []
-    for (lane, group), related in sorted(groups.items(), key=lambda p: lanes.index(p[0][0])):
-        for idx, row in enumerate(related, 1):
-            name = "" if remote else " " + clean(group.rsplit("/",1)[-1].strip() if group.startswith("/") else group, 45)
-            position = f" {idx}/{len(related)}" if len(related) > 1 else ""
-            row["label"] = lane + name + position + " · " + row["label"]
-            rows.append(row)
+    rows = group_rows(rows, remote)
     return dict(rows=rows, pending=pending, sampled=state["sampled"], fresh=fresh, brief=brief,
                 slot=digest.get("key",""), notify=(remote or state["notify"]) and fresh and daytime(now))

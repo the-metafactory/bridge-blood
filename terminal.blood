@@ -17,8 +17,8 @@ priv fn terminal_keys(mut w: Workspace, input: str) -> str needs {std.sys.Fs, st
         return cockpit_key(mut w,input)
     }
     if w.page == "alert" { return alert_key(mut w,input) }
-    if w.from_inbox && (w.page == "detail" || w.page == "sources" || w.page == "sleep") &&
-        (input == "b" || input == "\x1b") { return return_to_inbox(mut w) }
+    if !w.return_page.is_empty() && (w.page == "detail" || w.page == "sources" || w.page == "sleep") &&
+        (input == "b" || input == "\x1b") { return return_to_origin(mut w) }
     if !w.demo && (w.page == "inbox" || (w.page == "list" && input == "i")) { return inbox_key(mut w,input) }
     if w.page == "job" { return job_key(mut w,input) }
     if history_page(w.page) || ((input == "u" || input == "h") && w.page == "list" && !w.demo) {
@@ -124,7 +124,7 @@ priv fn interact(mut w: Workspace, pair: Pair, listener: i32) needs {
             reload = false
         }
         if w.remote_alert && (w.page == "inbox" || w.page == "list") { return }
-        if w.from_inbox && w.page == "list" { restore_inbox_rows(mut w); w.cockpit = Cockpit {} }
+        if !w.return_page.is_empty() && w.page == "list" { restore_origin_rows(mut w); w.cockpit = Cockpit {} }
         if w.page == "control" && expire_control(mut w.control,std.sys.Clock.now()) { pending = true }
         if !w.demo && (w.page == "list" || w.page == "inbox") && std.sys.Clock.now() >= next_inbox {
             let label = inbox_label(inbox_view(),now_ms()/1000)
@@ -182,7 +182,8 @@ priv fn workspace_loop(mut w:Workspace,pair:Pair,listener:i32) needs {
         let status = monitor_cli(["monitor","connect",w.remote_ref.clone()])
         w.remote_ref = ""
         read_inbox(mut w)
-        if status != 0 { w.inbox_message = "Mini unavailable or alert changed · check monitor status" }
+        if status == 78 { w.inbox_message = "Workspace not configured · open i on Mini and select the same # reference" }
+        else if status != 0 { w.inbox_message = "Mini unavailable or alert changed · check monitor status" }
     }
 }
 

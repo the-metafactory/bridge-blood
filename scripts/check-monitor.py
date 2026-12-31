@@ -205,6 +205,13 @@ def workspace_boundary():
     device, now = seed_ledger()
     server = str(uuid.uuid4())
     ref, = feed.serve(device,dict(action="pull"),now)["pending"]
+    with patch.object(workspace,"terminal"), patch.object(os,"execv") as ssh:
+        try:
+            workspace.connect(ref)
+            raise AssertionError("Expected missing workspace configuration")
+        except SystemExit as error:
+            assert error.code == 78
+        ssh.assert_not_called()
     command = f"bridge-open {server} {ref}"
     with patch.object(workspace,"terminal"), patch.object(os,"execve") as launch, patch.object(os,"chdir"):
         for bad in ("",command+" extra", command+";true",command.replace(server,str(uuid.uuid4())),
@@ -280,7 +287,7 @@ def inbox_pty():
     master, slave = open_terminal(25,100)
     proc = subprocess.Popen([BINARY,"start"],cwd=BASE,stdin=slave,stdout=slave,stderr=slave)
     try:
-        read_frame(master,"1 urgent","",REDRAW)
+        read_frame(master,"1 urgent · Unanswered question","",REDRAW)
         read_frame(master,"BRIDGE / INBOX","i",REDRAW)
         read_frame(master,"To act","t",REDRAW)
         read_frame(master,"Saved · ack","a",REDRAW)

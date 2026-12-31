@@ -185,7 +185,7 @@ priv fn inspect_screen(w: Workspace, width: u64, height: u64, color: bool) -> st
     let mode = if w.demo { "DEMO" } else { "LIVE" }
     let page = if evidence { "EVIDENCE" } else { "DETAIL" }
     let heading = "$page · $mode"
-    if w.from_inbox { heading.push(if w.cockpit.inside { " · b project" } else { " · b inbox" }) }
+    if !w.return_page.is_empty() { heading.push(" · ${origin_help(w)}") }
     let lines: Vec<str> = []
     if w.selected < w.rows.len() {
         let row = w.rows[w.selected]
@@ -403,9 +403,7 @@ priv fn list_help(demo:bool,width:u64) -> str {
         return "P projects i inbox h history q"
     }
     if width >= 76 {
-        let wide = "Enter view f filter / find x clear p pin s info c sleep r reload q"
-        if wide.len() + " quit".len() <= width { wide.push(" quit") }
-        return wide
+        return "Enter view f filter / find x clear p pin s info c sleep r reload q quit"
     }
     if width >= 45 { return "f filter / find s info c sleep q" }
     "f filter / find c sleep q"

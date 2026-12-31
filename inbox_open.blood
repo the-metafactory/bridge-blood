@@ -2,33 +2,39 @@ namespace bridge_blood
 
 priv fn alert_key(mut w:Workspace,input:str) -> str needs {std.sys.Env,std.sys.Fs,std.os.Libc,std.sys.Clock} {
     if input == "q" || input == "\x03" || input == "\x04" { return "quit" }
-    if input == "b" || input == "\x1b" { return return_to_inbox(mut w) }
+    if input == "b" || input == "\x1b" { return return_to_origin(mut w) }
     scroll_history(mut w,input)
     "draw"
 }
 
 priv fn alert_note(mut w:Workspace,text:str) {
+    w.return_page = w.page.clone()
     w.page = "alert"
     w.history = text.clone()
     w.offset = 0
 }
 
-priv fn restore_inbox_rows(mut w:Workspace) {
-    w.from_inbox = false
+priv fn restore_origin_rows(mut w:Workspace) {
+    w.return_page = ""
     clear_recent(mut w)
     let wanted = w.inbox_previous.clone()
     w.inbox_previous = ""
     update_rows(mut w,wanted,false)
 }
 
-priv fn return_to_inbox(mut w:Workspace) -> str needs {std.sys.Env,std.os.Libc,std.sys.Fs,std.sys.Clock} {
-    w.page = "inbox"
-    if w.from_inbox { restore_inbox_rows(mut w) }
+priv fn origin_help(w:Workspace) -> str {
+    if w.return_page == "cockpit" { "b project" } else { "b inbox" }
+}
+
+priv fn return_to_origin(mut w:Workspace) -> str needs {std.sys.Env,std.os.Libc,std.sys.Fs,std.sys.Clock} {
+    let previous = w.return_page.clone()
+    if w.page != "alert" { restore_origin_rows(mut w) }
+    w.return_page = ""
+    w.page = move previous
     w.offset = 0
     w.history = ""
     w.history_limit = 0
-    if w.cockpit.inside { w.page = "cockpit" }
-    else { read_inbox(mut w) }
+    if w.page == "inbox" { read_inbox(mut w) }
     "draw"
 }
 
@@ -96,7 +102,7 @@ priv fn inspect_target(mut w:Workspace,target:Work) needs {std.sys.Env,std.sys.C
     }
     if index == w.rows.len() { w.rows.push(target.clone()) }
     w.selected = index
-    w.from_inbox = true
+    w.return_page = w.page.clone()
     w.notice = row_notice(w)
     w.page = "list"
     key(mut w,"\r")
@@ -173,7 +179,7 @@ test "inbox navigation ignores filters for one task and restores the original se
         assert w.page == "detail" && w.rows[w.selected].item.id == "two"
         assert w.pin == "keep" && w.filters.query == "Other"
         w.page = "inbox"
-        restore_inbox_rows(mut w)
+        restore_origin_rows(mut w)
         assert w.rows.len() == 1 && highlighted(w) == before
         let changed = std.json.Cursor.new(r#"{"source":"ranger","host":"Mini","id":"two","attempt":"old","status":"failed"}"#)
         open_alert_task(mut w,changed,data)

@@ -74,7 +74,28 @@ priv fn load_cockpit(mut w:Workspace) needs {std.sys.Fs,std.sys.Env,std.os.Libc}
     let warnings:Vec<str> = []
     let records = load_follows(mut warnings) ?? { warnings.push("Tracking unavailable"); [] }
     let groups = project_groups(w.all,records,w.now)
-    w.cockpit = Cockpit {groups:move groups,warning:if warnings.is_empty() { "" } else { "Tracking incomplete" }}
+    let next = Cockpit {groups:move groups,warning:if warnings.is_empty() { "" } else { "Tracking incomplete" }}
+    let c = w.cockpit.clone()
+    if c.selected < c.groups.len() {
+        let old = c.groups[c.selected].clone()
+        for i in 0..next.groups.len() {
+            let group = next.groups[i].clone()
+            if group.name != old.name { continue }
+            next.selected = i
+            if !c.inside || c.index >= old.entries.len() { break }
+            let prior = old.entries[c.index].clone()
+            next.inside = true
+            next.index = std.num.min(c.index,group.entries.len()-1)
+            for j in 0..group.entries.len() {
+                if group.entries[j].key == prior.key && group.entries[j].record == prior.record {
+                    next.index = j
+                    break
+                }
+            }
+            break
+        }
+    }
+    w.cockpit = move next
     w.page = "cockpit"
 }
 
@@ -172,6 +193,8 @@ test "project decisions lead, separate checkout paths stay separate and back res
         assert w.page == "detail" && w.rows[w.selected].item.id == "other"
         let _ = terminal_keys(mut w,"b")
         assert w.page == "cockpit" && w.cockpit.inside
+        load_cockpit(mut w)
+        assert w.cockpit.inside && w.cockpit.groups[w.cockpit.selected].name == "/two/app"
         let _ = terminal_keys(mut w,"b")
         let _ = terminal_keys(mut w,"b")
         assert w.page == "list" && highlighted(w) == before && w.pin == "keep"
