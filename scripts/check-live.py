@@ -31,7 +31,8 @@ LOCAL_TURN = """
     let item = Obs {source:"rex",id:"task-id",host:"Fixture",state:.Review,foreground_pid:42,
         session_id:pane.session.clone(),pane,updated_at:"2026-01-01T00:00:00Z",monitor_status:"done",
         directory:REPOSITORY}
-    [Reading {source:"rex",host:"Fixture",coverage:.Ready,items:[item]}]
+    let fixtures:Vec<Reading> = [Reading {source:"rex",host:"Fixture",coverage:.Ready,items:[item]}]
+    fixtures
 """
 
 SSH = '''
@@ -65,16 +66,16 @@ class Fixture:
         self.starts=home/"starts"
 
     def build(self):
+        reading = LOCAL_TURN.replace("SERVER",SERVER).replace("REPOSITORY",json.dumps(str(self.home/"repos"/"Test project")))
         for src in ROOT.glob("*.blood"):
             text=src.read_text()
             if src.name=="remote.blood":
                 assert '"/usr/bin/ssh"' in text
                 text=text.replace('"/usr/bin/ssh"',json.dumps(str(self.home/"ssh")))
             if src.name=="inbox_open.blood":
-                reading = LOCAL_TURN.replace("SERVER",SERVER).replace("REPOSITORY",json.dumps(str(self.home/"repos"/"Test project")))
                 text=text.replace("    live(read_pair(),label)",reading)
             if src.name=="terminal.blood":
-                text=text.replace("else { live(pair) }",'else { let fixtures:Vec<Reading> = [Reading {source:"rex",coverage:.Unavailable}]; fixtures }')
+                text=text.replace("else { live(pair) }",'else if (std.os.env("FIXTURE_PROJECT") ?? "") == "1" { '+reading+' } else { let fixtures:Vec<Reading> = [Reading {source:"rex",coverage:.Unavailable}]; fixtures }')
             (self.home/src.name).write_text(text)
         subprocess.run(["blood","build","-o","probe"],cwd=self.home,check=True)
 
@@ -250,6 +251,29 @@ class Fixture:
         self.frame("","q",end=b"\x1b[?1049l")
         self.close()
 
+    def cockpit(self):
+        self.env["FIXTURE_PROJECT"]="1"
+        self.sha=self.git("rev-parse","HEAD")
+        self.open("start")
+        self.frame("BRIDGE")
+        self.frame("BRIDGE / PROJECTS","P")
+        self.frame(self.sha,"V")
+        self.frame("Cancelled","b")
+        self.frame("Enter preview","N")
+        self.frame("workspace-write","\t")
+        task = "Implement the test fixture"
+        self.frame(task,task)
+        self.frame("y start once","\r")
+        self.frame("Session created","y")
+        args=json.loads(self.starts.read_text().splitlines()[-1])
+        assert args[-6:]==["--sandbox","workspace-write","--ask-for-approval","on-request","--",task]
+        self.frame("BRIDGE / PROJECTS","r")
+        self.frame(self.sha,"V")
+        self.sha=self.commit("Checkout changed")
+        self.frame("Project changed","y")
+        self.frame("","q",end=b"\x1b[?1049l")
+        self.close()
+
     def handoff(self):
         request, report, rows = self.propose_and_launch()
         self.check_report_states(request, report)
@@ -278,4 +302,5 @@ if __name__=="__main__":
         fixture.projects()
         fixture.handoff()
         fixture.remote()
+        fixture.cockpit()
         print("PASS · project discovery, changed HEAD, Rex launch, paired approval, review lifecycle and pinned remote")

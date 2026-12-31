@@ -15,7 +15,7 @@ priv fn propose_job(mut w:Workspace,args:Vec<str>) -> bool
 }
 
 priv fn job_lines(job:JobProposal,width:u64) -> Vec<str> {
-    let heading = if from_inbox(job) { "INBOX PROPOSAL" } else { "IVY PROPOSAL" }
+    let heading = match job.origin { .Project => "PROJECT", .Inbox => "INBOX PROPOSAL", .Ivy => "IVY PROPOSAL" }
     let lines:Vec<str> = ["$heading · LOCAL CODEX",""]
     for line in proposal_summary(job).lines() { detail_wrap(mut lines,line,width) }
     lines.push("")
@@ -23,6 +23,7 @@ priv fn job_lines(job:JobProposal,width:u64) -> Vec<str> {
         detail_wrap(mut lines,"No secrets · task visible in process arguments",width)
         detail_wrap(mut lines,"Task · ${job.assignment}",width)
     }
+    if job.origin == .Project && job.editing { lines.push("Tab analyst / implementer") }
     lines.push(if job.editing { "Enter preview · Esc back · ^G help" } else { "y start once · b cancel" })
     lines
 }
@@ -53,7 +54,11 @@ priv fn edit_assignment(mut job:JobProposal,input:str) needs {std.sys.Clock} {
 priv fn job_key(mut w:Workspace,input:str) -> str needs {std.sys.Fs,std.os.Libc,std.sys.Env,std.sys.Process,std.sys.Clock} {
     if input == "\x03" || input == "\x04" { return "quit" }
     if w.job.editing && input != "\x1b" {
-        edit_assignment(mut w.job,input)
+        if input == "\t" && w.job.origin == .Project {
+            w.job.role = if w.job.role == .Analyst { .Implementer } else { .Analyst }
+            w.job.shown = false
+        }
+        else { edit_assignment(mut w.job,input) }
         return "draw"
     }
     if input == "b" || input == "\x1b" {
@@ -63,7 +68,11 @@ priv fn job_key(mut w:Workspace,input:str) -> str needs {std.sys.Fs,std.os.Libc,
             "Alert or project changed. Nothing started."
         } else { dispatch_job(w.job).message }
     } else { return "draw" }
-    if from_inbox(w.job) {
+    if w.job.origin == .Project {
+        w.page = .Cockpit
+        w.cockpit.warning = w.notice.clone()
+        w.notice = ""
+    } else if from_inbox(w.job) {
         w.page = .Inbox
         read_inbox(mut w)
         w.inbox_message = w.notice.clone()
@@ -73,9 +82,27 @@ priv fn job_key(mut w:Workspace,input:str) -> str needs {std.sys.Fs,std.os.Libc,
     "draw"
 }
 
+test "project roles require a visible preview and pass objectives as one argument" {
+    provide {std.sys.Host,std.os.Libc} {
+        let w = Workspace {page:.Job,job:JobProposal {origin:.Project,role:.Analyst,editing:true,assignment:"--test one two"}}
+        assert proposal_summary(w.job).contains("read-only")
+        let _ = terminal_keys(mut w,"\t")
+        assert w.job.role == .Implementer && !w.job.shown
+        w.job.shown = true
+        let _ = terminal_keys(mut w,"\r")
+        assert !w.job.editing && !w.job.shown
+        let args = launch_args(w.job,"codex","")
+        assert args[args.len()-5] == "workspace-write" && args[args.len()-1] == w.job.assignment
+        let _ = terminal_keys(mut w,"y")
+        assert w.page == .Job
+        let _ = terminal_keys(mut w,"b")
+        assert w.page == .Cockpit
+    }
+}
+
 test "assignment preview needs a new approval screen" {
     provide {std.sys.Host,std.os.Libc} {
-        let job = JobProposal {editing:true,alert_ref:"alert",assignment:"Inspect changes"}
+        let job = JobProposal {editing:true,origin:.Inbox,role:.Analyst,alert_ref:"alert",assignment:"Inspect changes"}
         edit_assignment(mut job,"\r")
         assert job.editing
         job.shown = true

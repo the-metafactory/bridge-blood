@@ -65,7 +65,7 @@ def lock(name, wait=True):
 
 
 @contextmanager
-def transaction(refresh=None):
+def transaction(refresh=None, *, readonly=False):
     with lock("writer.lock"):
         obj = read("ledger.json", None)
         if obj is None:
@@ -77,6 +77,8 @@ def transaction(refresh=None):
             if data["version"] != 1 or obj["checksum"] != token(data):
                 raise ValueError("Monitor ledger integrity failure")
         yield data
+        if readonly:
+            return
         save("ledger.json", dict(data=data, checksum=token(data)))
         if obj is None:
             save("initialized", True)
@@ -84,8 +86,8 @@ def transaction(refresh=None):
             publish(view(data, refresh), refresh)
 
 
-def save_view(banner, now, *, fresh=False, rows=(), brief=(), daily=(), daily_until=0):
-    save("view.json",dict(banner=banner, updated=now, fresh=fresh, rows=rows, brief=brief, daily=daily, dailyUntil=daily_until))
+def save_view(banner, now, *, fresh=False, rows=(), brief=(), daily=(), daily_until=0, peer=""):
+    save("view.json",dict(peerBuild=peer, banner=banner, updated=now, fresh=fresh, rows=rows, brief=brief, daily=daily, dailyUntil=daily_until))
 
 
 def publish(snapshot, now):
@@ -102,4 +104,4 @@ def publish(snapshot, now):
     if read("presentation.json", {}).get("status") == "permission denied":
         banner += " · Last notification denied · Settings → Notifications → Bridge Ivy"
     save_view(banner, now, fresh=snapshot["fresh"], rows=rows, brief=snapshot["brief"],
-              daily=snapshot.get("daily", []), daily_until=snapshot.get("dailyUntil", 0))
+              peer=snapshot.get("build", ""), daily=snapshot.get("daily", []), daily_until=snapshot.get("dailyUntil", 0))

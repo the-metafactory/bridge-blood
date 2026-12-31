@@ -12,6 +12,9 @@ import uuid
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import collector
 import feed
+import health
+import timeline
+import priorities
 import policy
 import service
 import workspace
@@ -38,7 +41,8 @@ def sample_mini():
         if not state["enabled"] or state["paused"]:
             return None
         cursor, sampled = state["cursor"], state["sampled"]
-    if not 0 <= time.time()-sampled < 55:
+        interval = state.get("sampleInterval", 55)
+    if not 0 <= time.time()-sampled < interval:
         try:
             sample, cursor = collector.collect(cursor)
         except (OSError, ValueError, subprocess.SubprocessError):
@@ -49,8 +53,8 @@ def sample_mini():
         with transaction(now) as state:
             policy.reconcile(state, sample, now)
             state["cursor"] = cursor
-            state["coverage"] = [collector.source_health(s)
-                                 for s in sample["sources"]]
+            health.update(state, [collector.source_health(s) for s in sample["sources"]], now)
+        timeline.best_effort(timeline.capture, sample, now)
     return feed.inbox()
 
 
@@ -80,7 +84,7 @@ def device_key(name="device"):
     print((ROOT/(name+".pub")).read_text().strip())
 
 
-def show_status(receiver):
+def collect_status(receiver):
     now = int(time.time())
     receipt = read("presentation.json", {})
     status = dict(role="receiver" if receiver else "mini", installed=service.PLIST.exists(),
@@ -93,22 +97,27 @@ def show_status(receiver):
         status["notificationHelp"] = "Accepted by macOS. Delivery unconfirmed. Check Notification Center and Focus."
     elif status["presentation"] in ("delivery failed", "delivery unknown", "permission or delivery unknown"):
         status["notificationHelp"] = "Check the Bridge Ivy helper and macOS notification settings"
+    panel = read("view.json", {})
+    status["build"] = health.build()
     if receiver:
         status.update(receiver)
+        status["peers"] = [dict(seen=panel.get("updated", 0), build=panel.get("peerBuild", ""))]
     else:
-        with transaction() as state:
+        with transaction(readonly=True) as state:
             status["coverage"] = state.get("coverage",[])
             status.update({k:state[k] for k in ("enabled","paused","sampled","notify","devices")})
-    panel = read("view.json", {})
+            status["peers"] = [dict(seen=at, build=state.get("builds", {}).get(device, ""))
+                               for device, at in state["devices"].items()]
     status.update(lastSync=panel.get("updated",0), banner=panel.get("banner","No sample"),
                   stale=not panel.get("fresh") or not policy.is_fresh(panel.get("updated",0),now))
-    print(json.dumps(status, indent=2))
+    return status
 
 
 def set_enrollment(name, args, receiver):
     if receiver or not re.fullmatch(feed.DEVICE,args.device):
         raise ValueError("Invalid device")
     with transaction() as state:
+        state.get("builds", {}).pop(args.device, None)
         if name == "enroll":
             state["devices"][args.device] = 0
         else:
@@ -143,6 +152,20 @@ def workspace_key(server):
         save("receiver.json",dict(receiver,workspace=server))
 
 
+def show_project_report(name, project):
+    data = timeline.history()
+    with transaction(readonly=True) as state:
+        sampled = state["sampled"]
+    if not data.get("sampled") or data["sampled"] < sampled:
+        print("Project history incomplete · awaiting a successful monitor sample")
+    for path in data.get("missing", []):
+        print("Git history unavailable ·", path)
+    if name == "timeline":
+        return timeline.show(data, project)
+    for line in priorities.recommend(state, data, timeline.config()["edges"], project, int(time.time())):
+        print(line)
+
+
 def control(args):
     name = args.command
     if name == "preview":
@@ -158,6 +181,14 @@ def control(args):
     if name == "feed":
         return feed.forced(args.device)
     receiver = read("receiver.json", None)
+    if name in ("track","untrack","depends","undepend","timeline","ivy"):
+        if name in ("timeline","ivy"):
+            if receiver:
+                return print("Open Bridge on the Mini for project history and Ivy priorities")
+            return show_project_report(name, args.project)
+        if receiver:
+            raise ValueError("Project history is local to the Mini")
+        return timeline.configure(args)
     if name == "accept":
         return workspace.accept(args.device,args.server,int(time.time()))
     if name == "connect":
@@ -166,8 +197,10 @@ def control(args):
         return workspace_key(args.server)
     if name == "device-key":
         return device_key()
+    if name == "health":
+        return health.report(collect_status(receiver))
     if name == "status":
-        return show_status(receiver)
+        return print(json.dumps(collect_status(receiver), indent=2))
     if name in ("enroll","revoke"):
         return set_enrollment(name,args,receiver)
     if name == "receive":
@@ -199,8 +232,15 @@ def main():
     parser = argparse.ArgumentParser(prog="bridge_blood")
     commands = parser.add_subparsers(dest="topic",required=True)
     monitor = commands.add_parser("monitor").add_subparsers(dest="command",required=True)
-    for name in ("enable","disable","pause","resume","status","tick","device-key"):
+    for name in ("enable","disable","pause","resume","status","health","tick","device-key"):
         monitor.add_parser(name)
+    for name in ("timeline","ivy"):
+        monitor.add_parser(name).add_argument("--project", default="")
+    for name in ("track","untrack","depends","undepend"):
+        project = monitor.add_parser(name)
+        project.add_argument("project")
+        if name in ("depends","undepend"):
+            project.add_argument("dependency")
     monitor.add_parser("preview").add_argument("--once",action="store_true")
     monitor.add_parser("notifications").add_argument("mode",choices=["on","off"])
     monitor.add_parser("workspace-key").add_argument("server")
