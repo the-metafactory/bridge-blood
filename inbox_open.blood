@@ -120,7 +120,7 @@ priv fn open_coverage(mut w:Workspace,link:std.json.Cursor,readings:Vec<Reading>
     for source in readings {
         if source.source == jtext(link,"source") && (source.host == host ||
             (host.is_empty() && source.execution_role != "laptop")) {
-            alert_note(mut w,"SOURCE COVERAGE\n${clean(source.host)} / ${source.source} · ${source.coverage} · ${source.items.len()}\n${clean(source.message)}")
+            alert_note(mut w,"SOURCE COVERAGE\n${clean(source.host)} / ${source.source} · ${source.coverage.name()} · ${source.items.len()}\n${clean(source.message)}")
             return
         }
     }
@@ -168,9 +168,9 @@ priv fn open_alert(mut w:Workspace) needs {std.sys.Fs,std.sys.Env,std.sys.Proces
 
 test "inbox navigation ignores filters for one task and restores the original selection" {
     provide {std.sys.Host,std.os.Libc} {
-        let other = Obs { source:"ranger", host:"Mini", id:"one", title:"Other", state:"working" }
-        let target = Obs { source:"ranger", host:"Mini", id:"two", title:"Build", state:"decision", attempt_id:"run", monitor_status:"failed" }
-        let data:Vec<Reading> = [Reading {source:"ranger", host:"Mini", coverage:"ready", items:[other,target]}]
+        let other = Obs { source:"ranger", host:"Mini", id:"one", title:"Other", state:.Working }
+        let target = Obs { source:"ranger", host:"Mini", id:"two", title:"Build", state:.Decision, attempt_id:"run", monitor_status:"failed" }
+        let data:Vec<Reading> = [Reading {source:"ranger", host:"Mini", coverage:.Ready, items:[other,target]}]
         let w = Workspace { page:.Inbox, filters:Filters {query:"Other"}, pin:"keep" }
         replace_data(mut w,data)
         let before = highlighted(w)

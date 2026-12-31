@@ -14,6 +14,35 @@ pub struct Pane {
     pub block: str = "",
 }
 
+// Names appear in JSON output, and the monitor reads them.
+@derive(Copy, Eq)
+pub enum WorkState { Decision, Review, Working, Waiting, Limited, Dormant, Archived, Idle }
+
+pub fn WorkState.name(value: WorkState) -> str {
+    match value {
+        .Decision => "decision",
+        .Review => "review",
+        .Working => "working",
+        .Waiting => "waiting",
+        .Limited => "limited",
+        .Dormant => "dormant",
+        .Archived => "archived",
+        .Idle => "idle",
+    }
+}
+
+@derive(Copy, Eq)
+pub enum Coverage { Ready, Partial, Unavailable, Offline }
+
+pub fn Coverage.name(value: Coverage) -> str {
+    match value {
+        .Ready => "ready",
+        .Partial => "partial",
+        .Unavailable => "unavailable",
+        .Offline => "offline",
+    }
+}
+
 pub struct Obs {
     pub ranger: RangerTarget = RangerTarget {},
     pub monitor_status:str = "",
@@ -28,7 +57,7 @@ pub struct Obs {
     pub directory:str = "",
     pub project: str = "",
     pub agent: str = "",
-    pub state: str = "",
+    pub state: WorkState = .Limited,
     pub detail: str = "",
     pub updated_at: str = "",
     pub work_id: str = "",
@@ -45,7 +74,7 @@ pub struct Reading {
     pub execution_role: str = "",
     pub host: str = "",
     pub source: str = "",
-    pub coverage: str = "",
+    pub coverage: Coverage = .Partial,
     pub message: str = "",
     pub items: Vec<Obs> = [],
 }

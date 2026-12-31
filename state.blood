@@ -35,7 +35,7 @@ pub fn replace_data(mut w: Workspace, data: Vec<Reading>) {
     let wanted = highlighted(w)
     clear_recent(mut w)
     w.data = data.clone()
-    w.all = reconcile(data, w.now).filter { r => r.item.state != "idle" }
+    w.all = reconcile(data, w.now).filter { r => r.item.state != .Idle }
     update_rows(mut w, wanted, true)
 }
 
@@ -285,7 +285,7 @@ test "navigation filter cancel and pin" {
 
 test "only confirmed Rex turns at least 72 hours old collapse" {
     let w = Workspace { now: timestamp("2026-10-04T00:00:00Z") }
-    let old = Obs { source: "rex", state: "review", detail: "Turn finished · 1/1 current reports",
+    let old = Obs { source: "rex", state: .Review, detail: "Turn finished · 1/1 current reports",
         updated_at: "2026-10-01T00:00:00Z", title: "history", id: "old" }
     replace_data(mut w, [Reading { items: [
         old.clone(),
@@ -294,9 +294,9 @@ test "only confirmed Rex turns at least 72 hours old collapse" {
         Obs { id: "invalid", updated_at: "bad", ..old.clone() },
         Obs { id: "missing", updated_at: "", ..old.clone() },
         Obs { id: "review", detail: "Review requested", ..old.clone() },
-        Obs { id: "decision", state: "decision", ..old.clone() },
+        Obs { id: "decision", state: .Decision, ..old.clone() },
         Obs { id: "other", source: "ranger", ..old },
-        Obs { source: "soma", state: "limited", soma_phase: "complete" },
+        Obs { source: "soma", state: .Limited, soma_phase: "complete" },
     ] }])
     assert w.old_finished == 1 && !w.show_finished
     assert w.rows.len() == 7 && w.all.len() == 9
@@ -360,8 +360,8 @@ test "lost identity survives unrelated refresh and filter cancellation until res
 test "age boundary preserves the old turn key for explicit reveal and pins" {
     let w = Workspace { now: 259199999 }
     let data: Vec<Reading> = [Reading { items: [
-        Obs { id: "one", source: "rex", state: "review", detail: "Turn finished", updated_at: "1970-01-01T00:00:00Z" },
-        Obs { id: "two", source: "rex", state: "limited" },
+        Obs { id: "one", source: "rex", state: .Review, detail: "Turn finished", updated_at: "1970-01-01T00:00:00Z" },
+        Obs { id: "two", source: "rex", state: .Limited },
     ] }]
     replace_data(mut w, data)
     let original = highlighted(w)
@@ -376,7 +376,7 @@ test "age boundary preserves the old turn key for explicit reveal and pins" {
     key(mut w, "none")
     key(mut w, "\x1b")
     assert w.show_finished && highlighted(w) == original
-    replace_data(mut w, [Reading { items: [Obs { id: "two", source: "rex", state: "limited" }] }])
+    replace_data(mut w, [Reading { items: [Obs { id: "two", source: "rex", state: .Limited }] }])
     key(mut w, "k")
     let chosen = highlighted(w)
     replace_data(mut w, data)

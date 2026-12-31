@@ -72,11 +72,11 @@ priv fn needs_operator(o: Obs) -> str {
     if o.pending_questions { return "Yes. Review the questions in Rex." }
     if turn_finished(o) { return "Check for questions in the pane." }
     match o.state {
-        "decision" if o.detail.starts_with("Program reported an error") => "Check the error. No specific request reported.",
-        "decision" => "Yes. A decision or input was requested.",
-        "review" => "Review is pending. Assignee unconfirmed.",
-        "working" | "waiting" | "archived" => "No request reported.",
-        _ => "Unknown from the available evidence.",
+        .Decision if o.detail.starts_with("Program reported an error") => "Check the error. No specific request reported.",
+        .Decision => "Yes. A decision or input was requested.",
+        .Review => "Review is pending. Assignee unconfirmed.",
+        .Working | .Waiting | .Archived => "No request reported.",
+        .Limited | .Dormant | .Idle => "Unknown from the available evidence.",
     }
 }
 
@@ -111,7 +111,7 @@ priv fn detail_lines(w: Workspace, row: Work, width: u64) -> Vec<str> {
     let o = row.item
     let title = if o.title.is_empty() { "Untitled work" } else { o.title.clone() }
     detail_wrap(mut lines, title, width)
-    let tag = if o.state == "decision" && !o.cached && !o.pending_questions { "Decision" } else { display_tag(o) }
+    let tag = if o.state == .Decision && !o.cached && !o.pending_questions { "Decision" } else { display_tag(o) }
     let location: Vec<str> = [tag.clone()]
     for name in [o.project.clone(), o.agent.clone(), o.host.clone()] {
         if !name.is_empty() { location.push(name.clone()) }
@@ -123,7 +123,7 @@ priv fn detail_lines(w: Workspace, row: Work, width: u64) -> Vec<str> {
     lines.push("What’s happening")
     let activity = if o.cached { "Offline · no live target. Last report only." }
         else if turn_finished(o) { "The task outcome is unconfirmed." }
-        else if o.state == "dormant" { "No recent activity confirmed." }
+        else if o.state == .Dormant { "No recent activity confirmed." }
         else if o.detail.is_empty() || o.detail == title || o.detail == tag { "No further progress details reported." }
         else { o.detail.clone() }
     detail_wrap(mut lines, activity, width)
@@ -290,7 +290,7 @@ priv fn info(w: Workspace, width: u64) -> Vec<str> {
     } else if w.page == .Sources {
         lines.push("SOURCE COVERAGE")
         for d in w.data {
-            add_wrapped(mut lines, "${d.host} / ${d.source} · ${d.coverage} · ${d.items.len()}", width)
+            add_wrapped(mut lines, "${d.host} / ${d.source} · ${d.coverage.name()} · ${d.items.len()}", width)
             add_wrapped(mut lines, d.message, width)
         }
         lines.push("Enter may show a terminal excerpt.")
@@ -314,7 +314,7 @@ priv fn decorate(s: str, shade: u64, color: bool) -> str {
 }
 
 priv fn turn_finished(o: Obs) -> bool {
-    o.source == "rex" && o.state == "review" && o.detail.starts_with("Turn finished")
+    o.source == "rex" && o.state == .Review && o.detail.starts_with("Turn finished")
 }
 
 priv fn display_tag(o: Obs) -> str {
@@ -322,7 +322,7 @@ priv fn display_tag(o: Obs) -> str {
     if is_notice(o) { return "Notice" }
     if o.pending_questions { return "Needs input" }
     if turn_finished(o) { return "Turn ended" }
-    if o.source == "ranger" && o.state == "limited" && o.detail == "awaiting-merge · ownership unknown" {
+    if o.source == "ranger" && o.state == .Limited && o.detail == "awaiting-merge · ownership unknown" {
         return "Merge wait"
     }
     label(o.state)
@@ -359,7 +359,7 @@ priv fn ui_row(row: Work, selected: bool, pinned: bool, width: u64, color: bool,
     let name = if width >= 60 { "${o.project} / ${o.title}" } else { o.title.clone() }
     let n = width - 22 - host_cells
     let line = "$mark$pin${fit_cell(tag, 11)} ${fit_cell(source, 7)} $host${fit_cell(name, n)}"
-    let tone: u64 = if o.state == "decision" { 215 } else if o.state == "working" { 115 } else if o.state == "review" { 147 } else { 180 }
+    let tone: u64 = if o.state == .Decision { 215 } else if o.state == .Working { 115 } else if o.state == .Review { 147 } else { 180 }
     if color && selected { return "\x1b[48;5;23m${line}\x1b[0m" }
     decorate(line, tone, color)
 }
@@ -445,12 +445,12 @@ priv fn screen(w: Workspace, columns: u64, height: u64, color: bool) -> str {
     let notices: u64 = 0
     let first = ""
     for row in w.rows {
-        if row.item.state == "decision" && !handled(w,row) {
+        if row.item.state == .Decision && !handled(w,row) {
             decisions += 1
             if decisions == 1 { first = "First decision · ${row.item.title}" }
-        } else if row.item.state == "working" && !row.item.cached { working += 1 }
+        } else if row.item.state == .Working && !row.item.cached { working += 1 }
         else if turn_finished(row.item) { finished += 1 }
-        else if row.item.state == "review" { reviews += 1 }
+        else if row.item.state == .Review { reviews += 1 }
         else if !row.item.notice_status.is_empty() && !row.item.cached {
             notices += 1
             if first.is_empty() { first = "Ranger notice · ownership unknown · ${row.item.title}" }
@@ -481,14 +481,14 @@ priv fn screen(w: Workspace, columns: u64, height: u64, color: bool) -> str {
             if d.source != "rex" { continue }
             if d.execution_role == "mini" { mini = d.host.clone() }
             let host = if d.execution_role == "mini" { "Mini" } else { d.host.clone() }
-            let status = if width < 40 && d.coverage == "unavailable" { "no data" } else { d.coverage.clone() }
+            let status = if width < 40 && d.coverage == .Unavailable { "no data" } else { d.coverage.name() }
             coverage.push("$host $status")
         }
         let rex = std.text.join(coverage, " ")
         coverage = ["Rex $rex"]
     }
     for d in w.data {
-        if !multiple || d.source != "rex" { coverage.push("${d.source} ${d.coverage}") }
+        if !multiple || d.source != "rex" { coverage.push("${d.source} ${d.coverage.name()}") }
     }
     out.push(fit_cell(std.text.join(coverage, " · "), width))
     let active = filter_line(w)
@@ -588,13 +588,13 @@ test "screen keeps small displays safe" {
 }
 
 test "display labels keep session evidence distinct from requests" {
-    let turn = Obs { source: "rex", state: "review", detail: "Turn finished · 2/2 current reports" }
+    let turn = Obs { source: "rex", state: .Review, detail: "Turn finished · 2/2 current reports" }
     assert display_tag(turn) == "Turn ended"
     let row = Work { item: move turn }
     let w = Workspace { rows: [move row] }
     let out = screen(w, 120, 20, false)
     assert out.contains("0 reviews") && out.contains("1 turn ended")
-    let merge = Obs { source: "ranger", state: "limited", detail: "awaiting-merge · ownership unknown" }
+    let merge = Obs { source: "ranger", state: .Limited, detail: "awaiting-merge · ownership unknown" }
     assert display_tag(merge) == "Merge wait"
     merge.notice_status = "awaiting-merge"
     assert display_tag(merge) == "Notice"
@@ -699,8 +699,8 @@ test "sleep view keeps both hosts visible, tracks disconnects and returns to the
 
 test "a narrow live header keeps each Rex coverage gap attributed" {
     let w = Workspace { data: [
-        Reading { source: "rex", host: "local-host", execution_role: "mini", coverage: "unavailable" },
-        Reading { source: "rex", host: "Laptop", execution_role: "laptop", coverage: "unavailable" },
+        Reading { source: "rex", host: "local-host", execution_role: "mini", coverage: .Unavailable },
+        Reading { source: "rex", host: "Laptop", execution_role: "laptop", coverage: .Unavailable },
     ] }
     assert screen(w, 36, 10, false).contains("Rex Mini no data Laptop no data")
     assert screen(w, 47, 20, false).contains("Rex Mini unavailable Laptop unavailable")
@@ -736,13 +736,13 @@ test "detail keeps identifiers behind evidence and wraps long words at terminal 
 }
 
 test "detail does not infer operator decisions from notices, offline work or ended turns" {
-    let row = Obs { state: "limited", source: "ranger", notice_status: "waiting" }
+    let row = Obs { state: .Limited, source: "ranger", notice_status: "waiting" }
     assert needs_operator(row).starts_with("Unconfirmed")
-    let cached = Obs { cached: true, state: "decision" }
+    let cached = Obs { cached: true, state: .Decision }
     assert needs_operator(cached).starts_with("Unknown")
-    let finished = Obs { source: "rex", state: "review", detail: "Turn finished" }
+    let finished = Obs { source: "rex", state: .Review, detail: "Turn finished" }
     assert needs_operator(finished).starts_with("Check for questions")
-    let error = Obs { state: "decision", detail: "Program reported an error" }
+    let error = Obs { state: .Decision, detail: "Program reported an error" }
     assert needs_operator(error).contains("No specific request")
 }
 
@@ -791,8 +791,8 @@ test "long navigation failure remains readable on compact displays" {
 
 test "ended Rex turns remain uncertain until host evidence shows questions" {
     let w = workspace(false)
-    let ended = Obs { source: "rex", state: "review", title: "Preferences", detail: "Turn finished" }
-    let ask = Obs { state: "decision", pending_questions: true, detail: "Questions detected in finished turn", ..ended.clone() }
+    let ended = Obs { source: "rex", state: .Review, title: "Preferences", detail: "Turn finished" }
+    let ask = Obs { state: .Decision, pending_questions: true, detail: "Questions detected in finished turn", ..ended.clone() }
     for cols in [36u64, 47u64, 120u64] {
         w.rows = [Work { item: ended.clone() }]
         w.page = .List
@@ -813,9 +813,9 @@ test "ended Rex turns remain uncertain until host evidence shows questions" {
 }
 
 test "source column stays aligned across linked work, search, pins and narrow widths" {
-    let rex = Obs {source:"rex", title:"Deploy preview", host:"Mini", state:"working"}
-    let ranger = Obs {source:"ranger", title:"Check builds", host:"Mini", state:"waiting"}
-    let soma = Obs {source:"soma", title:"Review cache", host:"Laptop", state:"review"}
+    let rex = Obs {source:"rex", title:"Deploy preview", host:"Mini", state:.Working}
+    let ranger = Obs {source:"ranger", title:"Check builds", host:"Mini", state:.Waiting}
+    let soma = Obs {source:"soma", title:"Review cache", host:"Laptop", state:.Review}
     let mixed = Work {key:"linked",item:ranger.clone(),observations:[rex.clone(),ranger.clone(),soma.clone(),rex.clone()]}
     let w = workspace(true)
     w.rows = [move mixed, Work {key:"r",item:rex.clone(),observations:[rex.clone(),rex.clone()]},

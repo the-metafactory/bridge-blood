@@ -13,7 +13,7 @@ priv fn summary(k: str, o: Obs) -> std.json.ObjectBuilder {
     obj.push("project", text_value(o.project))
     obj.push("agent", text_value(o.agent))
     obj.push("title", text_value(o.title))
-    obj.push("state", text_value(o.state))
+    obj.push("state", text_value(o.state.name()))
     if o.pending_questions && !o.cached { obj.push("pendingQuestions", .Bool(true)) }
     if !k.is_empty() && !o.cached && turn_finished(o) { obj.push("turnFinished", .Bool(true)) }
     if !o.updated_at.is_empty() { obj.push("updatedAt", text_value(o.updated_at)) }
@@ -76,7 +76,7 @@ priv fn overview(mut obj: std.json.ObjectBuilder, w: Workspace, scope: str) {
     for row in w.all {
         let hidden = !visible.contains(row.key)
         let notice = false
-        if !row.item.cached && row.item.state == "decision" {
+        if !row.item.cached && row.item.state == .Decision {
             let record = summary(row.key, row.item)
             record.push("kind", text_value("decision"))
             record.push("hiddenByFilters", .Bool(hidden))
@@ -98,9 +98,9 @@ priv fn overview(mut obj: std.json.ObjectBuilder, w: Workspace, scope: str) {
         if scope == "visible" && hidden { continue }
         if scope == "brief" {
             if is_context(row) { continue }
-            increment(mut states, row.item.state)
+            increment(mut states, row.item.state.name())
             increment(mut sources, row.item.source)
-            if row.item.state == "limited" && !notice { other += 1 }
+            if row.item.state == .Limited && !notice { other += 1 }
             if row.item.cached { cached += 1 }
         }
         let record = summary(row.key, row.item)
@@ -135,7 +135,7 @@ priv fn coverage_value(data: Vec<Reading>) -> std.json.Value {
         let obj = std.json.object()
         obj.push("source", text_value(reading.source))
         obj.push("host", text_value(reading.host))
-        obj.push("coverage", text_value(reading.coverage))
+        obj.push("coverage", text_value(reading.coverage.name()))
         obj.push("message", text_value(reading.message))
         obj.push("count", number_value(reading.items.len()))
         entries.push(obj.finish())
@@ -228,14 +228,14 @@ test "paired JSON query targets" {
 
 test "filtered attention includes decisions and unresolved notices while grouping session context" {
     let w = workspace(false)
-    let card = Obs { source: "ranger", state: "limited", notice_status: "parked",
+    let card = Obs { source: "ranger", state: .Limited, notice_status: "parked",
         notice_reason: "historical hold", title: "malformed \"quoted\" text" }
     replace_data(mut w, [Reading { items: [
-        Obs { source: "rex", state: "decision", title: "release" },
-        Obs { source: "rex", id: "i", state: "idle" },
+        Obs { source: "rex", state: .Decision, title: "release" },
+        Obs { source: "rex", id: "i", state: .Idle },
         card.clone(), card.clone(),
-        Obs { source: "soma", id: "a", state: "limited", soma_phase: "complete" },
-        Obs { source: "soma", id: "b", state: "limited", soma_phase: "native" },
+        Obs { source: "soma", id: "a", state: .Limited, soma_phase: "complete" },
+        Obs { source: "soma", id: "b", state: .Limited, soma_phase: "native" },
     ] }])
     assert w.rows.len() == 2 && w.all.len() == 4 && w.context.total == 2
     key(mut w, "m")
@@ -273,18 +273,18 @@ test "offline observations lose navigation and never become fresh attention" {
     assert reply(w, ["selected", "--all"]).contains("usage")
     assert reply(w, ["send", "hi"]).contains("usage")
     assert reply(workspace(false), ["selected"]).contains("not-ready")
-    let obs = Obs { source: "ranger", state: "limited", notice_status: "parked" }
-    replace_data(mut w, [Reading { coverage: "offline", items: [obs] }])
+    let obs = Obs { source: "ranger", state: .Limited, notice_status: "parked" }
+    replace_data(mut w, [Reading { coverage: .Offline, items: [obs] }])
     assert reply(w, ["status"]).contains(r#""attention":[]"#)
 }
 
 test "missing selection stays unavailable through unrelated refresh until deliberate movement" {
     let w = workspace(true)
     key(mut w, "\r")
-    replace_data(mut w, [Reading { items: [Obs { id: "new", state: "review" }] }])
+    replace_data(mut w, [Reading { items: [Obs { id: "new", state: .Review }] }])
     assert w.page == .List && highlighted(w).is_empty()
     assert reply(w, ["selected"]).contains("no-selection")
-    replace_data(mut w, [Reading { items: [Obs { id: "other", state: "working" }] }])
+    replace_data(mut w, [Reading { items: [Obs { id: "other", state: .Working }] }])
     assert highlighted(w).is_empty()
     key(mut w, "j")
     assert !highlighted(w).is_empty()
@@ -293,7 +293,7 @@ test "missing selection stays unavailable through unrelated refresh until delibe
 test "routine Rex turn flag stays separate from review state and raw evidence" {
     let w = workspace(false)
     replace_data(mut w, [Reading { items: [
-        Obs { source: "rex", state: "review", detail: "Turn finished" },
+        Obs { source: "rex", state: .Review, detail: "Turn finished" },
     ] }])
     let selected = std.json.Value.parse(reply(w, ["selected"]))?.get("item")?
     assert selected.get("turnFinished")?.as_bool() == .Some(true)

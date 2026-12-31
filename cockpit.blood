@@ -39,8 +39,8 @@ priv fn project_groups(rows:Vec<Work>,records:Vec<Follow>,now:i64) -> Vec<Projec
     let groups = Map.new<str,ProjectGroup>()
     for row in rows {
         let o = row.item.clone()
-        let decision = !o.cached && (o.state == "decision" || o.pending_questions || is_notice(o))
-        let title = "${o.agent} · ${o.host} · ${o.state} · ${o.title}"
+        let decision = !o.cached && (o.state == .Decision || o.pending_questions || is_notice(o))
+        let title = "${o.agent} · ${o.host} · ${o.state.name()} · ${o.title}"
         add_activity(mut groups,project_scope(o),Activity { key:row.key.clone(),title:clean(title),
             agent:clean(o.agent),at:timestamp(o.updated_at),decision })
     }
@@ -174,10 +174,10 @@ priv fn cockpit_screen(w:Workspace,width:u64,height:u64,color:bool) -> str {
 
 test "project decisions lead, separate checkout paths stay separate and back restores filters" {
     provide {std.sys.Host,std.os.Libc} {
-        let first = Obs { source:"rex",host:"Mini",id:"first",directory:"/one/app",project:"app",title:"Visible",state:"working" }
-        let other = Obs { source:"rex",host:"Mini",id:"other",directory:"/two/app",project:"app",title:"Blocked",state:"decision",agent:"Codex" }
+        let first = Obs { source:"rex",host:"Mini",id:"first",directory:"/one/app",project:"app",title:"Visible",state:.Working }
+        let other = Obs { source:"rex",host:"Mini",id:"other",directory:"/two/app",project:"app",title:"Blocked",state:.Decision,agent:"Codex" }
         let w = Workspace {filters:Filters {query:"Visible"},pin:"keep"}
-        replace_data(mut w,[Reading {coverage:"ready",items:[first,other]}])
+        replace_data(mut w,[Reading {coverage:.Ready,items:[first,other]}])
         let before = highlighted(w)
         let record = Follow {kind:.Project,id:"rec",owner:"example",repo:"/two/app",at:1,progress:.Launched}
         let groups = project_groups(w.all,[record],w.now)
