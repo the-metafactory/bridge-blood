@@ -70,6 +70,11 @@ priv fn live_command(args:Vec<str>) -> Option<u8> needs {
         if !query { return .Some(2) }
     }
     match args[0] {
+        "inbox" if !demo && args.len() == 2 && args[1] == "--daily" => {
+            let report = daily_plan(inbox_view(),now_ms()/1000)
+            std.sys.Stdio.write_out("$report\n") ?? return .Some(1)
+            .Some(0)
+        },
         "monitor" | "inbox" => .Some(if demo { 2 } else { monitor_cli(args) }),
         "monitor-sample" if args.len() == 2 => .Some(if demo { 2 } else { monitor_sample(args[1]) }),
         "projects" => .Some(if demo { 2 } else { projects_cli(args) }),

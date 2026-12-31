@@ -208,22 +208,12 @@ def main():
     inbox = commands.add_parser("inbox")
     inbox.add_argument("action", nargs="?",default="pull",choices=["ack","snooze","archive","pull"])
     inbox.add_argument("ref",nargs="?")
-    inbox.add_argument("--daily",action="store_true")
     inbox.add_argument("--brief",action="store_true")
     inbox.add_argument("--json",action="store_true")
     args = parser.parse_args()
     if args.topic == "monitor":
         return control(args)
     prepare()
-    if args.daily:
-        if args.action != "pull" or args.ref or args.brief or args.json:
-            parser.error("Use inbox --daily on its own")
-        panel = read("view.json", {})
-        if not panel.get("fresh") or not policy.is_fresh(panel.get("updated",0), int(time.time())):
-            print("Cached · monitor offline or stale")
-        for line in panel.get("daily") or ["No scheduled briefing available"]:
-            print(policy.clean(line, 320))
-        return
     result = feed.inbox(args.action,args.ref)
     if args.json:
         print(json.dumps(result))

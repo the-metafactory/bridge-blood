@@ -75,6 +75,7 @@ priv fn daily_plan(body:str,now:i64) -> str {
     if lines.is_empty() { return empty }
     let cached = !(data.bool_or("fresh",false) ?? false) || !inbox_current(data,now)
     let prefix = if cached { "Cached · monitor offline or stale\n" } else { "" }
+    if now >= (data.i64_or("dailyUntil",0) ?? 0) { prefix.push("Previous briefing · newer snapshot unavailable\n") }
     "$prefix${std.text.join(lines,"\n")}"
 }
 
@@ -134,8 +135,9 @@ test "alerts stay visible on the list and stale inboxes do not claim fresh evide
 }
 
 test "scheduled snapshots retain their heading and warn about stale caches" {
-    let body = r#"{"fresh":true,"updated":100,"daily":["Morning plan","Next"]}"#
+    let body = r#"{"fresh":true,"updated":100,"dailyUntil":200,"daily":["Morning plan","Next"]}"#
     assert daily_plan(body,151) == "Morning plan\nNext"
+    assert daily_plan(body,200).starts_with("Previous briefing")
     assert daily_plan(body,251).starts_with("Cached")
     assert daily_plan(body.replace("true","false"),101).starts_with("Cached")
     assert daily_plan("{}",0).starts_with("No scheduled")

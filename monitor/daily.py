@@ -1,20 +1,15 @@
 """A bounded, point-in-time briefing for each scheduled digest."""
 from collections import Counter, defaultdict
 from datetime import timedelta
+from typing import NamedTuple
 
-PRIORITY = {
-    "question": "Read and answer the question",
-    "decision": "Inspect the decision",
-    "failure": "Check failure evidence",
-    "uncertain": "Verify delivery before resending",
-    "ready": "Read and verify the review",
-    "overdue": "Check reviewer progress",
-    "interrupted": "Inspect the interrupted turn",
-    "disconnected": "Check Rex coverage and the worker session",
-    "silent": "Check worker activity",
-    "notice": "Check worker ownership",
-}
-ORDER = {kind: index for index, kind in enumerate(PRIORITY)}
+
+class Briefing(NamedTuple):
+    header: list
+    names: list
+    groups: dict
+    priorities: list
+    start: str
 
 
 def project(row):
@@ -36,7 +31,7 @@ def activity(sample, incidents, start, now):
     return groups
 
 
-def build(state, sample, here, evening, clean):
+def build(state, sample, here, evening, *, clean, unmuted, actions):
     midnight = here.replace(hour=0, minute=0, second=0, microsecond=0)
     start = midnight if evening else midnight - timedelta(hours=6, minutes=30)
     now = int(here.timestamp())
@@ -51,14 +46,15 @@ def build(state, sample, here, evening, clean):
             unknown += 1
         elif item["kind"] == "gap":
             gaps += 1
-        elif item["kind"] in PRIORITY:
-            if item["ack"] or item["until"] > now:
+        elif item["kind"] != "finished":
+            if not unmuted(item, now):
                 muted += 1
                 continue
             priorities.append(item)
             stat = "pending decisions" if item["kind"] in ("question", "decision") else "checks"
             groups[project(item.get("link", {}))][stat] += 1
-    priorities.sort(key=lambda i: (ORDER[i["kind"]], i["opened"], i["id"]))
+    order = {kind: index for index, kind in enumerate(actions)}
+    priorities.sort(key=lambda i: (order.get(i["kind"],len(order)), i["opened"], i["id"]))
     names = list(dict.fromkeys([project(i.get("link", {})) for i in priorities] + sorted(groups)))
     heading = "Evening summary" if evening else "Morning plan"
     decisions = sum(group["pending decisions"] for group in groups.values())
@@ -66,21 +62,25 @@ def build(state, sample, here, evening, clean):
               "Snapshot · recheck the inbox before acting",
               f"Pending decisions · {decisions} / Acknowledged or snoozed · {muted}",
               f"Coverage gaps · {gaps} / Unknown · {unknown}"]
-    return {mode: render(header, names, groups, priorities, start, mode == "receiver", clean)
-            for mode in ("local", "receiver")}
+    brief = Briefing(header, names, groups, priorities, start.strftime("%d %b %H:%M"))
+    expiry = midnight + timedelta(days=1, hours=8) if evening else midnight.replace(hour=17,minute=30)
+    return dict(until=int(expiry.timestamp()), local=render(brief,actions,clean,remote=False),
+                receiver=render(brief,actions,clean,remote=True))
 
 
-def render(header, names, groups, priorities, start, remote, clean):
+def render(brief, actions, clean, *, remote):
+    header, names, groups, priorities, start = brief
     labels = {name: f"Project {i}" if remote else clean(name, 90)
               for i, name in enumerate(names, 1)}
     lines = header + [f"Priorities · {len(priorities)}"]
     for item in priorities[:8]:
         label = labels[project(item.get("link", {}))]
         title = "" if remote else " · " + clean(item["title"], 100)
-        lines.append(f'{PRIORITY[item["kind"]]} · #{item["id"][:8]} · {label}{title}')
+        action = actions.get(item["kind"],"Inspect follow-ups")
+        lines.append(f'{action} · #{item["id"][:8]} · {label}{title}')
     if len(priorities) > 8:
         lines.append(f"{len(priorities)-8} more · see inbox")
-    lines.append(f"Activity by group · completion notices since {start:%d %b %H:%M}")
+    lines.append(f"Activity by group · completion notices since {start}")
     for name in names[:32]:
         counts = " · ".join(f"{kind} {n}" for kind, n in groups[name].items())
         lines.append(f"{labels[name]} · {counts}")

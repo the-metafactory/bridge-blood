@@ -36,17 +36,19 @@ def schedule(day):
     plan = policy.view(state,morning)["daily"]
     text = "\n".join(plan)
     assert "Morning plan" in text and day+" 08:00" in text
-    assert text.index("Read and answer") < text.index("Check failure")
+    assert text.index("Inspect the turn") < text.index("Check evidence")
     assert "pending decisions 1" in text and "working 1" in text and "/secret/three" in text
     remote = policy.view(state,morning,True)
+    assert remote["dailyUntil"] == evening
     assert "Project 1" in str(remote["daily"]) and "private-" not in str(remote) and "/secret/" not in str(remote)
     row.update(question=False,at=(morning+60)*1000,state="review")
     policy.reconcile(state,sample,morning+60)
     assert policy.view(state,morning+60)["daily"] == plan
     policy.reconcile(state,sample,evening)
     summary = policy.view(state,evening)["daily"]
+    assert policy.view(state,evening)["dailyUntil"] == morning+86400
     assert "Evening summary" in summary[0] and "17:30" in summary[0]
-    assert "completion notices 1" in str(summary) and "Read and answer" not in str(summary)
+    assert "completion notices 1" in str(summary) and "Inspect the turn" not in str(summary)
     assert not policy.view(state,evening+1800)["notify"]
     assert policy.view(state,evening+1800)["daily"] == summary
     return remote
@@ -57,7 +59,8 @@ def disconnected_priority():
     now = stamp("2026-07-01T08:00")
     incident = dict(kind="disconnected",known=True,open=True,ack=False,until=0,id="f"*32,
                     opened=now,title="private-title",link=dict(project="/secret"))
-    report = daily.build(dict(incidents={"id":incident}),dict(sources=[]),policy.local(now),False,policy.clean)
+    report = daily.build(dict(incidents={"id":incident}),dict(sources=[]),policy.local(now),False,
+                         clean=policy.clean,unmuted=policy.unmuted,actions=policy.NEXT)
     assert "Check Rex coverage" in str(report["receiver"])
     assert "private-title" not in str(report["receiver"]) and "/secret" not in str(report["receiver"])
 
@@ -69,8 +72,9 @@ def surfaces(remote):
     assert "No scheduled" in command()
     storage.publish(remote,int(time.time())-160)
     assert "Cached" in command() and "Morning plan" in command()
-    storage.publish(remote,int(time.time()))
+    storage.publish(dict(remote,dailyUntil=int(time.time())-1),int(time.time()))
     before = (storage.ROOT/"view.json").read_bytes()
+    assert "Previous briefing" in command()
     assert "Project 1" in command() and "Cached" not in command()
     assert subprocess.run([BINARY,"inbox","--daily","ack",remote["pending"][0]],capture_output=True).returncode
     master,slave = open_terminal(30,120)
