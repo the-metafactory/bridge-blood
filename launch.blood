@@ -62,7 +62,7 @@ priv fn command_args(plan:LaunchPlan,session:str,anchor:str) -> Vec<str> {
             args.push("BRIDGE_LOCAL_ROLE=${plan.local_role}")
         }
         args.push("${plan.cwd}/bridge_blood")
-        args.push(if plan.simulated { "demo" } else { "start" })
+        args.push(if plan.simulated { "demo" } else { "desk" })
     } else {
         args.push(plan.program.clone())
         if plan.agent == "claude" {

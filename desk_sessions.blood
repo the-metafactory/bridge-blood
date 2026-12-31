@@ -1,0 +1,116 @@
+namespace bridge_blood
+
+priv fn session_title(action:SessionAction) -> str {
+    match action { .Create => "New shell", .Close => "Close session", .Rename => "Rename session", .None => "" }
+}
+
+priv fn session_lines(w:Workspace,width:u64) -> Vec<str> {
+    let d = w.desk.op
+    let lines:Vec<str> = ["BRIDGE / ${session_title(d.action)}","Local Rex"]
+    if d.action != .Create {
+        if !d.target.session_label.is_empty() { detail_wrap(mut lines,d.target.session_label,width) }
+        detail_wrap(mut lines,d.target.session,width)
+        if w.selected < w.rows.len() { detail_wrap(mut lines,w.rows[w.selected].item.title,width) }
+    }
+    if d.action == .Close {
+        detail_wrap(mut lines,"Ends EVERY program and window in this session. Unsaved work can be lost.",width)
+        lines.push("Type CLOSE then Enter")
+        lines.push("> ${d.label}")
+    } else { detail_wrap(mut lines,"Label > ${d.label}",width) }
+    lines.push(if d.confirming { "y confirm once · Esc cancel" } else { "Enter preview · Esc cancel" })
+    lines
+}
+
+priv fn session_screen(w:Workspace,width:u64,height:u64) -> str {
+    let lines = session_lines(w,width)
+    if lines.len() > height { lines = ["Enlarge terminal · Esc cancel"] }
+    lines.reserve(height-lines.len())
+    while lines.len() < height { lines.push("") }
+    std.text.join(lines,"\n")
+}
+
+priv fn local_session(p:Pane) -> bool needs {std.sys.Process,std.sys.Clock,std.sys.Env} {
+    if !p.route_label.is_empty() || p.session == (std.os.env("REX_SESSION") ?? "") { return false }
+    let start = std.sys.Clock.now()
+    let .Some(label) = pane_route(p,start) else { return false }
+    if !label.is_empty() { return false }
+    let body = rex_request(["session","inspect",p.session.clone(),"--json"],start)
+    if picker_hint(body,p).is_none() { return false }
+    let anchor = std.os.env("REX_BLOCK") ?? ""
+    if !anchor.is_empty() {
+        if !full_id(anchor,"block:") { return false }
+        let home = rex_request(["session","inspect",anchor.clone(),"--json"],start)
+        let current = jtext(std.json.Cursor.new(home),"session_id")
+        if !full_id(current,"session:") || current == p.session { return false }
+    }
+    same_block(location(p,start,""),p)
+}
+
+priv fn session_begin(mut w:Workspace,input:str) -> str needs {std.sys.Process,std.sys.Clock,std.sys.Env} {
+    if w.demo || demo_env() || w.remote_alert || !w.remote_server.is_empty() || !w.composer.key.is_empty() {
+        w.desk.feedback = "Local live desk only · finish drafts first"
+        return "draw"
+    }
+    w.desk.op = SessionOp {}
+    if input != "N" {
+        w.desk.feedback = "Select a verified local session outside Bridge"
+        let .Some(p) = unique_pane(w) else { return "draw" }
+        if !local_session(p) { return "draw" }
+        w.desk.op.target = move p
+    }
+    w.desk.op.action = if input == "N" { .Create } else if input == "X" { .Close } else { .Rename }
+    w.desk.feedback = ""
+    "draw"
+}
+
+priv fn session_apply(mut w:Workspace) -> str needs {std.sys.Process,std.sys.Clock,std.sys.Env} {
+    let d = w.desk.op.clone()
+    if w.demo || demo_env() || !d.shown || !d.confirming || std.sys.Clock.now() >= d.expires {
+        return "Approval expired · no change"
+    }
+    if d.action != .Create {
+        let .Some(p) = unique_pane(w) else { return "Selection unavailable" }
+        if !same_pane(p,d.target) || !local_session(p) { return "Session changed · cancelled" }
+    }
+    let args:Vec<str> = match d.action {
+        .Create => ["new",d.label.clone(),"--json"],
+        .Rename => ["session","rename",d.target.session.clone(),d.label.clone()],
+        .Close => ["session","kill",d.target.session.clone()],
+        .None => return "Cancelled",
+    }
+    let cmd = rex_command(args,"",true)
+    let output = std.sys.Process.run(cmd) ?? return "Outcome unknown · check Rex before retrying"
+    if output.timed_out || output.status != (std.sys.Exit.Code {code:0}) { return "Check Rex · result unknown" }
+    if d.action == .Create {
+        let sid = jtext(std.json.Cursor.new(output.stdout),"session_id")
+        if !full_id(sid,"session:") { return "Creation uncertain · check Rex before retrying" }
+        w.desk.created = move sid
+    }
+    "${session_title(d.action)} · complete"
+}
+
+priv fn session_input(mut w:Workspace,input:str) -> str needs {std.sys.Process,std.sys.Clock,std.sys.Env} {
+    if input == "\x03" || input == "\x04" { return "quit" }
+    if input == "\x1b" {
+        w.desk.op = SessionOp {}
+        w.desk.feedback = "Cancelled"
+    } else if w.desk.op.confirming {
+        if input == "y" && w.desk.op.shown {
+            let result = session_apply(mut w)
+            w.desk.feedback = move result
+            w.desk.op = SessionOp {}
+            return "refresh"
+        }
+    } else if input == "\r" || input == "\n" {
+        let label = clean(w.desk.op.label)
+        if !w.desk.op.shown || label.is_empty() || label.starts_with("-") ||
+            (w.desk.op.action == .Close && label != "CLOSE") { return "draw" }
+        w.desk.op.label = move label
+        w.desk.op.confirming = true
+        w.desk.op.shown = false
+        w.desk.op.expires = std.sys.Clock.now()+30000000000
+    } else {
+        w.desk.op.label = edit_query(w.desk.op.label,input,48)
+    }
+    "draw"
+}

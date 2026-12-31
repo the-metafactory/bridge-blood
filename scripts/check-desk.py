@@ -1,0 +1,154 @@
+"""Ten distinct panes and threads. No live Rex connections or model calls."""
+from pathlib import Path
+import json
+import os
+import runpy
+import subprocess
+import tempfile
+
+from pty_harness import REDRAW, open_terminal, read_frame
+
+base = Path(__file__).resolve().parents[1]
+fixtures = runpy.run_path(str(base/"scripts/check-delivery.py"))
+prepare = fixtures["prepare"]
+
+
+def identifier(index):
+    return f"22222222-2222-4222-8222-{index:012d}"
+
+
+def build(root):
+    reading = fixtures["READING"]
+    prefix, tail = reading.split("    let data:")
+    prefix += "    let rows:Vec<Obs> = []\n"
+    for i in range(10):
+        prefix += f'''
+    record.title = "Session {i}"
+    record.id = "{identifier(i)}"
+    record.pane.session = "session:{identifier(i)}"
+    record.session_id = record.pane.session.clone()
+    record.pane.block = "block:{identifier(i)}"
+    record.pane.window = "window:{identifier(i)}"
+    record.project = "Repo {i}"
+    record.pending_questions = {"true" if i < 5 else "false"}
+    record.state = {".Decision" if i < 5 else ".Working"}
+    rows.push(record.clone())
+'''
+    assert tail.count("items:[record]") == 1
+    assert fixtures["REX"].count("a = sys.argv[4:]") == 1
+    assert fixtures["SERVER"].count('assert p["threadId"] == thread') == 1
+    reading = prefix+"    let data:"+tail.replace("items:[record]", "items:rows")
+    rex = fixtures["REX"].replace("a = sys.argv[4:]", """
+a = sys.argv[4:]
+if a and a[0] in ("session","new") and "inspect" not in a:
+    with Path("actions").open("a") as log:
+        print(json.dumps(a), file=log)
+    print(json.dumps(dict(session_id="session:"+host)) if mode != "malformed" else "{}")
+    sys.exit()
+for arg in a:
+    if arg.startswith("session:"):
+        thread = arg[8:]
+        sid,wid,bid = arg, "window:"+thread, "block:"+thread
+        break
+if a == ["session","inspect",sid,"--json"]:
+    print(json.dumps(dict(session_id=sid,windows=[dict(window_id=wid,focused_block_id=bid)])))
+    sys.exit()
+""")
+    server = fixtures["SERVER"].replace('assert p["threadId"] == thread',
+        'thread = p["threadId"]\n        assert thread.startswith("22222222-")')
+    prepare(root, False, reading, rex, server)
+
+
+def exercise(root):
+    env = dict(PATH=str(root), HOME=str(root), CODEX_HOME=str(root/".codex"),
+               XDG_STATE_HOME=str(root/"state"), NO_COLOR="1")
+    mode = root/"mode"
+    mode.write_text("")
+    attempts = root/"attempts"
+    attempts.write_text("")
+    actions = root/"actions"
+    actions.write_text("")
+    master, slave = open_terminal(27, 110)
+    proc = subprocess.Popen([root/"bridge_blood"], env=env, cwd=root, stdin=slave, stdout=slave, stderr=slave)
+
+    def frame(key, text):
+        result = read_frame(master, "", key, REDRAW)
+        if text not in result and "BRIDGE / DESK" in result:
+            result = read_frame(master, text, "", REDRAW)
+        assert text in result, (text, result)
+        return result
+
+    try:
+        screen = frame("", "5 need you")
+        assert "10 visible" in screen and "Q1: Continue?" in screen
+        mode.write_text("changed")
+        frame("", "Q1: Changed?")
+        mode.write_text("")
+        screen = frame("", "Q1: Continue?")
+        seen = set()
+        for i in range(5):
+            recipient = next(n for n in range(5) if f"Repo {n} · Session {n}" in screen)
+            assert recipient not in seen
+            seen.add(recipient)
+            frame("\r","Reply >")
+            if i == 0:
+                frame("\t","Local suggestion")
+                frame("\x15","Reply >")
+            answer = f"Answer for {recipient}"
+            frame(answer,answer)
+            preview = frame("\r","QUEUE IN LOCAL CODEX?")
+            assert identifier(recipient) in preview and answer in preview
+            assert len(attempts.read_text().splitlines()) == i
+            if i == 0:
+                mode.write_text("changed")
+                frame("\r","unsent")
+                assert not attempts.read_text()
+                mode.write_text("")
+                frame("s","QUEUE IN LOCAL CODEX?")
+            screen = frame("\r",f"{4-i} need you")
+            sent = [json.loads(line) for line in attempts.read_text().splitlines()]
+            assert len(sent) == i+1 and sent[-1]["threadId"] == identifier(recipient)
+            assert sent[-1]["input"][0]["text"] == "Q1: "+answer
+        frame("?","Session desk")
+        frame("?","DESK")
+        frame("W","projects")
+        frame("W","BRIDGE / DESK")
+        frame("N","New shell")
+        frame("new-one","new-one")
+        frame("\r","y confirm")
+        frame("y","complete")
+        frame("R","Rename session")
+        frame("renamed","renamed")
+        preview = frame("\r","y confirm")
+        frame("y","complete")
+        frame("X","EVERY")
+        frame("CLOSE","CLOSE")
+        frame("\r","y confirm")
+        frame("\x1b","Cancelled")
+        assert len(actions.read_text().splitlines()) == 2
+        frame("X","EVERY")
+        frame("CLOSE","CLOSE")
+        frame("\r","y confirm")
+        frame("y","complete")
+        new, rename, close = map(json.loads,actions.read_text().splitlines())
+        assert new == ["new","new-one","--json"]
+        assert rename[:2] == ["session","rename"] and rename[2] in preview and rename[3] == "renamed"
+        assert close == ["session","kill",rename[2]]
+        mode.write_text("malformed")
+        frame("N","New shell")
+        frame("other","other")
+        frame("\r","y confirm")
+        frame("y","Creation uncertain")
+        assert not (root/"unexpected").exists()
+    finally:
+        proc.kill()
+        proc.wait()
+        os.close(master)
+        os.close(slave)
+
+
+with tempfile.TemporaryDirectory(prefix="bridge-desk-") as tmp:
+    root = Path(tmp).resolve()
+    build(root)
+    exercise(root)
+    print("PASS · 10 panes, 5 exact replies, changed turn refused, live refresh and session actions")

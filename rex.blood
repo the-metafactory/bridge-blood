@@ -306,7 +306,7 @@ priv fn rex_blocks(mut result:Reading,remote:bool,mut targets:Vec<Target>,mut se
         if session == pair.session && full_id(pair.bridge,"block:") && full_id(pair.agent,"block:") &&
             (id == pair.bridge || id == pair.agent) { continue }
         let _ = seen.insert(id.clone())
-        let pane = Pane { server:server.clone(),session:session.clone(),block:move id,window:move window,route_label:origin.route_label.clone() }
+        let pane = Pane { session_label:clean(title),server:server.clone(),session:session.clone(),block:move id,window:move window,route_label:origin.route_label.clone() }
         if remote {
             let empty = std.json.Cursor.new(r#"{"records":[]}"#)
             let status = if b.bool_or("empty",false)? { empty } else { b }

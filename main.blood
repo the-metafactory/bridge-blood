@@ -39,15 +39,15 @@ pub fn main() -> u8 {
             return query_channel(args)
         }
         for arg in args {
-            if arg != "--once" && arg != "--demo" && arg != "start" && arg != "demo" {
-                std.sys.Stdio.eprintln("Usage: bridge [start|demo|--demo] [--once] | monitor --help | inbox | remote <ssh-alias> <rex-host-uuid> | projects <directory> [--json] | projects --start <repo> <sha> | handoff --review <repo> <sha> | handoff (--report|--verify) <id> | (request-review|request-project) <repo> <sha> | followups [--id <uuid>] [--json] | history [--id <id>] [--json] | drain (--preview|--apply|--off) <map-key> | (request-pause|request-resume|request-stop) <target-key> | launch | defer <objective-id> | deferrals [--json] | suggest --demo [--brief] [--json] | propose --demo <id> [--json] | handoff --demo [reconnect|expired|incomplete|recovered] [--json] | sleep [--once] [--demo] | status [--brief|--all] | selected | inspect [key] [--json]")
+            if arg != "desk" && arg != "--once" && arg != "--demo" && arg != "start" && arg != "demo" {
+                std.sys.Stdio.eprintln("Usage: bridge [desk|start|demo|--demo] [--once] | monitor --help | inbox | remote <ssh-alias> <rex-host-uuid> | projects <directory> [--json] | projects --start <repo> <sha> | handoff --review <repo> <sha> | handoff (--report|--verify) <id> | (request-review|request-project) <repo> <sha> | followups [--id <uuid>] [--json] | history [--id <id>] [--json] | drain (--preview|--apply|--off) <map-key> | (request-pause|request-resume|request-stop) <target-key> | launch | defer <objective-id> | deferrals [--json] | suggest --demo [--brief] [--json] | propose --demo <id> [--json] | handoff --demo [reconnect|expired|incomplete|recovered] [--json] | sleep [--once] [--demo] | status [--brief|--all] | selected | inspect [key] [--json]")
                 return if arg == "--help" { 0 } else { 2 }
             }
         }
         let simulated = args.contains("--demo") || args.contains("demo")
         let once = args.contains("--once") || !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(1)
         let ok = try {
-            run_workspace(simulated, once)?
+            run_workspace(simulated, once,"","",args.is_empty() || args.contains("desk"))?
             true
         } catch {
             std.sys.IoError { .. } => false,
