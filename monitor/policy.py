@@ -1,13 +1,16 @@
 """Pure incident transitions. Times are UTC seconds except source evidence (ms)."""
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 import hashlib
 import json
 import uuid
 from itertools import chain
 
+import daily
+
 ZONE = ZoneInfo("Europe/Zurich")
 START_HOUR, END_HOUR = 8, 18
+EVENING = (17, 30)
 URGENT = {"question", "failure", "decision"}
 # These describe a live subject. Outcomes such as a failure outlive their pane.
 NEEDS_SUBJECT = {"question", "decision", "notice", "silent", "gap"}
@@ -24,7 +27,12 @@ NEXT = {
     "decision": "Inspect the decision", "ready": "Read and verify the report",
     "overdue": "Check the Rex reviewer", "silent": "Check worker activity",
     "uncertain": "Inspect receipt before resending", "gap": "Check source coverage",
+    "interrupted": "Inspect the interrupted turn", "notice": "Check worker ownership",
 }
+
+
+def guidance(kind):
+    return NEXT.get(kind, "Inspect follow-ups")
 
 
 STALE_AFTER = 150
@@ -323,14 +331,23 @@ def reconcile(state, sample, now):
     # agent_facts needs the previous failure flag until iteration finishes.
     state["failed"] = False
     state["sampled"] = now
-    schedule(state, now)
+    schedule(state, now, sample)
 
 
-def schedule(state, now):
+def digest_window(here):
+    midnight = here.replace(hour=0, minute=0, second=0, microsecond=0)
+    evening = midnight.replace(hour=EVENING[0], minute=EVENING[1])
+    if here >= evening:
+        return "evening", midnight, midnight.replace(hour=START_HOUR) + timedelta(days=1)
+    return "morning", evening - timedelta(days=1), evening
+
+
+def schedule(state, now, sample):
     here = local(now)
     if not daytime(now):
         return
-    slot = "evening" if (here.hour, here.minute) >= (17, 30) else "morning"
+    window = digest_window(here)
+    slot = window[0]
     key = here.date().isoformat() + "-" + slot
     if state.get("slot") == key:
         return
@@ -338,7 +355,8 @@ def schedule(state, now):
     rows = [i for i in state["incidents"].values() if i["open"] and unmuted(i, now)
             and (i["changed"] > since or i["kind"] == "gap"
             or (slot == "morning" and i["kind"] in URGENT))]
-    state.update(slot=key, briefed=now, digest=dict(key=key, at=now, ids=[i["id"] for i in rows]))
+    report = daily.build(state, sample, here, window, clean=clean, unmuted=unmuted, guidance=guidance)
+    state.update(slot=key, briefed=now, digest=dict(key=key, at=now, ids=[i["id"] for i in rows], daily=report))
 
 
 def apply(state, request, now):
@@ -448,7 +466,9 @@ def view(state, now, remote=False):
             label += " · " + original["detail"]
         rows.append((group, dict(lane=lane, actionable=lane in ("Blocker", "Check"), ref=reference(i),
                          label=label, kind=k, urgent=urgent, link=link,
-                         next=NEXT.get(k, "Inspect follow-ups"), at=i["opened"])))
+                         next=guidance(k), at=i["opened"])))
     rows = group_rows(rows, remote)
     return dict(rows=rows, pending=pending, sampled=state["sampled"], fresh=fresh, brief=brief,
+                dailyUntil=digest.get("daily", {}).get("until", 0),
+                daily=digest.get("daily", {}).get("receiver" if remote else "local", []),
                 slot=digest.get("key",""), notify=(remote or state["notify"]) and fresh and daytime(now))

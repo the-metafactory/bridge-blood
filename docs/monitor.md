@@ -10,6 +10,14 @@ Press **t** to switch between all alerts and those needing action. Blockers lead
 
 The Mini holds the evidence. Match the short # reference across devices. Laptop labels omit titles, paths and worker text. An acknowledgement or snooze applies to that occurrence on both Macs. A new turn can alert again. Check **u** for follow-ups and inspect the target before replying. Neither the service nor a notification executes a worker action.
 
+## Daily briefing
+
+Press **B** in the inbox, or run `bridge_blood inbox --daily`, to read the last scheduled snapshot. **j/k** scroll and **b** returns to the inbox. The morning plan puts open questions and decisions first, then failures and other checks. The evening summary shows remaining priorities and project activity. Use the short # references to find the corresponding alerts. The first eight priorities and up to 32 groups are shown.
+
+The first reading from 08:00 until 17:30 generates the morning plan. The first from 17:30 until 18:00 generates the evening summary. All times use Europe/Zurich. When the next window opens, the old snapshot keeps its timestamp and shows a warning until a new snapshot arrives. The monitor never backfills missed snapshots. An upgraded installation starts at its next scheduled window.
+
+Counts cover observed working and waiting rows, known unmuted priorities, and completion notices first seen since yesterday at 17:30 for the plan or since midnight for the summary. A completion notice can describe a finished turn. It does not prove the project is complete. The laptop receives anonymous group numbers specific to that snapshot. Names, paths and task text stay on the Mini. Both surfaces read the local cache and show a warning if monitoring is stale. Always recheck the current inbox before acting.
+
 ## Alert policy
 
 - Every confirmed question, explicit operator decision and validated failure enters the inbox immediately on observation. Only urgent items produce immediate banners. The native helper combines simultaneous events and shows counts. Opening a banner shows the current inbox.

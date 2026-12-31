@@ -482,4 +482,5 @@ with tempfile.TemporaryDirectory() as folder:
         with patch.dict(os.environ, XDG_STATE_HOME=str(base)), patch.object(storage,"BASE",base), \
                 patch.object(storage,"ROOT",base/"bridge-blood/monitor"):
             check()
+    subprocess.run([sys.executable,"-B",BASE/"scripts/check-daily.py"],check=True,timeout=60)
     print("PASS · Zurich gates, dedup, snooze, reminder, failure, digest, receiver, PTY, locks, corruption")
